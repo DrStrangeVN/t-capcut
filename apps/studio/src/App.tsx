@@ -13,6 +13,7 @@ import {
   Layers,
   LayoutTemplate,
   Moon,
+  MoreHorizontal,
   PanelLeftClose,
   PanelRightClose,
   Plug,
@@ -104,6 +105,7 @@ export const App: React.FC = () => {
   const [timelineHeight, setTimelineHeight] = useState(() => readNumStorage('tcapcut_tl_h', 310));
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const nativeInsetLeft =
     typeof window !== 'undefined'
@@ -301,15 +303,18 @@ export const App: React.FC = () => {
           headerRef.current.style.setProperty('--my', `${e.clientY - r.top}px`);
         }}
         style={{
-          height: 50,
-          padding: `0 14px 0 ${Math.max(14, nativeInsetLeft)}px`,
+          height: 48,
+          padding: `0 12px 0 ${Math.max(12, nativeInsetLeft)}px`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 8,
           flexShrink: 0,
+          zIndex: 45,
         }}
       >
-        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        {/* Left: Home, Brand, Project Picker, Undo/Redo */}
+        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
           <button
             className="glass-btn"
             style={{ padding: '4px 7px' }}
@@ -323,26 +328,26 @@ export const App: React.FC = () => {
             src="/logo.png"
             alt="T-CapCut Logo"
             style={{
-              width: 26,
-              height: 26,
-              borderRadius: 7,
+              width: 24,
+              height: 24,
+              borderRadius: 6,
               border: '1px solid var(--line2)',
+              flexShrink: 0,
             }}
           />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#F43F5E', display: 'inline-block' }} />
-            <span style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
-            <span className="v7-badge mono" style={{ fontSize: 10, padding: '1px 6px' }}>v7.0</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
+            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v7</span>
           </div>
 
-          <div style={{ width: 1, height: 20, background: 'var(--line2)', margin: '0 2px' }} />
+          <div style={{ width: 1, height: 18, background: 'var(--line2)', margin: '0 2px', flexShrink: 0 }} />
 
           <select
             id="tcapcut-project-select"
             name="project_select"
             aria-label="Chọn dự án hiện tại"
             className="glass-select"
-            style={{ width: 162, padding: '4px 8px', fontSize: 12 }}
+            style={{ width: 136, minWidth: 96, padding: '4px 7px', fontSize: 11.5 }}
             value={project?.id ?? ''}
             onChange={(e) => void selectProject(e.target.value)}
           >
@@ -353,81 +358,53 @@ export const App: React.FC = () => {
             ))}
           </select>
 
-          <button className="glass-btn" onClick={() => void createProject(`Dự án ${projectsList.length + 1}`)} title="Tạo dự án mới">
-            <FolderPlus size={13} />
-          </button>
-
-          <button className="glass-btn" onClick={() => void undo()} title="Undo (Cmd+Z)">
+          <button className="glass-btn" style={{ padding: '4px 6px' }} onClick={() => void undo()} title="Undo (Cmd+Z)">
             <Undo2 size={13} />
           </button>
-          <button className="glass-btn" onClick={() => void redo()} title="Redo (Cmd+Shift+Z)">
+          <button className="glass-btn" style={{ padding: '4px 6px' }} onClick={() => void redo()} title="Redo (Cmd+Shift+Z)">
             <Redo2 size={13} />
-          </button>
-          <button
-            className={`glass-btn ${historyDrawerOpen ? 'glass-btn-active' : ''}`}
-            onClick={() => setHistoryDrawerOpen(!historyDrawerOpen)}
-            title="Lịch sử thao tác"
-          >
-            <History size={13} />
           </button>
         </div>
 
-        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button className={`glass-btn ${leftCollapsed ? 'glass-btn-active' : ''}`} onClick={() => setLeftCollapsed(!leftCollapsed)} title="Ẩn/hiện thư viện trái">
-            <PanelLeftClose size={13} />
-          </button>
-          <button className={`glass-btn ${rightCollapsed ? 'glass-btn-active' : ''}`} onClick={() => setRightCollapsed(!rightCollapsed)} title="Ẩn/hiện bảng thuộc tính phải">
-            <PanelRightClose size={13} />
-          </button>
-
-          <div className="v7-seg" style={{ padding: 2 }}>
-            {RATIOS.map((r) => (
-              <button
-                key={r}
-                className={`v7-seg-btn ${project?.settings.aspectRatio === r ? 'active' : ''}`}
-                style={{ padding: '3px 7px', fontSize: 11 }}
-                onClick={() => void setAspectRatio(r)}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-
-          <button
-            className={`glass-btn ${project?.settings.proxyEnabled ? 'glass-btn-active' : ''}`}
-            onClick={() => void toggleProxyMode()}
-            title="Bật/tắt phát qua Proxy"
+        {/* Right: Compact Tahoe Controls — zero overflow at 1120px & 1440px */}
+        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, position: 'relative' }}>
+          <select
+            aria-label="Tỷ lệ khung hình"
+            className="glass-select mono"
+            style={{ width: 70, padding: '4px 6px', fontSize: 11 }}
+            value={project?.settings.aspectRatio ?? '16:9'}
+            onChange={(e) => void setAspectRatio(e.target.value as Exclude<AspectRatioPreset, 'custom'>)}
+            title="Tỷ lệ khung hình Canvas"
           >
-            <Cpu size={13} /> Proxy
-          </button>
+            {RATIOS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
 
           <button
             className={`glass-btn ${quickCreateOpen ? 'glass-btn-active' : ''}`}
+            style={{ padding: '5px 8px', fontSize: 11.5 }}
             onClick={() => setQuickCreateOpen(true, 'templates')}
             title="Quick Create Studio: 84 Mẫu Làm Nhanh + AI Kịch Bản → Video (Cmd+Shift+N)"
           >
-            <Zap size={13} style={{ color: 'var(--accent)' }} /> Làm Nhanh 84+
-          </button>
-
-          <button
-            className={`glass-btn ${templateHubOpen ? 'glass-btn-active' : ''}`}
-            onClick={() => setTemplateHubOpen(true)}
-            title="Kho Mẫu & Nhập Draft CapCut / .capcut"
-          >
-            <LayoutTemplate size={13} /> Kho Mẫu
+            <Zap size={12} style={{ color: 'var(--accent)' }} /> Làm Nhanh
           </button>
 
           <button
             className={`glass-btn ${retentionModalOpen ? 'glass-btn-active' : ''}`}
+            style={{ padding: '5px 8px', fontSize: 11.5 }}
             onClick={() => setRetentionModalOpen(true, 'audit')}
             title="AI Kiểm Toán Giữ Chân, Brand Kit & Đổi Chữ Nhanh (Cmd+Shift+A)"
           >
-            <Activity size={13} style={{ color: 'var(--accent)' }} />
-            AI Audit {retentionReport ? <span className="mono">{retentionReport.score}</span> : ''}
+            <Activity size={12} style={{ color: 'var(--accent)' }} />
+            Audit {retentionReport ? <span className="mono">{retentionReport.score}</span> : ''}
           </button>
 
           <button
             className={`glass-btn ${mcpModalOpen ? 'glass-btn-active' : ''}`}
+            style={{ padding: '5px 8px', fontSize: 11.5 }}
             onClick={() => setMcpModalOpen(true)}
             title="Kết nối MCP AI Bridge (Antigravity, Claude, Cursor, Codex — Cmd+Shift+M)"
           >
@@ -442,16 +419,18 @@ export const App: React.FC = () => {
             <Plug size={12} /> MCP <span className="mono" style={{ fontSize: 10.5 }}>{mcpToolCount}</span>
           </button>
 
-          <button className="glass-btn" onClick={() => setChatCutOpen(true)} title="Mở T-ChatCut Copilot (Cmd+K)">
-            <Bot size={13} style={{ color: 'var(--accent)' }} /> AI <span className="mono" style={{ opacity: 0.65, fontSize: 10 }}>⌘K</span>
-          </button>
-
-          <button className="glass-btn" onClick={() => setCommandPaletteOpen(true)} title="Command Palette Tìm Nhanh (Cmd+P)">
-            <Command size={12} />
+          <button
+            className="glass-btn"
+            style={{ padding: '5px 8px', fontSize: 11.5 }}
+            onClick={() => setChatCutOpen(true)}
+            title="Mở T-ChatCut Copilot (Cmd+K)"
+          >
+            <Bot size={12} style={{ color: 'var(--accent)' }} /> AI
           </button>
 
           <button
             className="glass-btn"
+            style={{ padding: '5px 7px' }}
             onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')}
             title={`Chuyển giao diện Sáng / Tối (hiện tại: ${themeMode === 'dark' ? 'Tối' : 'Sáng'})`}
           >
@@ -459,19 +438,65 @@ export const App: React.FC = () => {
           </button>
 
           <button
-            className="glass-btn"
-            onClick={() => setGlassLevel(glassLevel === 'balanced' ? 'clear' : glassLevel === 'clear' ? 'solid' : 'balanced')}
-            title={`Độ mờ kính Liquid Glass: ${glassLevel}`}
+            className={`glass-btn ${moreMenuOpen ? 'glass-btn-active' : ''}`}
+            style={{ padding: '5px 7px' }}
+            onClick={() => setMoreMenuOpen((v) => !v)}
+            title="Thêm công cụ: Kho Mẫu, Proxy, Lịch sử, Độ mờ kính, Phím tắt"
           >
-            <Layers size={12} />
+            <MoreHorizontal size={13} />
           </button>
 
-          <button className="glass-btn" onClick={() => setShortcutsOpen(true)} title="Bảng phím tắt (?)">
-            <Keyboard size={12} />
-          </button>
+          {moreMenuOpen && (
+            <div
+              className="liquid-glass-modal"
+              style={{
+                position: 'absolute',
+                top: 42,
+                right: 0,
+                width: 240,
+                padding: 8,
+                borderRadius: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                zIndex: 80,
+              }}
+              onClick={() => setMoreMenuOpen(false)}
+            >
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => void createProject(`Dự án ${projectsList.length + 1}`)}>
+                <FolderPlus size={13} /> Tạo dự án mới
+              </button>
+              <button className={`glass-btn ${templateHubOpen ? 'glass-btn-active' : ''}`} style={{ justifyContent: 'flex-start' }} onClick={() => setTemplateHubOpen(true)}>
+                <LayoutTemplate size={13} /> Kho Mẫu & Nhập CapCut Draft
+              </button>
+              <button className={`glass-btn ${project?.settings.proxyEnabled ? 'glass-btn-active' : ''}`} style={{ justifyContent: 'flex-start' }} onClick={() => void toggleProxyMode()}>
+                <Cpu size={13} /> Chế độ Proxy: {project?.settings.proxyEnabled ? 'BẬT' : 'TẮT'}
+              </button>
+              <button className={`glass-btn ${historyDrawerOpen ? 'glass-btn-active' : ''}`} style={{ justifyContent: 'flex-start' }} onClick={() => setHistoryDrawerOpen(!historyDrawerOpen)}>
+                <History size={13} /> Lịch sử thao tác
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setCommandPaletteOpen(true)}>
+                <Command size={13} /> Command Palette (⌘P)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setGlassLevel(glassLevel === 'balanced' ? 'clear' : glassLevel === 'clear' ? 'solid' : 'balanced')}>
+                <Layers size={13} /> Độ mờ kính: {glassLevel}
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setShortcutsOpen(true)}>
+                <Keyboard size={13} /> Bảng phím tắt (?)
+              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, marginTop: 2 }}>
+                <button className={`glass-btn ${leftCollapsed ? 'glass-btn-active' : ''}`} onClick={() => setLeftCollapsed(!leftCollapsed)}>
+                  <PanelLeftClose size={12} /> Trái
+                </button>
+                <button className={`glass-btn ${rightCollapsed ? 'glass-btn-active' : ''}`} onClick={() => setRightCollapsed(!rightCollapsed)}>
+                  <PanelRightClose size={12} /> Phải
+                </button>
+              </div>
+            </div>
+          )}
 
-          <button className="glass-btn glass-btn-primary" onClick={() => setExportModalOpen(true)}>
-            <Download size={13} /> Xuất Video
+          <button className="glass-btn glass-btn-primary" style={{ padding: '5px 11px', fontSize: 11.5 }} onClick={() => setExportModalOpen(true)}>
+            <Download size={12} /> Xuất Video
           </button>
         </div>
       </header>
@@ -513,7 +538,7 @@ export const App: React.FC = () => {
             padding: '7px 16px',
             fontSize: 12,
             fontWeight: 500,
-            color: busyTask ? '#67e8f9' : '#34d399',
+            color: busyTask ? 'var(--accent)' : 'var(--green)',
             zIndex: 60,
           }}
         >
@@ -532,8 +557,8 @@ export const App: React.FC = () => {
             padding: '8px 14px',
             fontSize: 12,
             fontWeight: 600,
-            color: '#fda4af',
-            borderColor: 'rgba(251,113,133,0.45)',
+            color: 'var(--rose)',
+            borderColor: 'var(--rose)',
             display: 'flex',
             alignItems: 'center',
             gap: 8,
@@ -541,7 +566,7 @@ export const App: React.FC = () => {
           }}
           onClick={() => setErrorMessage(null)}
         >
-          <AlertTriangle size={14} color="#fb7185" />
+          <AlertTriangle size={14} style={{ color: 'var(--rose)' }} />
           <span>{errorMessage}</span>
         </div>
       )}

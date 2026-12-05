@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { US_PER_SEC, buildTemplatePackageFromProject, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, importFromCapCutDraftDetailed, importFromFCPXML, importFromOTIO, parseCubeLUT, parseSRT, } from '@t-capcut/schema';
+import { US_PER_SEC, buildTemplatePackageFromProject, exportSubtitlesToASS, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, importFromCapCutDraftDetailed, importFromFCPXML, importFromOTIO, parseCubeLUT, parseSRT, } from '@t-capcut/schema';
 import { AUDIO_BY_ID, DEMO_SCENES_CATALOG, LUT_BY_ID, STOCK_BY_ID, STOCK_MEDIA_CATALOG, TEMPLATE_BY_ID, applyBrandKitToProject, applyVideoTemplateToProject } from '@t-capcut/presets';
 import { detectBeats, detectScenes, detectSilence, detectViralHighlights, downloadWhisperModel, findFillerWordSpans, generateLocalTtsVoiceover, getAiCapabilities, listSystemFonts, runAppleVisionFaceTrack, runAppleVisionMatting, runAppleVisionObjectMatting, scanLocalCapCutDrafts, separateAudioStems, smartRemixAudio, stabilizeVideoFfmpeg, transcribeMedia, upscaleVideoFfmpeg, } from './ai.js';
 import { createZipBuffer, unzipBufferToMap } from './zip.js';
@@ -1808,6 +1808,7 @@ export class TCapCutEngineServer {
             const action = v7ProjAction[2];
             if (action === 'duplicate' && req.method === 'POST') {
                 const body = await readJsonBody(req);
+                if (!this.db.getProject(pid)) return sendJson(req, res, 404, { error: 'Project not found' });
                 const copy = this.db.duplicateProject(pid, `proj_${Date.now()}`, body.name);
                 return sendJson(req, res, 200, { project: copy });
             }
@@ -1819,6 +1820,7 @@ export class TCapCutEngineServer {
                 if (!kit) return sendJson(req, res, 404, { error: 'Brand Kit not found' });
                 const applied = applyBrandKitToProject(project, kit, { applyLut: body.applyLut, includeWatermark: body.includeWatermark });
                 const saved = this.db.applyProjectSnapshot(pid, `Brand Kit: ${kit.name}`, applied.project);
+                this.broadcastStudioEvent('project-updated', { projectId: saved.id, label: `Brand Kit: ${kit.name}`, source: 'studio', project: saved });
                 return sendJson(req, res, 200, { project: saved, history: this.db.getHistory(pid), updatedClips: applied.updatedClips });
             }
             if (action === 'replace-clip-media' && req.method === 'POST') {
@@ -1829,9 +1831,25 @@ export class TCapCutEngineServer {
                 const clip = next.clips[String(body.clipId ?? '')];
                 if (!clip) return sendJson(req, res, 404, { error: 'Clip not found' });
                 let asset = body.assetId ? (next.assets[body.assetId] ?? this.registeredAssets.get(body.assetId) ?? this.db.findAssetById(body.assetId)) : null;
-                if (!asset && body.filePath && fs.existsSync(body.filePath)) {
-                    asset = await probeMedia(body.filePath, `swap_${Date.now()}`);
-                    this.registeredAssets.set(asset.id, asset);
+                if (!asset && typeof body.filePath === 'string' && body.filePath.trim()) {
+                    const rawPath = body.filePath.trim().replace(/^~(?=\/|$)/, os.homedir());
+                    if (!fs.existsSync(rawPath)) {
+                        return sendJson(req, res, 404, { error: 'Replacement file not found' });
+                    }
+                    const realTarget = fs.realpathSync(rawPath);
+                    const allowedRoots = [os.homedir(), this.paths.dataDir, this.presetsAssetsDir, os.tmpdir()]
+                        .filter((r) => Boolean(r) && fs.existsSync(r))
+                        .map((r) => fs.realpathSync(r));
+                    const isAllowed = allowedRoots.some((root) => realTarget === root || realTarget.startsWith(root + path.sep));
+                    if (!isAllowed || fs.statSync(realTarget).isDirectory()) {
+                        return sendJson(req, res, 403, { error: 'Forbidden replacement media path' });
+                    }
+                    try {
+                        asset = await probeMedia(realTarget, `swap_${Date.now()}`);
+                        this.registeredAssets.set(asset.id, asset);
+                    } catch (err) {
+                        return sendJson(req, res, 400, { error: `Invalid media file: ${err instanceof Error ? err.message : String(err)}` });
+                    }
                 }
                 if (!asset) return sendJson(req, res, 400, { error: 'Replacement assetId or valid filePath required' });
                 next.assets[asset.id] = asset;
@@ -1841,6 +1859,7 @@ export class TCapCutEngineServer {
                 clip.sourceStartUs = asset.kind === 'image' ? 0 : Math.min(slipUs, Math.max(0, asset.durationUs - clip.durationUs));
                 clip.sourceDurationUs = asset.kind === 'image' ? clip.durationUs : Math.min(clip.durationUs, Math.max(100_000, asset.durationUs - clip.sourceStartUs));
                 const saved = this.db.applyProjectSnapshot(pid, `Thay media: ${clip.name}`, next);
+                this.broadcastStudioEvent('project-updated', { projectId: saved.id, label: `Thay media: ${clip.name}`, source: 'studio', project: saved });
                 return sendJson(req, res, 200, { project: saved, history: this.db.getHistory(pid) });
             }
             if (action === 'batch-texts' && req.method === 'POST') {
@@ -1855,27 +1874,55 @@ export class TCapCutEngineServer {
                     if (typeof ed.text === 'string') {
                         c.text.text = ed.text;
                         c.name = ed.text.slice(0, 28) || c.name;
+                        if (c.text.karaokeEnabled || (Array.isArray(c.text.words) && c.text.words.length > 0)) {
+                            const rawWords = ed.text.trim().split(/\s+/).filter(Boolean);
+                            const stepUs = Math.floor(c.durationUs / Math.max(1, rawWords.length));
+                            c.text.words = rawWords.map((w, wi) => ({
+                                text: w,
+                                startUs: c.timelineStartUs + wi * stepUs,
+                                endUs: c.timelineStartUs + Math.min(c.durationUs, (wi + 1) * stepUs),
+                            }));
+                        }
                     }
                     if (typeof ed.subtitleText === 'string') c.text.subtitleText = ed.subtitleText;
                     updated++;
                 }
                 const saved = this.db.applyProjectSnapshot(pid, `Cập nhật ${updated} chữ nhanh`, next);
+                this.broadcastStudioEvent('project-updated', { projectId: saved.id, label: `Cập nhật ${updated} chữ nhanh`, source: 'studio', project: saved });
                 return sendJson(req, res, 200, { project: saved, history: this.db.getHistory(pid), updated });
             }
             if (action === 'subtitles' && req.method === 'GET') {
                 const project = this.db.getProject(pid);
                 if (!project) return sendJson(req, res, 404, { error: 'Project not found' });
-                const fmt = reqUrl.searchParams.get('format') === 'vtt' ? 'vtt' : 'srt';
-                const content = fmt === 'vtt' ? exportSubtitlesToVTT(Object.values(project.clips)) : exportSubtitlesToSRT(Object.values(project.clips));
+                const fmtParam = reqUrl.searchParams.get('format');
+                const fmt = fmtParam === 'vtt' ? 'vtt' : fmtParam === 'ass' ? 'ass' : 'srt';
+                const content = fmt === 'vtt'
+                    ? exportSubtitlesToVTT(Object.values(project.clips))
+                    : fmt === 'ass'
+                        ? exportSubtitlesToASS(Object.values(project.clips), project.settings.width, project.settings.height)
+                        : exportSubtitlesToSRT(Object.values(project.clips));
                 return sendJson(req, res, 200, { format: fmt, content });
             }
         }
-        // Serve built Studio frontend with injected session token
+        // Serve built Studio frontend with injected session token (guarded against raw & URL-encoded path traversal)
         if (this.paths.studioDistDir && fs.existsSync(this.paths.studioDistDir)) {
-            const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-            let target = path.join(this.paths.studioDistDir, rel);
+            let decodedPathname = pathname;
+            try {
+                decodedPathname = decodeURIComponent(pathname);
+            } catch {
+                return sendJson(req, res, 400, { error: 'Malformed path encoding' });
+            }
+            if (decodedPathname.includes('\0') || decodedPathname.split(/[\\/]/).includes('..')) {
+                return sendJson(req, res, 403, { error: 'Forbidden path' });
+            }
+            const distRoot = fs.realpathSync(this.paths.studioDistDir);
+            const rel = decodedPathname === '/' ? 'index.html' : decodedPathname.replace(/^\/+/, '');
+            let target = path.resolve(distRoot, rel);
+            if (!(target === distRoot || target.startsWith(distRoot + path.sep))) {
+                return sendJson(req, res, 403, { error: 'Forbidden path' });
+            }
             if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
-                target = path.join(this.paths.studioDistDir, 'index.html');
+                target = path.join(distRoot, 'index.html');
             }
             const ext = path.extname(target).toLowerCase();
             if (ext === '.html') {

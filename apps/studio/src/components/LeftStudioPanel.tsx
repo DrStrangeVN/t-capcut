@@ -34,13 +34,16 @@ import {
   AUDIO_MUSIC_CATEGORIES,
   AUDIO_SFX_CATALOG,
   AUDIO_SFX_CATEGORIES,
+  BODY_EFFECTS_CATALOG,
   LUT_CATEGORIES,
   LUTS_CATALOG,
   STICKER_CATEGORIES,
   STICKERS_CATALOG,
+  STOCK_MEDIA_CATALOG,
   TEMPLATE_CATEGORIES,
   TEXT_CATALOG,
   TEXT_CATEGORIES,
+  TEXT_TEMPLATES_CATALOG,
   TRANSITION_CATEGORIES,
   TRANSITIONS_CATALOG,
   VFX_CATALOG,
@@ -57,14 +60,12 @@ const TABS: Array<{ id: LeftPanelTab; label: string; icon: React.ReactNode }> = 
   { id: 'captions', label: 'Captions', icon: <Captions size={12} /> },
   { id: 'stickers', label: 'Stickers', icon: <Sticker size={12} /> },
   { id: 'effects', label: 'Effects', icon: <Sparkles size={12} /> },
-  { id: 'transitions', label: 'Trans 32', icon: <Layers size={12} /> },
-  { id: 'luts', label: 'Filters 16', icon: <Palette size={12} /> },
+  { id: 'transitions', label: `Trans ${TRANSITIONS_CATALOG.length}`, icon: <Layers size={12} /> },
+  { id: 'luts', label: `Filters ${LUTS_CATALOG.length}`, icon: <Palette size={12} /> },
   { id: 'adjustment', label: 'Adjust', icon: <SlidersHorizontal size={12} /> },
-  { id: 'templates', label: 'Mẫu 24+', icon: <LayoutTemplate size={12} /> },
+  { id: 'templates', label: `Mẫu ${VIDEO_TEMPLATES_CATALOG.length}`, icon: <LayoutTemplate size={12} /> },
   { id: 'ai', label: 'AI Lab', icon: <Bot size={12} /> },
 ];
-
-const BODY_FX_IDS = ['subject_neon_glow', 'hologram_scan', 'neon_edge', 'chromatic', 'beat_pulse', 'speed_lines'];
 
 const ADJUSTMENT_PRESETS = [
   { id: 'adj_warm_cine', name: 'Warm Cinema Layer', desc: 'Nhiệt ấm + tương phản phim rạp', grade: { contrast: 0.22, temperature: 0.25, vibrance: 0.16, vignette: 0.2 } },
@@ -145,8 +146,19 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
   const importUniversalTemplateFile = useEditorStore((s) => s.importUniversalTemplateFile);
   const importLocalCapCutDraft = useEditorStore((s) => s.importLocalCapCutDraft);
   const exportCurrentAsTemplatePack = useEditorStore((s) => s.exportCurrentAsTemplatePack);
+  const customTemplates = useEditorStore((s) => s.customTemplates);
+  const loadCustomTemplates = useEditorStore((s) => s.loadCustomTemplates);
+  const saveCustomTemplate = useEditorStore((s) => s.saveCustomTemplate);
+  const deleteCustomTemplate = useEditorStore((s) => s.deleteCustomTemplate);
+  const applyCustomTemplate = useEditorStore((s) => s.applyCustomTemplate);
+  const addStockMediaPreset = useEditorStore((s) => s.addStockMediaPreset);
+  const loadDemoPack = useEditorStore((s) => s.loadDemoPack);
+  const addTextTemplateClip = useEditorStore((s) => s.addTextTemplateClip);
 
   const [localPathInput, setLocalPathInput] = useState('');
+  const [mediaSubTab, setMediaSubTab] = useState<'project' | 'stock'>('project');
+  const [textSubTab, setTextSubTab] = useState<'styles' | 'templates'>('styles');
+  const [customTplName, setCustomTplName] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState<string>('');
   const [customGlsl, setCustomGlsl] = useState(DEFAULT_CUSTOM_GLSL);
   const [showShaderEditor, setShowShaderEditor] = useState(false);
@@ -169,6 +181,10 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
   const [transWithSfx, setTransWithSfx] = useState(true);
   const [lutCat, setLutCat] = useState<string>('all');
   const [tplCat, setTplCat] = useState<string>('all');
+
+  useEffect(() => {
+    if (leftTab === 'templates') void loadCustomTemplates();
+  }, [leftTab, loadCustomTemplates]);
 
   useEffect(() => {
     return () => {
@@ -272,7 +288,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
     borderRadius: 999,
     fontSize: 10.5,
     fontWeight: active ? 700 : 500,
-    border: active ? '1px solid rgba(34,211,238,0.5)' : '1px solid rgba(255,255,255,0.1)',
+    border: active ? '1px solid rgba(34,211,238,0.5)' : '1px solid var(--line2)',
     background: active ? 'rgba(34,211,238,0.16)' : 'rgba(255,255,255,0.04)',
     color: active ? '#67e8f9' : 'var(--text-secondary)',
     cursor: 'pointer',
@@ -332,7 +348,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
           </button>
         ))}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 3, padding: '0 8px 8px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 3, padding: '0 8px 8px', borderBottom: '1px solid var(--line)' }}>
         {TABS.slice(6).map((t) => (
           <button
             key={t.id}
@@ -375,20 +391,60 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
       )}
 
       <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
-        {/* ======================== MEDIA TAB ======================== */}
+        {/* ======================== MEDIA TAB + 32 OFFLINE STOCK HD ======================== */}
         {leftTab === 'media' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <button className={`glass-btn ${mediaSubTab === 'project' ? 'glass-btn-active' : ''}`} style={{ fontSize: 11 }} onClick={() => setMediaSubTab('project')}>
+                Dự Án ({assets.length})
+              </button>
+              <button className={`glass-btn ${mediaSubTab === 'stock' ? 'glass-btn-active' : ''}`} style={{ fontSize: 11 }} onClick={() => setMediaSubTab('stock')}>
+                Kho Stock HD ({STOCK_MEDIA_CATALOG.length})
+              </button>
+            </div>
+
+            {mediaSubTab === 'stock' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button className="glass-btn glass-btn-primary" style={{ justifyContent: 'center' }} onClick={() => void loadDemoPack()}>
+                  <Sparkles size={13} /> Nạp Gói 6 Cảnh Demo HD Offline
+                </button>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+                  {STOCK_MEDIA_CATALOG.filter((s) => !searchQuery.trim() || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.categoryLabel.toLowerCase().includes(searchQuery.toLowerCase())).map((stk) => (
+                    <div
+                      key={stk.id}
+                      className="v7-card"
+                      style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}
+                    >
+                      <div style={{ height: 34, borderRadius: 7, background: stk.previewGradient, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px', color: '#fff', fontSize: 10, fontWeight: 700 }}>
+                        <span>{stk.categoryLabel}</span>
+                        <span className="mono">{stk.durationSec}s</span>
+                      </div>
+                      <div style={{ fontSize: 11, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stk.name}</div>
+                      <button className="glass-btn" style={{ fontSize: 10.5, padding: '3px 6px' }} onClick={() => void addStockMediaPreset(stk.id)}>
+                        <Plus size={11} /> Chèn Timeline
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+            <>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               <button className="glass-btn glass-btn-primary" onClick={() => void handleNativeImportClick()}>
                 <Upload size={13} /> Nhập File
               </button>
               <button className="glass-btn" onClick={() => void createDemoSample()}>
-                <Sparkles size={13} color="#22d3ee" /> Video Mẫu
+                <Sparkles size={13} style={{ color: 'var(--accent)' }} /> Video Mẫu
               </button>
             </div>
-            <button className="glass-btn" onClick={() => draftInputRef.current?.click()}>
-              <FileJson size={13} color="#fbbf24" /> Mở CapCut draft_content.json
-            </button>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <button className="glass-btn" style={{ fontSize: 11 }} onClick={() => void loadDemoPack()}>
+                <PackagePlus size={12} style={{ color: 'var(--green)' }} /> 6 Cảnh Demo
+              </button>
+              <button className="glass-btn" style={{ fontSize: 11 }} onClick={() => draftInputRef.current?.click()}>
+                <FileJson size={12} style={{ color: 'var(--amber)' }} /> CapCut Draft
+              </button>
+            </div>
 
             <input
               ref={fileInputRef}
@@ -440,7 +496,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
             </div>
 
             {assets.length === 0 ? (
-              <div style={{ padding: 18, textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)', border: '1px dashed rgba(255,255,255,0.14)', borderRadius: 12 }}>
+              <div style={{ padding: 18, textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)', border: '1px dashed var(--line2)', borderRadius: 12 }}>
                 Chưa có tư liệu. Hãy bấm <strong>Video Mẫu</strong> để trải nghiệm ngay hoặc kéo file từ Finder vào Timeline.
               </div>
             ) : (
@@ -456,7 +512,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                     padding: 10,
                     borderRadius: 12,
                     background: activeAsset?.id === a.id ? 'rgba(34, 211, 238, 0.12)' : 'rgba(255,255,255,0.04)',
-                    border: activeAsset?.id === a.id ? '1px solid rgba(34, 211, 238, 0.45)' : '1px solid rgba(255,255,255,0.08)',
+                    border: activeAsset?.id === a.id ? '1px solid rgba(34, 211, 238, 0.45)' : '1px solid var(--line)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 6,
@@ -488,6 +544,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
               ))
             )}
           </>
+            )}
+          </>
         )}
 
         {/* ======================== AUDIO & SFX TAB (4 SUB-TABS CAPCUT) ======================== */}
@@ -502,7 +560,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   setAudioCat('all');
                 }}
               >
-                Nhạc 15
+                Nhạc {AUDIO_MUSIC_CATALOG.length}
               </button>
               <button
                 className={`glass-btn ${audioSubTab === 'sfx' ? 'glass-btn-active' : ''}`}
@@ -512,7 +570,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   setAudioCat('all');
                 }}
               >
-                SFX 40
+                SFX {AUDIO_SFX_CATALOG.length}
               </button>
               <button
                 className={`glass-btn ${audioSubTab === 'extract' ? 'glass-btn-active' : ''}`}
@@ -531,8 +589,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
             </div>
 
             {audioSubTab === 'extract' ? (
-              <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#67e8f9' }}>Tách &amp; Xử Lý Âm Thanh Từ Video</div>
+              <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--cyan)' }}>Tách &amp; Xử Lý Âm Thanh Từ Video</div>
                 <button className="glass-btn glass-btn-primary" disabled={!selectedClip} onClick={() => selectedClip && void detachAudioFromClip(selectedClip.id)}>
                   <Scissors size={12} /> Tách Âm Thanh (Detach Audio) Clip Đang Chọn
                 </button>
@@ -547,7 +605,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 </button>
               </div>
             ) : audioSubTab === 'tts' ? (
-              <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: '#a78bfa' }}>Text-to-Speech Offline (Giọng đọc CapCut)</div>
                 <textarea
                   className="glass-textarea"
@@ -598,7 +656,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                         padding: 9,
                         borderRadius: 12,
                         background: isPlaying ? 'rgba(52, 211, 153, 0.12)' : 'rgba(255,255,255,0.04)',
-                        border: isPlaying ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(255,255,255,0.08)',
+                        border: isPlaying ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid var(--line)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
@@ -639,9 +697,35 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
           </>
         )}
 
-        {/* ======================== TEXT & KARAOKE TAB (25 TEMPLATES) ======================== */}
+        {/* ======================== TEXT & KARAOKE TAB (65 STYLES + 30 DUAL TEMPLATES) ======================== */}
         {leftTab === 'text' && (
           <>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <button className={`glass-btn ${textSubTab === 'styles' ? 'glass-btn-active' : ''}`} style={{ fontSize: 11 }} onClick={() => setTextSubTab('styles')}>
+                Kiểu Chữ ({TEXT_CATALOG.length})
+              </button>
+              <button className={`glass-btn ${textSubTab === 'templates' ? 'glass-btn-active' : ''}`} style={{ fontSize: 11 }} onClick={() => setTextSubTab('templates')}>
+                Mẫu Chữ Đôi ({TEXT_TEMPLATES_CATALOG.length})
+              </button>
+            </div>
+            {textSubTab === 'templates' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {TEXT_TEMPLATES_CATALOG.filter((tt) => !searchQuery.trim() || tt.name.toLowerCase().includes(searchQuery.toLowerCase()) || tt.titleText.toLowerCase().includes(searchQuery.toLowerCase())).map((tt) => (
+                  <div key={tt.id} className="v7-card" style={{ padding: 9, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tt.name}</div>
+                      <div style={{ fontSize: 10, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {tt.titleText} · {tt.subtitleText}
+                      </div>
+                    </div>
+                    <button className="glass-btn" style={{ padding: '4px 8px', fontSize: 10.5 }} onClick={() => void addTextTemplateClip(tt)}>
+                      <Plus size={11} /> Thêm
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+            <>
             <div style={{ display: 'flex', gap: 6 }}>
               <button className="glass-btn" style={{ flex: 1 }} onClick={() => srtInputRef.current?.click()}>
                 <Upload size={12} /> Nhập .SRT
@@ -693,8 +777,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 style={{
                   padding: 9,
                   borderRadius: 12,
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'var(--raised)',
+                  border: '1px solid var(--line)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 6,
@@ -728,13 +812,15 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
               </div>
             ))}
           </>
+            )}
+          </>
         )}
 
         {/* ======================== CAPTIONS (PHỤ ĐỀ TỰ ĐỘNG & KARAOKE) ======================== */}
         {leftTab === 'captions' && (
           <>
-            <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 7 }}>
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#67e8f9' }}>Tạo Phụ Đề &amp; Song Ngữ (Chuẩn CapCut Captions)</div>
+            <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--cyan)' }}>Tạo Phụ Đề &amp; Song Ngữ (Chuẩn CapCut Captions)</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                 <button
                   className="glass-btn glass-btn-primary"
@@ -778,8 +864,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 style={{
                   padding: 9,
                   borderRadius: 12,
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'var(--raised)',
+                  border: '1px solid var(--line)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -803,7 +889,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
 
             {activeAsset?.transcript && activeAsset.transcript.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: '#67e8f9' }}>Transcript Rough-Cut ({activeAsset.transcript.length} câu)</div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cyan)' }}>Transcript Rough-Cut ({activeAsset.transcript.length} câu)</div>
                 {activeAsset.transcript.slice(0, 12).map((seg) => (
                   <div
                     key={seg.id}
@@ -811,7 +897,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                     style={{
                       padding: 7,
                       borderRadius: 9,
-                      background: 'rgba(255,255,255,0.04)',
+                      background: 'var(--raised)',
                       fontSize: 11,
                       cursor: 'pointer',
                       display: 'flex',
@@ -885,8 +971,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   style={{
                     padding: 10,
                     borderRadius: 12,
-                    background: 'rgba(255,255,255,0.04)',
-                    border: '1px solid rgba(255,255,255,0.08)',
+                    background: 'var(--raised)',
+                    border: '1px solid var(--line)',
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
@@ -906,7 +992,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
           </>
         )}
 
-        {/* ======================== VIDEO EFFECTS & BODY EFFECTS (48 SHADERS) ======================== */}
+        {/* ======================== VIDEO EFFECTS (80) & BODY EFFECTS (18) ======================== */}
         {leftTab === 'effects' && (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
@@ -915,14 +1001,14 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 style={{ fontSize: 11, padding: '6px' }}
                 onClick={() => setEffectSubTab('video')}
               >
-                ✨ Video Effects (48)
+                Video FX ({VFX_CATALOG.length})
               </button>
               <button
                 className={`glass-btn ${effectSubTab === 'body' ? 'glass-btn-active' : ''}`}
                 style={{ fontSize: 11, padding: '6px' }}
                 onClick={() => setEffectSubTab('body')}
               >
-                🧍 Body Effects (6)
+                Body FX ({BODY_EFFECTS_CATALOG.length})
               </button>
             </div>
 
@@ -938,14 +1024,17 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
 
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
               {effectSubTab === 'body'
-                ? 'Hiệu ứng viền / hào quang theo chủ thể (khuyên dùng kèm AI Tách nền trong Video → Remove BG).'
+                ? '18 hiệu ứng viền / hào quang theo chủ thể (khuyên dùng kèm AI Tách nền trong Video → Remove BG).'
                 : selectedClip && (selectedClip.kind === 'video' || selectedClip.kind === 'image')
                   ? `Đang chọn "${selectedClip.name}" — bấm + để xếp chồng Multi-FX GPU trên clip này`
                   : 'Bấm + để thả VFX Shader vào Effect Track (hỗ trợ xếp nhiều lớp đồng thời)'}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              {(effectSubTab === 'body' ? VFX_CATALOG.filter((v) => BODY_FX_IDS.includes(v.id)) : filteredVfx).map((fx) => {
+              {(effectSubTab === 'body'
+                ? BODY_EFFECTS_CATALOG.filter((b) => matchesSearch(b.id, b.name, b.desc))
+                : filteredVfx
+              ).map((fx) => {
                 const isHover = hoveredVfxId === fx.id;
                 return (
                   <div
@@ -966,7 +1055,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                       borderRadius: 12,
                       overflow: 'hidden',
                       background: isHover ? 'rgba(34,211,238,0.12)' : 'rgba(255,255,255,0.04)',
-                      border: isHover ? '1px solid rgba(34,211,238,0.5)' : '1px solid rgba(255,255,255,0.08)',
+                      border: isHover ? '1px solid rgba(34,211,238,0.5)' : '1px solid var(--line)',
                       display: 'flex',
                       flexDirection: 'column',
                       cursor: 'grab',
@@ -1018,7 +1107,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
         {/* ======================== TRANSITIONS 24 DUAL-TEXTURE TAB ======================== */}
         {leftTab === 'transitions' && (
           <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11, padding: '6px 8px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11, padding: '6px 8px', borderRadius: 10, background: 'var(--raised)', cursor: 'pointer' }}>
               <input type="checkbox" checked={transWithSfx} onChange={(e) => setTransWithSfx(e.target.checked)} />
               <span>🔊 Tự chèn SFX Whoosh/Glitch đi kèm chuyển cảnh</span>
             </label>
@@ -1044,8 +1133,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 style={{
                   padding: 9,
                   borderRadius: 12,
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'var(--raised)',
+                  border: '1px solid var(--line)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -1158,7 +1247,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                       borderRadius: 12,
                       overflow: 'hidden',
                       background: isActive ? 'rgba(34,211,238,0.14)' : 'rgba(255,255,255,0.04)',
-                      border: isActive ? '1.5px solid #22d3ee' : '1px solid rgba(255,255,255,0.08)',
+                      border: isActive ? '1.5px solid #22d3ee' : '1px solid var(--line)',
                       cursor: 'pointer',
                       display: 'flex',
                       flexDirection: 'column',
@@ -1209,8 +1298,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   style={{
                     padding: 10,
                     borderRadius: 12,
-                    background: 'rgba(255,255,255,0.04)',
-                    border: '1px solid rgba(255,255,255,0.09)',
+                    background: 'var(--raised)',
+                    border: '1px solid var(--line)',
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
@@ -1234,7 +1323,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
           </>
         )}
 
-        {/* ======================== 24 SMART VIDEO TEMPLATES + UNIVERSAL TEMPLATE HUB ======================== */}
+        {/* ======================== 84 SMART VIDEO TEMPLATES + MY TEMPLATES + UNIVERSAL HUB ======================== */}
         {leftTab === 'templates' && (
           <>
             <button
@@ -1242,10 +1331,48 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
               style={{ justifyContent: 'center', padding: '9px 10px', fontWeight: 700 }}
               onClick={() => setTemplateHubOpen(true)}
             >
-              <LayoutTemplate size={14} /> Mở Kho Mẫu Lớn (24+ Templates &amp; CapCut Import)
+              <LayoutTemplate size={14} /> Mở Kho Mẫu ({VIDEO_TEMPLATES_CATALOG.length} Mẫu &amp; CapCut Import)
             </button>
-            <div style={{ padding: 8, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: '#67e8f9' }}>Universal Template Hub (Đa Nền Tảng)</div>
+            <div className="v7-card" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--accent)' }}>Mẫu Của Tôi ({customTemplates.length})</div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <input
+                  className="glass-input"
+                  style={{ padding: '4px 8px', fontSize: 11 }}
+                  placeholder="Tên mẫu riêng..."
+                  value={customTplName}
+                  onChange={(e) => setCustomTplName(e.target.value)}
+                />
+                <button
+                  className="glass-btn"
+                  style={{ fontSize: 10.5 }}
+                  onClick={() => {
+                    const nm = customTplName.trim() || `${project?.name || 'Dự án'} (Mẫu)`;
+                    void saveCustomTemplate(nm);
+                    setCustomTplName('');
+                  }}
+                >
+                  Lưu
+                </button>
+              </div>
+              {customTemplates.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
+                  {customTemplates.map((ct) => (
+                    <div key={ct.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+                      <button className="glass-btn" style={{ flex: 1, justifyContent: 'space-between', fontSize: 10.5, padding: '3px 7px' }} onClick={() => void applyCustomTemplate(ct)}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ct.name}</span>
+                        <span className="mono" style={{ color: 'var(--muted)', fontSize: 9.5 }}>{ct.aspectRatio}</span>
+                      </button>
+                      <button className="glass-btn" style={{ padding: '3px 5px' }} onClick={() => void deleteCustomTemplate(ct.id)} title="Xóa mẫu riêng">
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div style={{ padding: 8, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--cyan)' }}>Universal Template Hub (Đa Nền Tảng)</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
                 <button className="glass-btn" style={{ fontSize: 10.5 }} onClick={() => univTplInputRef.current?.click()} title="Nhập .capcut, draft_content.json, .fcpxml, .otio, .tcapcut-tpl">
                   <Upload size={11} /> Nhập Mẫu Ngoài
@@ -1303,8 +1430,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 style={{
                   borderRadius: 12,
                   overflow: 'hidden',
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid rgba(255,255,255,0.1)',
+                  background: 'var(--raised)',
+                  border: '1px solid var(--line2)',
                   cursor: 'pointer',
                 }}
               >
@@ -1346,7 +1473,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
         {leftTab === 'ai' && (
           <>
             <div style={{ padding: 10, borderRadius: 12, background: 'rgba(34, 211, 238, 0.08)', border: '1px solid rgba(34,211,238,0.28)', fontSize: 11, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ fontWeight: 600, color: '#67e8f9', display: 'flex', alignItems: 'center', gap: 5 }}>
+              <div style={{ fontWeight: 600, color: 'var(--cyan)', display: 'flex', alignItems: 'center', gap: 5 }}>
                 <CheckCircle2 size={13} /> System & AI Dependency Doctor
               </div>
               <div>FFmpeg/FFprobe: {health?.ai.ffmpegAvailable ? 'Sẵn sàng (VideoToolbox)' : 'Thiếu FFmpeg (brew install ffmpeg)'}</div>
@@ -1414,7 +1541,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 </button>
 
                 {/* Offline AI Voiceover TTS Generator */}
-                <div style={{ padding: 9, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ padding: 9, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#a78bfa' }}>AI Voiceover Offline (Giọng đọc + Tự tạo Phụ đề)</div>
                   <textarea
                     className="glass-textarea"
@@ -1454,8 +1581,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                         style={{
                           padding: 8,
                           borderRadius: 10,
-                          background: 'rgba(255,255,255,0.04)',
-                          border: '1px solid rgba(255,255,255,0.08)',
+                          background: 'var(--raised)',
+                          border: '1px solid var(--line)',
                           fontSize: 11.5,
                           cursor: 'pointer',
                           display: 'flex',

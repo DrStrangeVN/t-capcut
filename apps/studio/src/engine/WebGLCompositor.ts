@@ -26,80 +26,165 @@ function evaluateClipAnimation(
   clip: Clip,
   localUs: number,
   durationUs: number
-): { dx: number; dy: number; dScale: number; dRot: number; dOpacity: number } {
+): { dx: number; dy: number; dScaleX: number; dScaleY: number; dRot: number; dOpacity: number } {
   let dx = 0;
   let dy = 0;
-  let dScale = 1;
+  let dScaleX = 1;
+  let dScaleY = 1;
   let dRot = 0;
   let dOpacity = 1;
   const anim = clip.animation;
-  if (!anim) return { dx, dy, dScale, dRot, dOpacity };
+  if (!anim) return { dx, dy, dScaleX, dScaleY, dRot, dOpacity };
 
   const inDur = Math.max(80_000, anim.inDurationUs ?? 500_000);
-  if (anim.in && anim.in !== 'none' && localUs < inDur) {
+  const animIn = anim.in as string | undefined;
+  if (animIn && animIn !== 'none' && localUs < inDur) {
     const t = Math.max(0, Math.min(1, localUs / inDur));
     const e = easeOutCubic(t);
     const inv = 1 - e;
-    if (anim.in === 'fade_in') dOpacity *= e;
-    else if (anim.in === 'zoom_in') {
-      dScale *= 0.65 + 0.35 * e;
+    if (animIn === 'fade_in') dOpacity *= e;
+    else if (animIn === 'zoom_in' || animIn === 'blur_zoom_in') {
+      const s = 0.65 + 0.35 * e;
+      dScaleX *= s;
+      dScaleY *= s;
       dOpacity *= Math.min(1, t * 2.2);
-    } else if (anim.in === 'slide_left') dx -= inv * 1.4;
-    else if (anim.in === 'slide_right') dx += inv * 1.4;
-    else if (anim.in === 'slide_up') dy += inv * 1.2;
-    else if (anim.in === 'slide_down') dy -= inv * 1.2;
-    else if (anim.in === 'shake_in') {
+    } else if (animIn === 'slide_left') dx -= inv * 1.4;
+    else if (animIn === 'slide_right') dx += inv * 1.4;
+    else if (animIn === 'slide_up') dy += inv * 1.2;
+    else if (animIn === 'slide_down') dy -= inv * 1.2;
+    else if (animIn === 'whip_in') dx -= inv * 1.75;
+    else if (animIn === 'drop_in') {
+      dy -= inv * 1.1;
+      dScaleX *= 1.18 - 0.18 * e;
+      dScaleY *= 1.18 - 0.18 * e;
+    } else if (animIn === 'shake_in') {
       dx += Math.sin(t * Math.PI * 10) * inv * 0.12;
       dy += Math.cos(t * Math.PI * 8) * inv * 0.08;
-      dScale *= 1 + inv * 0.18;
-    } else if (anim.in === 'bounce_in') {
+      const s = 1 + inv * 0.18;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animIn === 'bounce_in') {
       const overshoot = 1 + Math.sin(t * Math.PI * 2.5) * inv * 0.28;
-      dScale *= t < 0.15 ? t / 0.15 : overshoot;
-    } else if (anim.in === 'spin_in') {
+      const s = t < 0.15 ? t / 0.15 : overshoot;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animIn === 'elastic_pop') {
+      const s = t < 0.12 ? 0.2 + (t / 0.12) * 0.98 : 1 + Math.sin((t - 0.12) * Math.PI * 3.5) * Math.exp(-(t - 0.12) * 4.5) * 0.24;
+      dScaleX *= s;
+      dScaleY *= s;
+      dOpacity *= Math.min(1, t * 4);
+    } else if (animIn === 'spin_in') {
       dRot -= inv * 90;
-      dScale *= 0.55 + 0.45 * e;
+      const s = 0.55 + 0.45 * e;
+      dScaleX *= s;
+      dScaleY *= s;
       dOpacity *= Math.min(1, t * 2);
+    } else if (animIn === 'flip_3d_x') {
+      dScaleY *= Math.max(0.05, Math.sin(e * Math.PI * 0.5));
+      dOpacity *= Math.min(1, t * 2.4);
+    } else if (animIn === 'flip_3d_y') {
+      dScaleX *= Math.max(0.05, Math.sin(e * Math.PI * 0.5));
+      dOpacity *= Math.min(1, t * 2.4);
+    } else if (animIn === 'swing_in') {
+      dRot += inv * -28;
+      dx -= inv * 0.45;
+      dOpacity *= Math.min(1, t * 2.5);
+    } else if (animIn === 'glitch_in') {
+      dx += Math.sin(t * 72) * inv * 0.14;
+      dScaleX *= 1 + Math.cos(t * 54) * inv * 0.08;
+      dOpacity *= t > 0.12 ? 1 : 0.45;
     }
   }
 
   const outDur = Math.max(80_000, anim.outDurationUs ?? 500_000);
   const remUs = durationUs - localUs;
   if (anim.out && anim.out !== 'none' && remUs >= 0 && remUs < outDur) {
-    const t = Math.max(0, Math.min(1, 1 - remUs / outDur)); // 0 -> 1 at end
+    const t = Math.max(0, Math.min(1, 1 - remUs / outDur));
     const e = t * t * (3 - 2 * t);
     if (anim.out === 'fade_out') dOpacity *= 1 - e;
-    else if (anim.out === 'zoom_out') {
-      dScale *= 1 + e * 0.45;
+    else if (anim.out === 'zoom_out' || anim.out === 'blur_zoom_out') {
+      const s = 1 + e * (anim.out === 'blur_zoom_out' ? 0.75 : 0.45);
+      dScaleX *= s;
+      dScaleY *= s;
+      dOpacity *= 1 - e;
+    } else if (anim.out === 'zoom_out_bounce') {
+      const s = t < 0.25 ? 1 + (t / 0.25) * 0.12 : Math.max(0.15, 1.12 - ((t - 0.25) / 0.75) * 0.95);
+      dScaleX *= s;
+      dScaleY *= s;
       dOpacity *= 1 - e;
     } else if (anim.out === 'slide_left') dx -= e * 1.4;
     else if (anim.out === 'slide_right') dx += e * 1.4;
+    else if (anim.out === 'slide_up') dy += e * 1.2;
     else if (anim.out === 'slide_down') dy -= e * 1.2;
-    else if (anim.out === 'spin_out') {
+    else if (anim.out === 'whip_out') dx += e * 1.65;
+    else if (anim.out === 'shrink_drop') {
+      dy -= e * 0.7;
+      dRot += e * 18;
+      const s = Math.max(0.35, 1 - e * 0.55);
+      dScaleX *= s;
+      dScaleY *= s;
+      dOpacity *= 1 - e;
+    } else if (anim.out === 'spin_out') {
       dRot += e * 90;
-      dScale *= Math.max(0.3, 1 - e * 0.5);
+      const s = Math.max(0.3, 1 - e * 0.5);
+      dScaleX *= s;
+      dScaleY *= s;
+      dOpacity *= 1 - e;
+    } else if (anim.out === 'flip_3d_out') {
+      dScaleX *= Math.max(0.04, Math.cos(e * Math.PI * 0.5));
+      dOpacity *= 1 - e;
+    } else if (anim.out === 'glitch_out') {
+      dx += Math.sin(t * 78) * e * 0.16;
+      dOpacity *= 1 - e;
+    } else if (anim.out === 'shake_out') {
+      dx += Math.sin(t * 50) * e * 0.1;
+      dy += Math.cos(t * 42) * e * 0.08;
       dOpacity *= 1 - e;
     }
   }
 
-  if (anim.combo && anim.combo !== 'none') {
+  const animCombo = anim.combo as string | undefined;
+  if (animCombo && animCombo !== 'none') {
     const sec = localUs / 1_000_000;
-    if (anim.combo === 'pendulum') {
-      dRot += Math.sin(sec * Math.PI * 2.2) * 6;
-    } else if (anim.combo === 'wobble') {
+    const prog = durationUs > 0 ? Math.max(0, Math.min(1, localUs / durationUs)) : 0;
+    if (animCombo === 'pendulum' || animCombo === 'spin_pendulum') {
+      dRot += Math.sin(sec * Math.PI * 2.2) * (animCombo === 'spin_pendulum' ? 14 : 6);
+    } else if (animCombo === 'wobble') {
       dx += Math.sin(sec * 8.0) * 0.035;
       dRot += Math.cos(sec * 6.0) * 3.5;
-    } else if (anim.combo === 'beat_pulse') {
+    } else if (animCombo === 'beat_pulse') {
       const pulse = Math.pow(Math.max(0, Math.sin(sec * Math.PI * 2.0)), 6);
-      dScale *= 1 + pulse * 0.12;
-    } else if (anim.combo === 'zoom_bounce') {
-      dScale *= 1.06 + Math.abs(Math.sin(sec * Math.PI * 2.4)) * 0.08;
-    } else if (anim.combo === 'distort_swing') {
+      dScaleX *= 1 + pulse * 0.12;
+      dScaleY *= 1 + pulse * 0.12;
+    } else if (animCombo === 'zoom_bounce') {
+      const s = 1.06 + Math.abs(Math.sin(sec * Math.PI * 2.4)) * 0.08;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animCombo === 'distort_swing') {
       dRot += Math.sin(sec * Math.PI * 3.0) * 8;
-      dScale *= 1.04 + Math.cos(sec * Math.PI * 3.0) * 0.05;
+      const s = 1.04 + Math.cos(sec * Math.PI * 3.0) * 0.05;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animCombo === 'ken_burns_in') {
+      const s = 1.0 + prog * 0.14;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animCombo === 'ken_burns_out') {
+      const s = 1.14 - prog * 0.14;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animCombo === 'handheld_cam' || animCombo === 'float_drift') {
+      dx += Math.sin(sec * 1.9) * 0.018;
+      dy += Math.cos(sec * 1.5) * 0.014;
+      dRot += Math.sin(sec * 1.3) * 1.2;
+    } else if (animCombo === 'glitch_pulse') {
+      const hit = Math.sin(sec * 24) > 0.88 ? 1 : 0;
+      dx += hit * Math.sin(sec * 130) * 0.05;
+      dScaleX *= 1 + hit * 0.06;
     }
   }
 
-  return { dx, dy, dScale, dRot, dOpacity };
+  return { dx, dy, dScaleX, dScaleY, dRot, dOpacity };
 }
 
 const VERTEX_SHADER = `#version 300 es
@@ -1530,8 +1615,8 @@ void main() {
     const animDelta = evaluateClipAnimation(clip, localUs, clip.durationUs);
     const x = getClipPropertyAtTime(clip, 'x', localUs) + animDelta.dx;
     const y = getClipPropertyAtTime(clip, 'y', localUs) + animDelta.dy;
-    const scaleX = getClipPropertyAtTime(clip, 'scaleX', localUs) * animDelta.dScale;
-    const scaleY = getClipPropertyAtTime(clip, 'scaleY', localUs) * animDelta.dScale;
+    const scaleX = getClipPropertyAtTime(clip, 'scaleX', localUs) * animDelta.dScaleX;
+    const scaleY = getClipPropertyAtTime(clip, 'scaleY', localUs) * animDelta.dScaleY;
     const rot = getClipPropertyAtTime(clip, 'rotation', localUs) + animDelta.dRot;
     const opacity = getClipPropertyAtTime(clip, 'opacity', localUs) * animDelta.dOpacity;
 
@@ -1604,11 +1689,13 @@ void main() {
     gl.uniform1f(this.uLoc.uChromaSmoothness, clip.chromaKey.smoothness);
     gl.uniform1f(this.uLoc.uChromaSpill, clip.chromaKey.spillSuppression);
 
+    const maskScale = getClipPropertyAtTime(clip, 'maskScale', localUs);
+    const maskRound = getClipPropertyAtTime(clip, 'maskRoundness', localUs);
     gl.uniform1i(this.uLoc.uMaskShape, MASK_SHAPE_INDEX[clip.mask.shape] ?? 0);
     gl.uniform2f(this.uLoc.uMaskCenter, clip.mask.centerX, clip.mask.centerY);
-    gl.uniform2f(this.uLoc.uMaskSize, clip.mask.width, clip.mask.height);
+    gl.uniform2f(this.uLoc.uMaskSize, clip.mask.width * maskScale, clip.mask.height * maskScale);
     gl.uniform1f(this.uLoc.uMaskRotation, clip.mask.rotation);
-    gl.uniform1f(this.uLoc.uMaskFeather, clip.mask.feather);
+    gl.uniform1f(this.uLoc.uMaskFeather, Math.max(clip.mask.feather, maskRound * 0.12));
     gl.uniform1i(this.uLoc.uMaskInverted, clip.mask.inverted ? 1 : 0);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -1711,9 +1798,19 @@ void main() {
     }
     this.ensureFbos(w, h);
 
+    const bgCfg = project.settings.canvasBackground;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
-    gl.clearColor(0.02, 0.025, 0.04, 1);
+    if (bgCfg?.mode === 'color' && bgCfg.color) {
+      const c = hexToRgbNorm(bgCfg.color);
+      gl.clearColor(c[0], c[1], c[2], 1);
+    } else if (bgCfg?.mode === 'gradient' && bgCfg.gradient?.[0]) {
+      const c0 = hexToRgbNorm(bgCfg.gradient[0]);
+      const c1 = hexToRgbNorm(bgCfg.gradient[1] || bgCfg.gradient[0]);
+      gl.clearColor((c0[0] + c1[0]) * 0.5, (c0[1] + c1[1]) * 0.5, (c0[2] + c1[2]) * 0.5, 1);
+    } else {
+      gl.clearColor(0.02, 0.025, 0.04, 1);
+    }
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -1793,7 +1890,11 @@ void main() {
       );
       if (!drawn) continue;
 
-      const incomingTex = clipVfx.length > 0 ? this.runVfxStack(clipVfx, timeSec, w, h) : this.fxTexA;
+      const hasFxIntKf = Boolean(clip.keyframes?.effectIntensity && clip.keyframes.effectIntensity.length > 0);
+      const kfFxInt = hasFxIntKf ? getClipPropertyAtTime(clip, 'effectIntensity', localUs) : null;
+      const effectiveClipVfx =
+        kfFxInt !== null ? clipVfx.map((fx, fi) => (fi === 0 ? { ...fx, intensity: kfFxInt } : fx)) : clipVfx;
+      const incomingTex = effectiveClipVfx.length > 0 ? this.runVfxStack(effectiveClipVfx, timeSec, w, h) : this.fxTexA;
 
       if (trans) {
         const outgoingClip = flatClips

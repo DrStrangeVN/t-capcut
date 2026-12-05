@@ -575,4 +575,23 @@ export const engineApi = {
       method: 'POST',
       body: JSON.stringify({ projectId, format, width, fps, maxDurationSec }),
     }),
+  exportCoverFrame: (projectId: string, timeUs: number) =>
+    reqJson<{ result: { outputPath: string; modeUsed: string; durationMs: number; fileSizeBytes: number } }>('/api/export/cover-frame', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, timeUs }),
+    }),
+  createDemoPack: () => reqJson<{ assets: MediaAsset[] }>('/api/media/demo-pack', { method: 'POST', body: '{}' }),
+  listStockMedia: () => reqJson<{ items: Array<{ id: string; name: string; category: string; categoryLabel: string; durationSec: number; width: number; height: number; filename: string; accent: string }> }>('/api/presets/stock'),
+  addStockMedia: (presetId: string) =>
+    reqJson<{ asset: MediaAsset }>('/api/presets/stock/add', { method: 'POST', body: JSON.stringify({ presetId }) }),
+  uploadVoiceoverRecording: async (blob: Blob, ext = 'webm') => {
+    const res = await fetch(`${API_BASE}/api/audio/record-upload?ext=${encodeURIComponent(ext)}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': blob.type || 'application/octet-stream' }),
+      body: blob,
+    });
+    const json = (await res.json()) as { asset?: MediaAsset; error?: string };
+    if (!res.ok || !json.asset) throw new Error(json.error || 'Upload voiceover failed');
+    return { asset: json.asset };
+  },
 };

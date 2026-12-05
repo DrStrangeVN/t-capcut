@@ -77,7 +77,26 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
 
   const mainTrack = project.tracks.find((t) => t.isMain) ?? project.tracks[0];
   const textTrack = project.tracks.find((t) => t.type === 'text') ?? mainTrack;
-  const audioTrack = project.tracks.find((t) => t.type === 'audio') ?? project.tracks[project.tracks.length - 1];
+  const bgmTrack = project.tracks.find((t) => t.type === 'audio') ?? project.tracks[project.tracks.length - 1];
+  let voiceTrack = project.tracks.find((t) => t.type === 'audio' && t.id !== bgmTrack.id);
+  if (opts.generateVoiceover && !voiceTrack) {
+    const newVoTrack = {
+      id: `trk_vo_${Date.now()}`,
+      name: 'Voiceover AI',
+      type: 'audio' as const,
+      index: project.tracks.length,
+      isMain: false,
+      magnetic: false,
+      muted: false,
+      solo: false,
+      hidden: false,
+      locked: false,
+      volume: 1,
+    };
+    project.tracks.push(newVoTrack);
+    voiceTrack = newVoTrack;
+  }
+  const activeVoTrack = voiceTrack ?? bgmTrack;
 
   // Build B-roll pool: prefer user-provided visual assets, fallback cleanly to offline demo/stock MP4s
   const visualPool: MediaAsset[] = [...(opts.mediaAssets ?? []).filter((a) => a.kind === 'video' || a.kind === 'image')];
@@ -121,7 +140,12 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
     }
   }
 
-  const lutPreset = opts.lutId ? LUT_BY_ID[opts.lutId] : LUT_BY_ID['lut_minimal_bright'];
+  const lutPreset =
+    opts.lutId === undefined
+      ? LUT_BY_ID['lut_minimal_bright']
+      : opts.lutId
+        ? LUT_BY_ID[opts.lutId]
+        : undefined;
   const captionPreset =
     TEXT_CATALOG.find((t) => t.id === (opts.captionPresetId || 'krk_hormozi')) ??
     TEXT_CATALOG[0]!;
@@ -150,7 +174,7 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
         const voClipId = `s2v_vo_${i}_${stamp}`;
         project.clips[voClipId] = {
           id: voClipId,
-          trackId: audioTrack.id,
+          trackId: activeVoTrack.id,
           assetId: voAsset.id,
           kind: 'audio',
           name: `Voiceover · ${sc.heading}`,
@@ -173,8 +197,8 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
         };
         wordsTiming = tts.segment.words.map((w) => ({
           text: w.text,
-          startUs: w.startUs,
-          endUs: w.endUs,
+          startUs: cursorUs + w.startUs,
+          endUs: cursorUs + w.endUs,
         }));
         voiceoverCount++;
       } catch {
@@ -194,7 +218,12 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
         cg.lutIntensity = 0.78;
       }
       const clipId = `s2v_vid_${i}_${stamp}`;
-      const srcDur = asset.kind === 'image' ? sceneDurUs : Math.min(Math.max(sceneDurUs, 1_000_000), asset.durationUs || sceneDurUs);
+      const assetDurUs = asset.durationUs || sceneDurUs;
+      const srcDur = asset.kind === 'image' ? sceneDurUs : Math.min(sceneDurUs, Math.max(500_000, assetDurUs));
+      const clipSpeed = createDefaultSpeed();
+      if (asset.kind === 'video' && assetDurUs > 0 && assetDurUs < sceneDurUs) {
+        clipSpeed.rate = Number(Math.max(0.35, assetDurUs / sceneDurUs).toFixed(3));
+      }
       project.clips[clipId] = {
         id: clipId,
         trackId: mainTrack.id,
@@ -211,7 +240,7 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
         colorGrade: cg,
         chromaKey: createDefaultChromaKey(),
         mask: createDefaultMask(),
-        speed: createDefaultSpeed(),
+        speed: clipSpeed,
         audio: { ...createDefaultAudioState(), muted: Boolean(opts.generateVoiceover), volume: opts.generateVoiceover ? 0 : 0.6 },
         keyframes: {
           scaleX: [
@@ -235,18 +264,20 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
       };
     }
 
-    // Word-synced Karaoke caption clip
+    // Word-synced Karaoke caption clip (timeline-global word timings matching OverlayRenderer & Exporter)
     const rawWords = sc.narration.split(/\s+/).filter(Boolean);
-    const stepUs = Math.floor(sceneDurUs / Math.max(1, rawWords.length));
+    const captionDurUs = Math.max(800_000, sceneDurUs - 80_000);
+    const stepUs = Math.floor(captionDurUs / Math.max(1, rawWords.length));
     const computedWords =
       wordsTiming ??
       rawWords.map((w, wi) => ({
         text: w,
-        startUs: wi * stepUs,
-        endUs: Math.min(sceneDurUs, (wi + 1) * stepUs),
+        startUs: cursorUs + wi * stepUs,
+        endUs: cursorUs + Math.min(captionDurUs, (wi + 1) * stepUs),
       }));
 
-    const textStyle = buildTextStyleFromPreset(captionPreset, sc.onScreenText);
+    const captionText = computedWords.map((w) => w.text).join(' ') || sc.onScreenText;
+    const textStyle = buildTextStyleFromPreset(captionPreset, captionText);
     textStyle.karaokeEnabled = true;
     textStyle.words = computedWords;
     textStyle.lineHeight = Math.max(1.35, textStyle.lineHeight || 1.35);
@@ -259,9 +290,9 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
       kind: 'text',
       name: `${sc.heading}: ${sc.onScreenText.slice(0, 20)}`,
       timelineStartUs: cursorUs,
-      durationUs: Math.max(800_000, sceneDurUs - 80_000),
+      durationUs: captionDurUs,
       sourceStartUs: 0,
-      sourceDurationUs: Math.max(800_000, sceneDurUs - 80_000),
+      sourceDurationUs: captionDurUs,
       locked: false,
       disabled: false,
       transform: { ...createDefaultTransform(), y: i === 0 ? -0.08 : 0.28 },
@@ -288,8 +319,13 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
     cursorUs += sceneDurUs;
   }
 
-  // Add auto-ducked background music bed from offline built-in catalog
-  const musicPreset = opts.musicId ? AUDIO_BY_ID[opts.musicId] : AUDIO_BY_ID['mus_vlog_morning'];
+  // Add auto-ducked background music bed from offline built-in catalog (respect explicit null/empty to disable BGM)
+  const musicPreset =
+    opts.musicId === undefined
+      ? AUDIO_BY_ID['mus_vlog_morning']
+      : opts.musicId
+        ? AUDIO_BY_ID[opts.musicId]
+        : undefined;
   if (musicPreset) {
     const musicPath = path.join(opts.presetsAssetsDir, 'audio', musicPreset.filename);
     if (fs.existsSync(musicPath)) {
@@ -315,7 +351,7 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
       const musClipId = `s2v_mus_${stamp}`;
       project.clips[musClipId] = {
         id: musClipId,
-        trackId: audioTrack.id,
+        trackId: bgmTrack.id,
         assetId: musAsset.id,
         kind: 'audio',
         name: `BGM: ${musicPreset.name}`,

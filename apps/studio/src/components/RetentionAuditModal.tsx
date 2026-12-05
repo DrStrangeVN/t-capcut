@@ -45,6 +45,10 @@ export const RetentionAuditModal: React.FC = () => {
   const [textDrafts, setTextDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    setTextDrafts({});
+  }, [project?.id]);
+
+  useEffect(() => {
     if (open && tab === 'audit') {
       void runRetentionAudit(false);
     }
@@ -372,9 +376,12 @@ export const RetentionAuditModal: React.FC = () => {
                   <button
                     className="glass-btn glass-btn-primary"
                     style={{ alignSelf: 'flex-start', padding: '8px 14px' }}
-                    onClick={() => {
+                    onClick={async () => {
                       const edits = Object.entries(textDrafts).map(([clipId, text]) => ({ clipId, text }));
-                      if (edits.length > 0) void batchEditTexts(edits);
+                      if (edits.length > 0) {
+                        await batchEditTexts(edits);
+                        setTextDrafts({});
+                      }
                     }}
                   >
                     Lưu Tất Cả Chữ Đã Sửa

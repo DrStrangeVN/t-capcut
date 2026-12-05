@@ -40,13 +40,28 @@ export const McpConnectModal: React.FC = () => {
   if (!open) return null;
 
   const copyText = async (key: string, text: string) => {
+    let ok = false;
     try {
       await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
       setCopiedKey(key);
       setStatusMessage('Đã sao chép cấu hình MCP vào Clipboard!');
       setTimeout(() => setCopiedKey(null), 1800);
-    } catch {
-      // ignore
     }
   };
 
@@ -59,14 +74,23 @@ export const McpConnectModal: React.FC = () => {
 
   const handleToggleAuth = async () => {
     if (!data) return;
-    await engineApi.updateMcpSettings({ requireAuth: !data.requireAuth });
-    await refresh();
+    try {
+      await engineApi.updateMcpSettings({ requireAuth: !data.requireAuth });
+      await refresh();
+      setStatusMessage(!data.requireAuth ? 'Đã bật bảo vệ MCP Bearer Token.' : 'Đã tắt MCP Bearer Token (chế độ localhost mở).');
+    } catch (err) {
+      setStatusMessage(`Lỗi cập nhật MCP Auth: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleRotateToken = async () => {
-    await engineApi.updateMcpSettings({ rotateToken: true });
-    await refresh();
-    setStatusMessage('Đã tạo mới MCP Bearer Token!');
+    try {
+      await engineApi.updateMcpSettings({ rotateToken: true });
+      await refresh();
+      setStatusMessage('Đã tạo mới MCP Bearer Token!');
+    } catch (err) {
+      setStatusMessage(`Lỗi đổi Token: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleToolSelect = (name: string) => {

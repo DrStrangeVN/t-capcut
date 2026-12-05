@@ -13,9 +13,11 @@ import {
   type AnimatableProperty,
   type AspectRatioPreset,
   type BrandKitRecord,
+  type CanvasBackgroundConfig,
   type ChatCutPlan,
   type Clip,
   type ColorGradeState,
+  type CustomTemplateRecord,
   type KeyframePoint,
   type MediaAsset,
   type Microseconds,
@@ -30,12 +32,14 @@ import type { LoadedLutTexture } from '../engine/WebGLCompositor';
 import {
   applyVideoTemplateToProject,
   buildAutoBeatMontageProject,
+  buildComposedTextStyle,
   buildTextStyleFromPreset,
   insertSubTemplateAtPlayhead,
   TRANSITION_BY_ID,
   type AudioPreset,
   type AutoMontageStyle,
   type BuiltinLutPreset,
+  type ComposedTextTemplate,
   type StickerPreset,
   type TextPreset,
   type VideoTemplatePreset,
@@ -116,6 +120,7 @@ interface EditorState {
   retentionTab: 'audit' | 'brandkit' | 'slots';
   shortcutsOpen: boolean;
   brandKits: BrandKitRecord[];
+  customTemplates: CustomTemplateRecord[];
   retentionReport: RetentionAuditReport | null;
   importReport: {
     title: string;
@@ -272,6 +277,16 @@ interface EditorState {
   deleteProjectById: (projectId: string) => Promise<void>;
   batchEditTexts: (edits: Array<{ clipId: string; text?: string; subtitleText?: string }>) => Promise<void>;
   downloadSubtitles: (format: 'srt' | 'vtt') => Promise<void>;
+  // v6.0 restored studio actions
+  setCanvasBackground: (cfg: CanvasBackgroundConfig) => Promise<void>;
+  loadCustomTemplates: () => Promise<void>;
+  saveCustomTemplate: (name: string, categoryLabel?: string) => Promise<void>;
+  deleteCustomTemplate: (id: string) => Promise<void>;
+  applyCustomTemplate: (rec: CustomTemplateRecord) => Promise<void>;
+  addStockMediaPreset: (presetId: string) => Promise<void>;
+  loadDemoPack: () => Promise<void>;
+  uploadVoiceoverBlob: (blob: Blob, ext?: string) => Promise<void>;
+  addTextTemplateClip: (preset: ComposedTextTemplate) => Promise<void>;
 }
 
 function clone<T>(obj: T): T {
@@ -372,6 +387,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   retentionTab: 'audit',
   shortcutsOpen: false,
   brandKits: [],
+  customTemplates: [],
   retentionReport: null,
   importReport: null,
 
@@ -2994,5 +3010,126 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     } catch (err) {
       set({ errorMessage: `Lỗi xuất phụ đề: ${err instanceof Error ? err.message : String(err)}` });
     }
+  },
+  setCanvasBackground: async (cfg) => {
+    const p = get().project;
+    if (!p) return;
+    const next = clone(p);
+    next.settings.canvasBackground = cfg;
+    await get().commitProject(`Đổi nền Canvas (${cfg.mode})`, next);
+  },
+  loadCustomTemplates: async () => {
+    try {
+      const res = await engineApi.listCustomTemplates();
+      set({ customTemplates: res.templates });
+    } catch {
+      // non-fatal
+    }
+  },
+  saveCustomTemplate: async (name, categoryLabel) => {
+    const p = get().project;
+    if (!p) return;
+    try {
+      await engineApi.saveCustomTemplate(p.id, name, categoryLabel);
+      await get().loadCustomTemplates();
+      set({ statusMessage: `Đã lưu mẫu riêng "${name}" vào thư viện!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi lưu mẫu riêng: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  deleteCustomTemplate: async (id) => {
+    try {
+      await engineApi.deleteCustomTemplate(id);
+      await get().loadCustomTemplates();
+      set({ statusMessage: 'Đã xóa mẫu riêng.' });
+    } catch (err) {
+      set({ errorMessage: `Lỗi xóa mẫu riêng: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  applyCustomTemplate: async (rec) => {
+    const p = get().project;
+    if (!p) return;
+    const next = clone(rec.project);
+    next.id = p.id;
+    next.updatedAt = Date.now();
+    await get().commitProject(`Áp dụng mẫu riêng: ${rec.name}`, next);
+    set({ statusMessage: `Đã áp dụng mẫu riêng "${rec.name}"!` });
+  },
+  addStockMediaPreset: async (presetId) => {
+    set({ busyTask: 'Đang nhập video Stock HD vào timeline...' });
+    try {
+      const { asset } = await engineApi.addStockMedia(presetId);
+      await get().addAssetToTimeline(asset);
+      set({ statusMessage: `Đã chèn Stock HD "${asset.name}" vào timeline!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi chèn Stock Media: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  loadDemoPack: async () => {
+    set({ busyTask: 'Đang nạp gói 6 cảnh Demo HD offline...' });
+    try {
+      const { assets } = await engineApi.createDemoPack();
+      const p = get().project;
+      if (p && assets.length > 0) {
+        const next = clone(p);
+        for (const a of assets) next.assets[a.id] = a;
+        await get().commitProject(`Nạp Demo Pack (${assets.length} cảnh)`, next);
+        set({ statusMessage: `Đã nạp ${assets.length} cảnh Demo HD vào kho Media!` });
+      }
+    } catch (err) {
+      set({ errorMessage: `Lỗi nạp Demo Pack: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  uploadVoiceoverBlob: async (blob, ext = 'webm') => {
+    set({ busyTask: 'Đang lưu bản ghi âm Voiceover...' });
+    try {
+      const { asset } = await engineApi.uploadVoiceoverRecording(blob, ext);
+      await get().addAssetToTimeline(asset, undefined, get().playheadUs);
+      set({ statusMessage: `Đã chèn bản ghi âm "${asset.name}" tại playhead!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi ghi âm Voiceover: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  addTextTemplateClip: async (preset) => {
+    const p = get().project;
+    if (!p) return;
+    const next = clone(p);
+    const scope = getActiveScopeMutable(next, get().nestedScopeId);
+    const textTrack = scope.tracks.find((t) => t.type === 'text') ?? scope.tracks[0];
+    if (!textTrack) return;
+    const id = `ttpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const dur = 3_200_000;
+    scope.clips[id] = {
+      id,
+      trackId: textTrack.id,
+      assetId: null,
+      kind: 'text',
+      name: preset.name,
+      timelineStartUs: get().playheadUs,
+      durationUs: dur,
+      sourceStartUs: 0,
+      sourceDurationUs: dur,
+      locked: false,
+      disabled: false,
+      transform: { ...createDefaultTransform(), y: preset.defaultY },
+      colorGrade: createDefaultColorGrade(),
+      chromaKey: createDefaultChromaKey(),
+      mask: createDefaultMask(),
+      speed: createDefaultSpeed(),
+      audio: createDefaultAudioState(),
+      keyframes: {},
+      text: buildComposedTextStyle(preset),
+      effects: [],
+      aiMattingEnabled: false,
+      autoReframeEnabled: false,
+    };
+    await get().commitProject(`Chèn Mẫu Chữ: ${preset.name}`, next);
+    set({ selectedClipId: id, statusMessage: `Đã chèn mẫu chữ đôi "${preset.name}"!` });
   },
 }));

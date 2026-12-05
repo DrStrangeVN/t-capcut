@@ -19,10 +19,21 @@ export function auditTimelineRetention(project: Project): RetentionAuditReport {
     .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
 
   const textClips = clips
-    .filter((c) => c.kind === 'text' && c.text?.text?.trim())
+    .filter((c) => c.kind === 'text' && c.id !== 'brand_kit_watermark' && c.text?.text?.trim())
     .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
 
   const audioClips = clips.filter((c) => c.kind === 'audio');
+  const isVoiceoverClip = (c: (typeof audioClips)[number]): boolean => {
+    const trackName = project.tracks.find((t) => t.id === c.trackId)?.name?.toLowerCase() ?? '';
+    const clipName = c.name.toLowerCase();
+    return (
+      c.audio.voicePreset !== 'none' ||
+      /voiceover|tts|mic|ghi âm|thoại|narration/.test(clipName) ||
+      /voiceover|thoại|mic/.test(trackName)
+    );
+  };
+  const voiceoverAudioClips = audioClips.filter(isVoiceoverClip);
+  const musicAudioClips = audioClips.filter((c) => !isVoiceoverClip(c));
 
   let totalEndUs = 0;
   for (const c of clips) {
@@ -154,7 +165,7 @@ export function auditTimelineRetention(project: Project): RetentionAuditReport {
   }
 
   // 4. Transition Variety
-  const transitionCount = mainVisuals.slice(1).filter((c) => Boolean(c.transitionIn)).length;
+  const transitionCount = mainVisuals.slice(1).filter((c) => Boolean(c.transitionIn && c.transitionIn.type !== 'none')).length;
   if (mainVisuals.length >= 2 && transitionCount === 0) {
     score -= 10;
     const second = mainVisuals[1]!;
@@ -178,11 +189,26 @@ export function auditTimelineRetention(project: Project): RetentionAuditReport {
     }
   }
 
-  // 5. Caption Coverage
+  // 5. Caption Coverage (interval-merged union so overlapping text layers don't double-count)
+  const textIntervals = textClips
+    .map((tc) => [tc.timelineStartUs, tc.timelineStartUs + tc.durationUs] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
   let coveredTextUs = 0;
-  for (const tc of textClips) {
-    coveredTextUs += tc.durationUs;
+  let curStart = -1;
+  let curEnd = -1;
+  for (const [s, e] of textIntervals) {
+    if (curEnd < 0) {
+      curStart = s;
+      curEnd = e;
+    } else if (s <= curEnd) {
+      curEnd = Math.max(curEnd, e);
+    } else {
+      coveredTextUs += curEnd - curStart;
+      curStart = s;
+      curEnd = e;
+    }
   }
+  if (curEnd >= 0) coveredTextUs += curEnd - curStart;
   const captionCoveragePct = totalEndUs > 0 ? Math.min(100, Math.round((coveredTextUs / totalEndUs) * 100)) : 0;
   if (captionCoveragePct < 35 && totalDurationSec >= 4) {
     score -= 12;
@@ -203,10 +229,12 @@ export function auditTimelineRetention(project: Project): RetentionAuditReport {
     }
   }
 
-  // 6. Audio Balance / Ducking Check
-  const hasMusicBed = audioClips.length > 0;
-  const loudMusicClips = audioClips.filter((c) => !c.audio.muted && c.audio.volume > 0.65 && !c.audio.autoDucking);
-  const hasVoiceTrack = mainVisuals.some((c) => c.kind === 'video' && !c.audio.muted && c.audio.volume > 0.4) || audioClips.length >= 2;
+  // 6. Audio Balance / Ducking Check (only flag non-voiceover music beds, never speech/TTS voiceovers)
+  const hasMusicBed = musicAudioClips.length > 0;
+  const loudMusicClips = musicAudioClips.filter((c) => !c.audio.muted && c.audio.volume > 0.65 && !c.audio.autoDucking);
+  const hasVoiceTrack =
+    voiceoverAudioClips.length > 0 ||
+    mainVisuals.some((c) => c.kind === 'video' && !c.audio.muted && c.audio.volume > 0.4 && Boolean(project.assets[c.assetId ?? '']?.hasAudio));
   if (loudMusicClips.length > 0 && hasVoiceTrack) {
     score -= 10;
     issues.push({

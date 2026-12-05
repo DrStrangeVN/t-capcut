@@ -49,7 +49,7 @@ export const TemplateModal: React.FC = () => {
         <div
           className="nle-content-surface"
           onClick={(e) => e.stopPropagation()}
-          style={{ width: 'min(640px, 95vw)', maxHeight: '86vh', display: 'flex', flexDirection: 'column', borderRadius: 20, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.16)' }}
+          style={{ width: 'min(640px, 95vw)', maxHeight: '86vh', display: 'flex', flexDirection: 'column', borderRadius: 20, overflow: 'hidden', border: '1px solid var(--line2)' }}
         >
           <div style={{ padding: '14px 18px', background: 'linear-gradient(135deg, #0ea5e9, #6366f1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
@@ -75,11 +75,11 @@ export const TemplateModal: React.FC = () => {
             )}
             {importReport.missingMediaSlots.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#67e8f9' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)' }}>
                   Auto-Slot Replacement ({importReport.missingMediaSlots.length} clip gốc chưa có trên máy — chọn clip thay thế bên dưới):
                 </div>
                 {importReport.missingMediaSlots.map((slot) => (
-                  <div key={slot.clipId} style={{ padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div key={slot.clipId} style={{ padding: 10, borderRadius: 10, background: 'var(--raised)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <div>
                       <div style={{ fontSize: 12, fontWeight: 600 }}>#{slot.slotIndex + 1} · {slot.label}</div>
                       <div className="mono" style={{ fontSize: 10, color: 'var(--text-secondary)' }}>{(slot.durationUs / US_PER_SEC).toFixed(2)}s</div>
@@ -102,7 +102,7 @@ export const TemplateModal: React.FC = () => {
               </div>
             )}
           </div>
-          <div style={{ padding: '12px 18px', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'flex-end' }}>
+          <div style={{ padding: '12px 18px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'flex-end' }}>
             <button className="glass-btn glass-btn-primary" onClick={() => setImportReport(null)}>Xong & Chỉnh Trên Timeline</button>
           </div>
         </div>
@@ -170,7 +170,7 @@ export const TemplateModal: React.FC = () => {
           flexDirection: 'column',
           borderRadius: 20,
           overflow: 'hidden',
-          border: '1px solid rgba(255,255,255,0.16)',
+          border: '1px solid var(--line2)',
         }}
       >
         <div
@@ -302,8 +302,8 @@ export const TemplateModal: React.FC = () => {
                     style={{
                       padding: 10,
                       borderRadius: 12,
-                      background: 'rgba(255,255,255,0.04)',
-                      border: '1px solid rgba(255,255,255,0.1)',
+                      background: 'var(--raised)',
+                      border: '1px solid var(--line2)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 6,
@@ -314,7 +314,7 @@ export const TemplateModal: React.FC = () => {
                         #{idx + 1} · {slot.label}
                       </span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="mono" style={{ color: '#67e8f9' }}>
+                        <span className="mono" style={{ color: 'var(--cyan)' }}>
                           {(slot.durationUs / US_PER_SEC).toFixed(2)}s
                         </span>
                         <button
@@ -385,8 +385,8 @@ export const TemplateModal: React.FC = () => {
                     style={{
                       padding: 10,
                       borderRadius: 12,
-                      background: 'rgba(255,255,255,0.04)',
-                      border: '1px solid rgba(255,255,255,0.1)',
+                      background: 'var(--raised)',
+                      border: '1px solid var(--line2)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 6,
@@ -414,7 +414,7 @@ export const TemplateModal: React.FC = () => {
         <div
           style={{
             padding: '12px 18px',
-            borderTop: '1px solid rgba(255,255,255,0.08)',
+            borderTop: '1px solid var(--line)',
             display: 'flex',
             justifyContent: 'flex-end',
             gap: 10,

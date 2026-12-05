@@ -32,6 +32,11 @@ import {
   type SpeedState,
   type TextStyleState,
 } from '@t-capcut/schema';
+import {
+  CLIP_ANIM_COMBO_CATALOG,
+  CLIP_ANIM_IN_CATALOG,
+  CLIP_ANIM_OUT_CATALOG,
+} from '@t-capcut/presets';
 import { useEditorStore, type InspectorTab } from '../store/useEditorStore';
 
 const INSPECTOR_TABS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
@@ -45,34 +50,17 @@ const INSPECTOR_TABS: Array<{ id: InspectorTab; label: string; icon: React.React
 
 const ANIM_IN_LIST: Array<{ id: NonNullable<ClipAnimationState['in']>; label: string }> = [
   { id: 'none', label: 'None' },
-  { id: 'fade_in', label: 'Fade In' },
-  { id: 'zoom_in', label: 'Zoom In' },
-  { id: 'slide_left', label: 'Slide Left' },
-  { id: 'slide_right', label: 'Slide Right' },
-  { id: 'slide_up', label: 'Slide Up' },
-  { id: 'slide_down', label: 'Slide Down' },
-  { id: 'shake_in', label: 'Shake' },
-  { id: 'bounce_in', label: 'Bounce' },
-  { id: 'spin_in', label: 'Spin In' },
+  ...CLIP_ANIM_IN_CATALOG.map((a) => ({ id: a.id as NonNullable<ClipAnimationState['in']>, label: a.name })),
 ];
 
 const ANIM_OUT_LIST: Array<{ id: NonNullable<ClipAnimationState['out']>; label: string }> = [
   { id: 'none', label: 'None' },
-  { id: 'fade_out', label: 'Fade Out' },
-  { id: 'zoom_out', label: 'Zoom Out' },
-  { id: 'slide_left', label: 'Slide Left' },
-  { id: 'slide_right', label: 'Slide Right' },
-  { id: 'slide_down', label: 'Slide Down' },
-  { id: 'spin_out', label: 'Spin Out' },
+  ...CLIP_ANIM_OUT_CATALOG.map((a) => ({ id: a.id as NonNullable<ClipAnimationState['out']>, label: a.name })),
 ];
 
 const ANIM_COMBO_LIST: Array<{ id: NonNullable<ClipAnimationState['combo']>; label: string }> = [
   { id: 'none', label: 'None' },
-  { id: 'pendulum', label: 'Pendulum' },
-  { id: 'wobble', label: 'Wobble' },
-  { id: 'beat_pulse', label: 'Beat Pulse' },
-  { id: 'zoom_bounce', label: 'Zoom Bounce' },
-  { id: 'distort_swing', label: 'Distort Swing' },
+  ...CLIP_ANIM_COMBO_CATALOG.map((a) => ({ id: a.id as NonNullable<ClipAnimationState['combo']>, label: a.name })),
 ];
 
 const BLEND_MODES: BlendMode[] = [
@@ -137,6 +125,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
   const generateAiVoiceover = useEditorStore((s) => s.generateAiVoiceover);
   const playheadUs = useEditorStore((s) => s.playheadUs);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+  const setCanvasBackground = useEditorStore((s) => s.setCanvasBackground);
 
   const [curveChannel, setCurveChannel] = useState<'master' | 'red' | 'green' | 'blue'>('master');
   const [hslChannel, setHslChannel] = useState<string>('red');
@@ -151,7 +140,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
 
   return (
     <div className="nle-content-surface" style={{ width: widthPx, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', flexShrink: 0 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 3, padding: 8, borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 3, padding: 8, borderBottom: '1px solid var(--line)' }}>
         {INSPECTOR_TABS.map((t) => (
           <button
             key={t.id}
@@ -167,14 +156,63 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
 
       <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
         {!clip ? (
-          <div style={{ padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
-            Chọn 1 clip trên Timeline hoặc Player để tinh chỉnh thuộc tính.
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 8 }}>
+            <div style={{ padding: 14, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>
+              Chọn 1 clip trên Timeline hoặc Player để tinh chỉnh thuộc tính.
+            </div>
+            {project && (
+              <div className="v7-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700 }}>Nền Canvas (Canvas Background)</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+                  {(
+                    [
+                      { mode: 'black', label: 'Đen' },
+                      { mode: 'blur', label: 'Làm Mờ' },
+                      { mode: 'color', label: 'Màu Đơn' },
+                      { mode: 'gradient', label: 'Gradient' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.mode}
+                      className={`glass-btn ${(project.settings.canvasBackground?.mode ?? 'black') === item.mode ? 'glass-btn-active' : ''}`}
+                      style={{ fontSize: 10, padding: '5px 3px' }}
+                      onClick={() =>
+                        void setCanvasBackground({
+                          mode: item.mode,
+                          blurAmount: project.settings.canvasBackground?.blurAmount ?? 0.85,
+                          color: project.settings.canvasBackground?.color || '#0f172a',
+                          gradient: project.settings.canvasBackground?.gradient || ['#0f172a', '#1e293b'],
+                        })
+                      }
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                {project.settings.canvasBackground?.mode === 'color' && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+                    <span>Màu nền</span>
+                    <input
+                      type="color"
+                      value={project.settings.canvasBackground.color || '#0f172a'}
+                      onChange={(e) =>
+                        void setCanvasBackground({
+                          ...project.settings.canvasBackground!,
+                          mode: 'color',
+                          color: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 230 }}>{clip.name}</span>
-              <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 6, background: 'rgba(255,255,255,0.08)' }}>
+              <span className="mono" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 6, background: 'var(--hover)' }}>
                 {clip.kind.toUpperCase()}
               </span>
             </div>
@@ -192,6 +230,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                       if (c.text) {
                         c.text.text = v;
                         c.name = v.slice(0, 24);
+                        if (c.text.karaokeEnabled || (c.text.words && c.text.words.length > 0)) {
+                          const rawWords = v.trim().split(/\s+/).filter(Boolean);
+                          const stepUs = Math.floor(c.durationUs / Math.max(1, rawWords.length));
+                          c.text.words = rawWords.map((w, wi) => ({
+                            text: w,
+                            startUs: c.timelineStartUs + wi * stepUs,
+                            endUs: c.timelineStartUs + Math.min(c.durationUs, (wi + 1) * stepUs),
+                          }));
+                        }
                       }
                     });
                   }}
@@ -693,7 +740,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 </div>
 
                 {/* Crop 4 Edges */}
-                <div style={{ padding: 9, borderRadius: 12, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ padding: 9, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 11, fontWeight: 600 }}>Cắt Khung Hình (Crop L/R/T/B)</div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                     {(
@@ -754,10 +801,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                   const sx = (v: number) => 10 + v * 80;
                   const sy = (v: number) => 90 - v * 80;
                   return (
-                    <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                         <span style={{ fontSize: 11, fontWeight: 600 }}>Đồ thị Cubic Bezier</span>
-                        <span className="mono" style={{ fontSize: 10, color: '#67e8f9' }}>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--cyan)' }}>
                           [{x1.toFixed(2)}, {y1.toFixed(2)}, {x2.toFixed(2)}, {y2.toFixed(2)}]
                         </span>
                       </div>
@@ -803,7 +850,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 {videoSubTab === 'remove_bg' && (
                   <>
                     <div style={{ padding: 10, borderRadius: 12, background: 'rgba(34,211,238,0.08)', border: '1px solid rgba(34,211,238,0.28)', display: 'flex', flexDirection: 'column', gap: 7 }}>
-                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#67e8f9', display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--cyan)', display: 'flex', alignItems: 'center', gap: 5 }}>
                         <UserCheck size={13} /> Tách Nền Thông Minh (Auto Cutout / SAM)
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
@@ -842,7 +889,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                       </label>
                     </div>
 
-                    <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
                         <span>Phông Xanh (Chroma Key)</span>
                         <input
@@ -931,7 +978,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 )}
 
                 {videoSubTab === 'mask' && (
-                  <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ fontSize: 12, fontWeight: 600 }}>Mặt Nạ (Mask Shape)</div>
                     <select
                       className="glass-select"
@@ -1038,9 +1085,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 )}
 
                 {videoSubTab === 'retouch' && (
-                  <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: '#f9a8d4' }}>Làm Đẹp Khuôn Mặt &amp; Da (Retouch)</span>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--rose)' }}>Làm Đẹp Khuôn Mặt &amp; Da (Retouch)</span>
                       <button
                         className="glass-btn"
                         style={{ padding: '3px 7px', fontSize: 10 }}
@@ -1149,7 +1196,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
 
                 {clip.colorGrade.lutName && (
                   <div style={{ padding: 8, borderRadius: 10, background: 'rgba(34,211,238,0.1)', fontSize: 11 }}>
-                    <div className="mono" style={{ color: '#67e8f9', display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <div className="mono" style={{ color: 'var(--cyan)', display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                       <span>LUT: {clip.colorGrade.lutName}</span>
                       <span>{Math.round(clip.colorGrade.lutIntensity * 100)}%</span>
                     </div>
@@ -1212,7 +1259,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 )}
 
                 {adjustSubTab === 'curves' && (
-                  <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                  <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                       <span style={{ fontSize: 11, fontWeight: 600 }}>RGB Curves (Click thêm / kéo)</span>
                       <div style={{ display: 'flex', gap: 4 }}>
@@ -1284,7 +1331,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 )}
 
                 {adjustSubTab === 'hsl' && (
-                  <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <div style={{ fontSize: 11, fontWeight: 600 }}>HSL 8 Kênh Màu</div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4 }}>
                       {HSL_CHANNELS.map((ch) => (
@@ -1336,11 +1383,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 )}
 
                 {adjustSubTab === 'wheels' && (
-                  <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ fontSize: 11, fontWeight: 600 }}>Color Wheels (Lift / Gamma / Gain)</div>
                     {(['lift', 'gamma', 'gain'] as const).map((wheel) => (
                       <div key={wheel} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <div style={{ fontSize: 10.5, textTransform: 'uppercase', color: '#94a3b8' }}>{wheel}</div>
+                        <div style={{ fontSize: 10.5, textTransform: 'uppercase', color: 'var(--muted)' }}>{wheel}</div>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
                           {(['R', 'G', 'B'] as const).map((ch, idx) => (
                             <div key={ch} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -1615,8 +1662,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
             )}
 
             {inspectorTab === 'tracking' && (
-              <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#67e8f9', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Crosshair size={13} /> Motion Tracking (Bám Chuyển Động)
                 </div>
                 <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
@@ -1654,7 +1701,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                     {(clip.motionTrackPoints ?? []).map((pt, idx) => (
-                      <div key={idx} style={{ padding: 7, borderRadius: 8, background: 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 10.5 }}>
+                      <div key={idx} style={{ padding: 7, borderRadius: 8, background: 'var(--raised)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 10.5 }}>
                         <span className="mono" style={{ color: '#22d3ee' }}>{(pt.timeUs / US_PER_SEC).toFixed(2)}s</span>
                         <span className="mono">X:{pt.x.toFixed(2)} Y:{pt.y.toFixed(2)}</span>
                         <button
@@ -1900,7 +1947,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                       onPointerUp={() => void commitCurrentProject('Chỉnh Pitch Semitones')}
                     />
 
-                    <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ padding: 8, borderRadius: 10, background: 'var(--raised)', border: '1px solid var(--line)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, fontWeight: 600, marginBottom: 6 }}>
                         <span>5-Band Parametric EQ (dB)</span>
                         <button
@@ -1919,7 +1966,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                           const val = clip.audio.eqBands?.[idx] ?? 0;
                           return (
                             <div key={hz} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-                              <span className="mono" style={{ fontSize: 9.5, color: '#67e8f9' }}>{val > 0 ? `+${val}` : val}</span>
+                              <span className="mono" style={{ fontSize: 9.5, color: 'var(--cyan)' }}>{val > 0 ? `+${val}` : val}</span>
                               <input
                                 type="range"
                                 min={-12}

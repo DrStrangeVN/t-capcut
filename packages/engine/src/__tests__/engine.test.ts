@@ -470,6 +470,100 @@ describe('@t-capcut/engine', () => {
       assert.equal(subVtt.format, 'vtt');
       assert.ok(subVtt.content.startsWith('WEBVTT'));
 
+      // Regression: Script-to-Video with real macOS TTS voiceover + separate tracks + timeline-global Karaoke + no false loud_music audit
+      const s2vVoRes = await fetch(`${url}/api/ai/script-to-video`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: 'V7 Script TTS Voiceover',
+          scriptText: '[Hook]\nChào mừng đến T-CapCut.\n[Body]\nGiọng đọc và phụ đề khớp từng từ.',
+          aspectRatio: '9:16',
+          generateVoiceover: true,
+        }),
+      });
+      assert.equal(s2vVoRes.status, 200);
+      const s2vVoJson = (await s2vVoRes.json()) as {
+        project: {
+          id: string;
+          clips: Record<string, { id: string; kind: string; trackId: string; timelineStartUs: number; text?: { text: string; words?: Array<{ text: string; startUs: number; endUs: number }> } }>;
+        };
+        voiceoverCount: number;
+      };
+      assert.equal(s2vVoJson.voiceoverCount, 2);
+      const voAudioClips = Object.values(s2vVoJson.project.clips).filter((c) => c.kind === 'audio');
+      assert.ok(new Set(voAudioClips.map((c) => c.trackId)).size >= 2, 'Voiceover and BGM must sit on distinct audio tracks');
+      const voTxtClips = Object.values(s2vVoJson.project.clips)
+        .filter((c) => c.kind === 'text')
+        .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
+      assert.ok(voTxtClips.length >= 2);
+      assert.ok(
+        (voTxtClips[1]!.text?.words?.[0]?.startUs ?? 0) >= voTxtClips[1]!.timelineStartUs,
+        'Scene 2 karaoke words must use timeline-global timestamps'
+      );
+
+      const voAuditRes = await fetch(`${url}/api/ai/retention-audit`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: s2vVoJson.project.id, autoFix: false }),
+      });
+      assert.equal(voAuditRes.status, 200);
+      const voAuditJson = (await voAuditRes.json()) as { report: { issues: Array<{ id: string }> } };
+      assert.ok(
+        !voAuditJson.report.issues.some((i) => i.id === 'issue_loud_music'),
+        'TTS voiceover must NOT be flagged as loud music'
+      );
+
+      // Regression: batch-texts resyncs Karaoke words on edited text clips
+      const targetTxtId = voTxtClips[0]!.id;
+      const batchTxtRes = await fetch(`${url}/api/projects/${encodeURIComponent(s2vVoJson.project.id)}/batch-texts`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ edits: [{ clipId: targetTxtId, text: 'TIÊU ĐỀ MỚI V7' }] }),
+      });
+      assert.equal(batchTxtRes.status, 200);
+      const batchTxtJson = (await batchTxtRes.json()) as {
+        project: { clips: Record<string, { text?: { text: string; words?: Array<{ text: string }> } }> };
+      };
+      assert.equal(batchTxtJson.project.clips[targetTxtId]?.text?.text, 'TIÊU ĐỀ MỚI V7');
+      assert.equal(batchTxtJson.project.clips[targetTxtId]?.text?.words?.map((w) => w.text).join(' '), 'TIÊU ĐỀ MỚI V7');
+
+      // Regression: duplicate unknown project -> 404; explicit musicId:null & lutId:null respected
+      const dup404 = await fetch(`${url}/api/projects/nonexistent_proj_id/duplicate`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(dup404.status, 404);
+
+      const s2vNullRes = await fetch(`${url}/api/ai/script-to-video`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scriptText: 'Một câu đơn.', musicId: null, lutId: null }),
+      });
+      assert.equal(s2vNullRes.status, 200);
+      const s2vNullJson = (await s2vNullRes.json()) as { project: { clips: Record<string, { kind: string; colorGrade?: { lutId?: string | null } }> } };
+      assert.equal(Object.values(s2vNullJson.project.clips).some((c) => c.kind === 'audio'), false);
+      assert.equal(Object.values(s2vNullJson.project.clips).some((c) => Boolean(c.colorGrade?.lutId)), false);
+
+      // Regression: Animated GIF AND WebP export (incl. macOS img2webp fallback when FFmpeg lacks libwebp)
+      const gifRes = await fetch(`${url}/api/export/gif-webp`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: s2vJson.project.id, format: 'gif', width: 240, fps: 8, maxDurationSec: 2 }),
+      });
+      assert.equal(gifRes.status, 200);
+      const gifJson = (await gifRes.json()) as { result: { fileSizeBytes: number; outputPath: string } };
+      assert.ok(gifJson.result.fileSizeBytes > 500 && fs.existsSync(gifJson.result.outputPath));
+
+      const webpRes = await fetch(`${url}/api/export/gif-webp`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: s2vJson.project.id, format: 'webp', width: 240, fps: 8, maxDurationSec: 2 }),
+      });
+      assert.equal(webpRes.status, 200);
+      const webpJson = (await webpRes.json()) as { result: { fileSizeBytes: number; outputPath: string } };
+      assert.ok(webpJson.result.fileSizeBytes > 500 && fs.existsSync(webpJson.result.outputPath));
+
       // HTTP Streamable MCP endpoint (DNS rebinding guard + 36 tools)
       const badOriginRes = await fetch(`${url}/mcp`, {
         method: 'POST',

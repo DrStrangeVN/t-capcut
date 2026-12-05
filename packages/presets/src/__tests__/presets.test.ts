@@ -210,6 +210,14 @@ test('parseScriptToScenes splits Vietnamese scripts cleanly and handles edge cas
     'Câu đầu tiên mở màn thật ấn tượng để giữ chân người xem. Câu thứ hai giải thích lợi ích cốt lõi một cách dễ hiểu và trực quan. Câu thứ ba kêu gọi hành động ngay lập tức.'
   );
   assert.equal(paraScenes.length, 3);
+
+  // Standalone [Heading] lines merge with following narration instead of becoming literal "[Hook]"
+  const standaloneScenes = parseScriptToScenes('[Hook]\nMở đầu cực cuốn.\n[CTA]:\nBấm lưu video ngay!');
+  assert.equal(standaloneScenes.length, 2);
+  assert.equal(standaloneScenes[0]!.heading, 'Hook');
+  assert.equal(standaloneScenes[0]!.narration, 'Mở đầu cực cuốn.');
+  assert.equal(standaloneScenes[1]!.heading, 'CTA');
+  assert.equal(standaloneScenes[1]!.narration, 'Bấm lưu video ngay!');
 });
 
 test('all embedded offline .cube LUTs, .m4a Audio, and Stock MP4 files exist on disk and are non-empty', async () => {

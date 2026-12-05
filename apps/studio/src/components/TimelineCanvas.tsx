@@ -172,14 +172,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isLight = st.themeMode === 'light' || document.body.classList.contains('light');
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    // Ruler background
-    ctx.fillStyle = 'rgba(10, 14, 24, 0.85)';
+    // Ruler background (Light & Dark aware)
+    ctx.fillStyle = isLight ? 'rgba(241, 245, 249, 0.96)' : 'rgba(10, 14, 24, 0.85)';
     ctx.fillRect(0, 0, w, RULER_H);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.1)';
     ctx.beginPath();
     ctx.moveTo(0, RULER_H);
     ctx.lineTo(w, RULER_H);
@@ -189,7 +190,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     if (proj.inPointUs != null && proj.outPointUs != null && proj.outPointUs > proj.inPointUs) {
       const ix = usToX(proj.inPointUs);
       const ox = usToX(proj.outPointUs);
-      ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
+      ctx.fillStyle = isLight ? 'rgba(0, 113, 227, 0.22)' : 'rgba(34, 211, 238, 0.25)';
       ctx.fillRect(ix, RULER_H - 6, Math.max(4, ox - ix), 6);
     }
 
@@ -198,11 +199,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     const startSec = Math.floor(scrollLeft / zoom / stepSec) * stepSec;
     const endSec = Math.ceil((scrollLeft + w) / zoom) + stepSec;
     ctx.font = '10px "SF Mono", ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.fillStyle = isLight ? 'rgba(51, 65, 85, 0.88)' : 'rgba(148, 163, 184, 0.85)';
 
     for (let s = Math.max(0, startSec); s <= endSec; s += stepSec) {
       const x = s * zoom - scrollLeft;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.18)' : 'rgba(255, 255, 255, 0.18)';
       ctx.beginPath();
       ctx.moveTo(x, RULER_H - 9);
       ctx.lineTo(x, RULER_H);
@@ -215,9 +216,19 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     // Track lanes & clips
     activeTracks.forEach((tr, rowIdx) => {
       const y = RULER_H + rowIdx * TRACK_H;
-      ctx.fillStyle = tr.isMain ? 'rgba(34, 211, 238, 0.045)' : rowIdx % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'rgba(0,0,0,0.14)';
+      ctx.fillStyle = isLight
+        ? tr.isMain
+          ? 'rgba(0, 113, 227, 0.055)'
+          : rowIdx % 2 === 0
+            ? 'rgba(255, 255, 255, 0.72)'
+            : 'rgba(241, 245, 249, 0.75)'
+        : tr.isMain
+          ? 'rgba(34, 211, 238, 0.045)'
+          : rowIdx % 2 === 0
+            ? 'rgba(255,255,255,0.015)'
+            : 'rgba(0,0,0,0.14)';
       ctx.fillRect(0, y, w, TRACK_H);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.06)';
       ctx.beginPath();
       ctx.moveTo(0, y + TRACK_H);
       ctx.lineTo(w, y + TRACK_H);
@@ -940,10 +951,10 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
 
       {/* Track Headers + Virtualized Canvas Body */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
-        <div className="glass-scroll" style={{ width: HEADER_W, borderRight: '1px solid rgba(255,255,255,0.08)', background: 'rgba(8, 11, 19, 0.72)', overflowY: 'auto' }}>
-          <div style={{ height: RULER_H, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 10px', fontSize: 10, color: 'var(--text-secondary)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+        <div className="glass-scroll" style={{ width: HEADER_W, borderRight: '1px solid var(--line)', background: 'var(--panel)', overflowY: 'auto' }}>
+          <div style={{ height: RULER_H, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 10px', fontSize: 10, color: 'var(--muted)', borderBottom: '1px solid var(--line)' }}>
             <span>TRACKS ({tracks.length})</span>
-            {selectedClipIds.length > 1 && <span style={{ color: '#22d3ee' }}>{selectedClipIds.length} chọn</span>}
+            {selectedClipIds.length > 1 && <span style={{ color: 'var(--accent)' }}>{selectedClipIds.length} chọn</span>}
           </div>
           {tracks.map((tr: Track) => (
             <div
@@ -954,22 +965,22 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                borderBottom: '1px solid rgba(255,255,255,0.06)',
+                borderBottom: '1px solid var(--line)',
                 fontSize: 11,
               }}
             >
               <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 96 }}>
-                <div style={{ fontWeight: 600, color: tr.isMain ? '#22d3ee' : '#e2e8f0' }}>{tr.name}</div>
-                <div style={{ fontSize: 9.5, color: 'var(--text-secondary)' }}>{tr.type}</div>
+                <div style={{ fontWeight: 600, color: tr.isMain ? 'var(--accent)' : 'var(--text)' }}>{tr.name}</div>
+                <div style={{ fontSize: 9.5, color: 'var(--muted)' }}>{tr.type}</div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                 <button
                   onClick={() => void toggleTrackProp(tr.id, 'solo')}
                   style={{
-                    background: tr.solo ? 'rgba(251,191,36,0.22)' : 'none',
+                    background: tr.solo ? 'var(--amber-s)' : 'none',
                     border: 'none',
                     borderRadius: 4,
-                    color: tr.solo ? '#fbbf24' : '#64748b',
+                    color: tr.solo ? 'var(--amber)' : 'var(--dim)',
                     cursor: 'pointer',
                     fontSize: 10,
                     fontWeight: 700,
@@ -981,7 +992,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 </button>
                 <button
                   onClick={() => void toggleTrackProp(tr.id, 'muted')}
-                  style={{ background: 'none', border: 'none', color: tr.muted ? '#fb7185' : '#94a3b8', cursor: 'pointer', padding: 2 }}
+                  style={{ background: 'none', border: 'none', color: tr.muted ? 'var(--rose)' : 'var(--muted)', cursor: 'pointer', padding: 2 }}
                   title="Mute Track"
                 >
                   {tr.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
@@ -989,7 +1000,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 {tr.isMain && (
                   <button
                     onClick={() => void toggleTrackProp(tr.id, 'magnetic')}
-                    style={{ background: 'none', border: 'none', color: tr.magnetic ? '#22d3ee' : '#64748b', cursor: 'pointer', padding: 2 }}
+                    style={{ background: 'none', border: 'none', color: tr.magnetic ? 'var(--accent)' : 'var(--dim)', cursor: 'pointer', padding: 2 }}
                     title="Magnetic Main Track"
                   >
                     <Magnet size={12} />
@@ -997,7 +1008,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 )}
                 <button
                   onClick={() => void toggleTrackProp(tr.id, 'locked')}
-                  style={{ background: 'none', border: 'none', color: tr.locked ? '#fbbf24' : '#64748b', cursor: 'pointer', padding: 2 }}
+                  style={{ background: 'none', border: 'none', color: tr.locked ? 'var(--amber)' : 'var(--dim)', cursor: 'pointer', padding: 2 }}
                   title="Lock Track"
                 >
                   <Lock size={12} />
@@ -1005,7 +1016,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 {!tr.isMain && (
                   <button
                     onClick={() => void removeTrack(tr.id)}
-                    style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 2 }}
+                    style={{ background: 'none', border: 'none', color: 'var(--dim)', cursor: 'pointer', padding: 2 }}
                     title="Xóa Track trống"
                   >
                     <Trash2 size={11} />

@@ -153,13 +153,24 @@ export function drawTextOverlay2D(
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  if (t.shadowBlur > 0) {
+  if (t.glowColor) {
+    ctx.shadowColor = t.glowColor;
+    ctx.shadowBlur = Math.max(14, (t.shadowBlur || 16) * baseScale);
+    ctx.shadowOffsetY = 0;
+  } else if (t.shadowBlur > 0) {
     ctx.shadowColor = t.shadowColor || 'rgba(0,0,0,0.7)';
     ctx.shadowBlur = t.shadowBlur * baseScale;
     ctx.shadowOffsetY = t.shadowOffsetY * baseScale;
   }
 
-  const words = t.karaokeEnabled && t.words && t.words.length > 0 ? t.words : null;
+  const rawWords = t.karaokeEnabled && t.words && t.words.length > 0 ? t.words : null;
+  const isClipLocalWords =
+    Boolean(rawWords && rawWords.length > 0) &&
+    clip.timelineStartUs > 50_000 &&
+    rawWords![rawWords!.length - 1]!.endUs <= clip.durationUs + 150_000 &&
+    rawWords![0]!.startUs < clip.timelineStartUs - 50_000;
+  const wordTimeOffsetUs = isClipLocalWords ? clip.timelineStartUs : 0;
+  const words = rawWords;
   const preset = t.karaokePreset || 'classic-pill';
   const padX = Math.max(10, (t.backgroundPadding || 12) * baseScale * 1.2);
   const padY = Math.max(6, (t.backgroundPadding || 12) * baseScale * 0.75);
@@ -213,8 +224,10 @@ export function drawTextOverlay2D(
       let cursorX = -rw * 0.5;
 
       row.forEach(({ word: wd, width: wordW }) => {
-        const active = playheadUs >= wd.startUs && playheadUs <= wd.endUs;
-        const past = playheadUs > wd.endUs;
+        const wStart = wd.startUs + wordTimeOffsetUs;
+        const wEnd = wd.endUs + wordTimeOffsetUs;
+        const active = playheadUs >= wStart && playheadUs <= wEnd;
+        const past = playheadUs > wEnd;
         const cx = cursorX + wordW * 0.5;
 
         ctx.save();
@@ -296,6 +309,9 @@ export function drawTextOverlay2D(
     return out.length > 0 ? out : [''];
   };
 
+  const subFontSize = Math.max(12, Math.round(fontSize * 0.56));
+  const hasSubtitle = Boolean(t.subtitleText && t.subtitleText.trim());
+  const subH = hasSubtitle ? subFontSize * 1.45 : 0;
   const fullLines = wrapParagraphs(fullStr);
   const drawnLines = wrapParagraphs(drawnText);
   const maxTextW = Math.max(...fullLines.map((l) => ctx.measureText(l).width), 40);
@@ -303,14 +319,63 @@ export function drawTextOverlay2D(
   const gapW = t.badgeText ? 12 * baseScale : 0;
   const totalContentW = maxTextW + badgeW + gapW;
   const boxW = totalContentW + padX * 2;
-  const boxH = fullLines.length * lineH + padY * 2;
+  const boxH = fullLines.length * lineH + subH + padY * 2;
 
-  if (hasBg) {
+  const bubble = t.bubbleStyle && t.bubbleStyle !== 'none' ? t.bubbleStyle : null;
+  if (bubble) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    const rad = bubble === 'comic_burst' ? 6 * baseScale : Math.max(14, t.backgroundRadius * baseScale);
+    ctx.fillStyle =
+      bubble === 'imessage_blue'
+        ? '#0A84FF'
+        : bubble === 'chat_white'
+          ? '#F8FAFC'
+          : bubble === 'comic_burst'
+            ? '#FACC15'
+            : bubble === 'neon_box'
+              ? 'rgba(8, 15, 30, 0.85)'
+              : bubble === 'ribbon_banner'
+                ? '#D97706'
+                : bubble === 'sticky_note'
+                  ? '#FEF08A'
+                  : t.backgroundColor || 'rgba(15, 23, 42, 0.76)';
+    ctx.beginPath();
+    ctx.roundRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH, rad);
+    ctx.fill();
+    if (bubble === 'imessage_blue' || bubble === 'chat_white') {
+      const tailX = bubble === 'imessage_blue' ? boxW * 0.34 : -boxW * 0.34;
+      ctx.beginPath();
+      ctx.moveTo(tailX, boxH * 0.5 - 2);
+      ctx.lineTo(tailX + (bubble === 'imessage_blue' ? 14 : -14) * baseScale, boxH * 0.5 + 14 * baseScale);
+      ctx.lineTo(tailX + (bubble === 'imessage_blue' ? -10 : 10) * baseScale, boxH * 0.5 - 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    if (bubble === 'neon_box' || bubble === 'comic_burst') {
+      ctx.strokeStyle = bubble === 'comic_burst' ? '#09090B' : t.accentBarColor || '#22D3EE';
+      ctx.lineWidth = Math.max(2, 3 * baseScale);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (hasBg) {
     ctx.save();
     ctx.fillStyle = t.backgroundColor;
     ctx.beginPath();
     ctx.roundRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH, Math.max(8, t.backgroundRadius * baseScale));
     ctx.fill();
+    if (t.accentBarColor) {
+      ctx.fillStyle = t.accentBarColor;
+      ctx.beginPath();
+      ctx.roundRect(-boxW * 0.5, -boxH * 0.5, Math.max(4, 6 * baseScale), boxH, 3 * baseScale);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (t.accentBarColor) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = t.accentBarColor;
+    ctx.fillRect(-boxW * 0.42, boxH * 0.5 - 3 * baseScale, boxW * 0.84, Math.max(3, 4 * baseScale));
     ctx.restore();
   }
 
@@ -321,19 +386,19 @@ export function drawTextOverlay2D(
     ctx.shadowBlur = 0;
     const bx = -totalContentW * 0.5;
     const bH = fontSize * 0.98;
-    ctx.fillStyle = '#22D3EE';
+    ctx.fillStyle = t.accentBarColor || '#22D3EE';
     ctx.beginPath();
-    ctx.roundRect(bx, -bH * 0.5, badgeW, bH, 8 * baseScale);
+    ctx.roundRect(bx, -bH * 0.5 - subH * 0.35, badgeW, bH, 8 * baseScale);
     ctx.fill();
     ctx.font = `800 ${Math.round(fontSize * 0.62)}px ${t.fontFamily}`;
     ctx.fillStyle = '#04121C';
     ctx.textAlign = 'center';
-    ctx.fillText(t.badgeText, bx + badgeW * 0.5, 1);
+    ctx.fillText(t.badgeText, bx + badgeW * 0.5, 1 - subH * 0.35);
     ctx.restore();
   }
 
   ctx.textAlign = 'center';
-  const startY = -((drawnLines.length - 1) * lineH) * 0.5;
+  const startY = -((drawnLines.length - 1) * lineH) * 0.5 - subH * 0.4;
   drawnLines.forEach((line, li) => {
     const ly = startY + li * lineH;
     if (t.strokeWidth > 0) {
@@ -344,6 +409,15 @@ export function drawTextOverlay2D(
     ctx.fillStyle = t.color;
     ctx.fillText(line, textCenterX, ly);
   });
+
+  if (hasSubtitle) {
+    ctx.save();
+    ctx.font = `600 ${subFontSize}px ${t.fontFamily}`;
+    ctx.fillStyle = t.accentBarColor || 'rgba(241, 245, 249, 0.85)';
+    const subY = startY + drawnLines.length * lineH + subFontSize * 0.15;
+    ctx.fillText(t.subtitleText!.trim(), textCenterX, subY);
+    ctx.restore();
+  }
 
   if (isSelected) {
     ctx.strokeStyle = '#22d3ee';

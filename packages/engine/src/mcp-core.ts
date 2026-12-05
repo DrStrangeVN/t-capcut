@@ -1,7 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import { ASPECT_RATIO_DIMENSIONS, US_PER_SEC, createDefaultAudioState, createDefaultChromaKey, createDefaultColorGrade, createDefaultMask, createDefaultSpeed, createDefaultTextStyle, createDefaultTransform, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, } from '@t-capcut/schema';
+import { ASPECT_RATIO_DIMENSIONS, US_PER_SEC, createDefaultAudioState, createDefaultChromaKey, createDefaultColorGrade, createDefaultMask, createDefaultSpeed, createDefaultTextStyle, createDefaultTransform, exportSubtitlesToASS, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, } from '@t-capcut/schema';
 import { AUDIO_BY_ID, AUDIO_MUSIC_CATALOG, AUDIO_SFX_CATALOG, BODY_EFFECTS_CATALOG, CLIP_ANIM_COMBO_CATALOG, CLIP_ANIM_IN_CATALOG, CLIP_ANIM_OUT_CATALOG, DEFAULT_BRAND_KITS, DEMO_SCENES_CATALOG, LUTS_CATALOG, LUT_BY_ID, STICKERS_CATALOG, STOCK_BY_ID, STOCK_MEDIA_CATALOG, SUB_TEMPLATES_CATALOG, TEMPLATE_BY_ID, TEXT_CATALOG, TEXT_TEMPLATES_CATALOG, TRANSITIONS_CATALOG, TRANSITION_BY_ID, VFX_BY_ID, VFX_CATALOG, VIDEO_TEMPLATES_CATALOG, applyBrandKitToProject, applyVideoTemplateToProject, buildAutoBeatMontageProject, buildComposedTextStyle, buildTextStyleFromPreset, insertSubTemplateAtPlayhead, } from '@t-capcut/presets';
 import { detectBeats, detectScenes, detectSilence, detectViralHighlights, findFillerWordSpans, generateLocalTtsVoiceover, getAiCapabilities, runAppleVisionFaceTrack, runAppleVisionMatting, separateAudioStems, stabilizeVideoFfmpeg, transcribeMedia, upscaleVideoFfmpeg, } from './ai.js';
 import { applyChatCutPlan, buildChatCutPlan } from './chatcut.js';
@@ -51,8 +51,8 @@ export interface McpCoreOptions {
   onAssetRegistered?: (asset: MediaAsset) => void;
 }
 
-export const MCP_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
-export const MCP_TOOLS_V2 = [
+export const MCP_PROTOCOL_VERSIONS: string[] = ['2025-03-26', '2024-11-05'];
+export const MCP_TOOLS_V2: McpToolDefinition[] = [
     {
         name: 'tcapcut_list_projects',
         description: 'List all T-CapCut projects stored in the local SQLite database with clip counts, aspect ratios, and update timestamps.',
@@ -594,9 +594,10 @@ export const MCP_TOOLS_V2 = [
                 projectId: { type: 'string' },
                 clipId: { type: 'string', description: 'Target clip ID to swap media on' },
                 filePath: { type: 'string', description: 'Absolute path to replacement local media file' },
+                assetId: { type: 'string', description: 'Optional existing project assetId to swap in instead of filePath' },
                 sourceStartSec: { type: 'number', description: 'Optional slip offset inside the replacement file (seconds)' },
             },
-            required: ['projectId', 'clipId', 'filePath'],
+            required: ['projectId', 'clipId'],
         },
         annotations: { title: 'Replace Clip Media', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -643,12 +644,12 @@ export const MCP_TOOLS_V2 = [
     },
     {
         name: 'tcapcut_export_subtitles',
-        description: 'Export all project text/caption clips directly to SRT or WebVTT (.vtt) text and optionally save to disk.',
+        description: 'Export all project text/caption clips directly to SRT, WebVTT (.vtt), or ASS Karaoke (.ass) text and optionally save to disk.',
         inputSchema: {
             type: 'object',
             properties: {
                 projectId: { type: 'string' },
-                format: { type: 'string', enum: ['srt', 'vtt'], description: 'Subtitle format (default: srt)' },
+                format: { type: 'string', enum: ['srt', 'vtt', 'ass'], description: 'Subtitle format (default: srt)' },
                 outputPath: { type: 'string', description: 'Optional absolute path to write the subtitle file' },
             },
             required: ['projectId'],
@@ -1878,7 +1879,11 @@ export class TCapCutMcpCore {
                 const capId = `tts_cap_${Date.now()}`;
                 const style = createDefaultTextStyle(text);
                 style.karaokeEnabled = true;
-                style.words = tts.segment.words;
+                style.words = tts.segment.words.map((w) => ({
+                    text: w.text,
+                    startUs: startUs + w.startUs,
+                    endUs: startUs + w.endUs,
+                }));
                 project.clips[capId] = {
                     id: capId,
                     trackId: textTrack.id,
@@ -2092,8 +2097,8 @@ export class TCapCutMcpCore {
                 language: args.language ?? 'vi',
                 voiceName: typeof args.voiceName === 'string' ? args.voiceName : undefined,
                 generateVoiceover: Boolean(args.generateVoiceover),
-                lutId: typeof args.lutId === 'string' ? args.lutId : undefined,
-                musicId: typeof args.musicId === 'string' ? args.musicId : undefined,
+                lutId: args.lutId === null ? null : typeof args.lutId === 'string' ? args.lutId : undefined,
+                musicId: args.musicId === null ? null : typeof args.musicId === 'string' ? args.musicId : undefined,
                 brandKit,
                 presetsAssetsDir: this.opts.presetsAssetsDir,
                 mediaDir: this.mediaDir,
@@ -2170,12 +2175,16 @@ export class TCapCutMcpCore {
         if (name === 'tcapcut_replace_clip_media') {
             const project = this.requireProject(args.projectId);
             const clipId = String(args.clipId ?? '');
-            const filePath = String(args.filePath ?? '');
+            const filePath = typeof args.filePath === 'string' ? args.filePath.trim() : '';
+            const assetIdArg = typeof args.assetId === 'string' ? args.assetId.trim() : '';
             const next = JSON.parse(JSON.stringify(project));
             const clip = next.clips[clipId];
             if (!clip) throw new Error(`Clip not found: ${clipId}`);
-            if (!fs.existsSync(filePath)) throw new Error(`Replacement file not found: ${filePath}`);
-            const asset = await this.registerMediaFile(filePath, 'swap');
+            let asset = assetIdArg ? (next.assets[assetIdArg] ?? this.opts.db.findAssetById(assetIdArg)) : null;
+            if (!asset) {
+                if (!filePath || !fs.existsSync(filePath)) throw new Error(`Replacement file not found: ${filePath || '(empty)'}`);
+                asset = await this.registerMediaFile(filePath, 'swap');
+            }
             next.assets[asset.id] = asset;
             clip.assetId = asset.id;
             clip.kind = asset.kind === 'image' ? 'image' : asset.kind === 'audio' ? 'audio' : 'video';
@@ -2196,6 +2205,15 @@ export class TCapCutMcpCore {
                 if (typeof ed.text === 'string') {
                     c.text.text = ed.text;
                     c.name = ed.text.slice(0, 28) || c.name;
+                    if (c.text.karaokeEnabled || (Array.isArray(c.text.words) && c.text.words.length > 0)) {
+                        const rawWords = ed.text.trim().split(/\s+/).filter(Boolean);
+                        const stepUs = Math.floor(c.durationUs / Math.max(1, rawWords.length));
+                        c.text.words = rawWords.map((w, wi) => ({
+                            text: w,
+                            startUs: c.timelineStartUs + wi * stepUs,
+                            endUs: c.timelineStartUs + Math.min(c.durationUs, (wi + 1) * stepUs),
+                        }));
+                    }
                 }
                 if (typeof ed.subtitleText === 'string') c.text.subtitleText = ed.subtitleText;
                 if (typeof ed.color === 'string') c.text.color = ed.color;
@@ -2217,13 +2235,25 @@ export class TCapCutMcpCore {
                 next.tracks.find((t) => t.isMain)?.id ||
                 next.tracks[0]?.id;
             let modified = 0;
+            const shiftWords = (clip, deltaUs) => {
+                if (clip.text?.words && Array.isArray(clip.text.words)) {
+                    clip.text.words = clip.text.words.map((w) => ({
+                        ...w,
+                        startUs: Math.max(0, w.startUs + deltaUs),
+                        endUs: Math.max(50_000, w.endUs + deltaUs),
+                    }));
+                }
+            };
             for (const c of Object.values(next.clips)) {
                 if (c.trackId !== targetTrackId || c.locked) continue;
                 const cStart = c.timelineStartUs;
                 const cEnd = cStart + c.durationUs;
+                const rate = c.speed?.mode === 'uniform' ? Math.max(0.1, c.speed.rate || 1) : 1;
                 if (cEnd <= startUs) continue;
                 if (cStart >= endUs) {
-                    c.timelineStartUs = Math.max(0, cStart - spanUs);
+                    const nextStart = Math.max(0, cStart - spanUs);
+                    shiftWords(c, nextStart - cStart);
+                    c.timelineStartUs = nextStart;
                     modified++;
                 } else if (cStart >= startUs && cEnd <= endUs) {
                     delete next.clips[c.id];
@@ -2231,28 +2261,45 @@ export class TCapCutMcpCore {
                 } else if (cStart < startUs && cEnd > endUs) {
                     const leftDur = startUs - cStart;
                     const rightDur = cEnd - endUs;
-                    const rightClip = {
-                        ...JSON.parse(JSON.stringify(c)),
-                        id: `${c.id}_rip_${Math.random().toString(36).slice(2, 6)}`,
-                        timelineStartUs: startUs,
-                        durationUs: rightDur,
-                        sourceStartUs: c.sourceStartUs + (endUs - cStart),
-                        sourceDurationUs: rightDur,
-                    };
-                    c.durationUs = leftDur;
-                    c.sourceDurationUs = leftDur;
-                    next.clips[rightClip.id] = rightClip;
+                    if (rightDur >= 50_000) {
+                        const rightClip = {
+                            ...JSON.parse(JSON.stringify(c)),
+                            id: `${c.id}_rip_${Math.random().toString(36).slice(2, 6)}`,
+                            timelineStartUs: startUs,
+                            durationUs: rightDur,
+                            sourceStartUs: c.sourceStartUs + Math.round((endUs - cStart) * rate),
+                            sourceDurationUs: Math.max(50_000, Math.round(rightDur * rate)),
+                        };
+                        next.clips[rightClip.id] = rightClip;
+                    }
+                    if (leftDur < 50_000) {
+                        delete next.clips[c.id];
+                    } else {
+                        c.durationUs = leftDur;
+                        c.sourceDurationUs = Math.max(50_000, Math.round(leftDur * rate));
+                    }
                     modified++;
                 } else if (cStart < startUs && cEnd > startUs) {
-                    c.durationUs = startUs - cStart;
-                    c.sourceDurationUs = c.durationUs;
+                    const leftDur = startUs - cStart;
+                    if (leftDur < 50_000) {
+                        delete next.clips[c.id];
+                    } else {
+                        c.durationUs = leftDur;
+                        c.sourceDurationUs = Math.max(50_000, Math.round(leftDur * rate));
+                    }
                     modified++;
                 } else if (cStart < endUs && cEnd > endUs) {
                     const trimmed = endUs - cStart;
-                    c.timelineStartUs = startUs;
-                    c.sourceStartUs += trimmed;
-                    c.durationUs = Math.max(100_000, c.durationUs - trimmed);
-                    c.sourceDurationUs = c.durationUs;
+                    const remDur = c.durationUs - trimmed;
+                    if (remDur < 50_000) {
+                        delete next.clips[c.id];
+                    } else {
+                        shiftWords(c, startUs - cStart);
+                        c.timelineStartUs = startUs;
+                        c.sourceStartUs += Math.round(trimmed * rate);
+                        c.durationUs = remDur;
+                        c.sourceDurationUs = Math.max(50_000, Math.round(remDur * rate));
+                    }
                     modified++;
                 }
             }
@@ -2261,10 +2308,12 @@ export class TCapCutMcpCore {
         }
         if (name === 'tcapcut_export_subtitles') {
             const project = this.requireProject(args.projectId);
-            const fmt = args.format === 'vtt' ? 'vtt' : 'srt';
+            const fmt = args.format === 'vtt' ? 'vtt' : args.format === 'ass' ? 'ass' : 'srt';
             const content = fmt === 'vtt'
                 ? exportSubtitlesToVTT(Object.values(project.clips))
-                : exportSubtitlesToSRT(Object.values(project.clips));
+                : fmt === 'ass'
+                    ? exportSubtitlesToASS(Object.values(project.clips), project.settings.width, project.settings.height)
+                    : exportSubtitlesToSRT(Object.values(project.clips));
             let savedPath = null;
             if (typeof args.outputPath === 'string' && args.outputPath.trim()) {
                 fs.mkdirSync(path.dirname(args.outputPath.trim()), { recursive: true });

@@ -120,7 +120,7 @@ export const TemplateHubModal: React.FC = () => {
           flexDirection: 'column',
           borderRadius: 20,
           overflow: 'hidden',
-          border: '1px solid rgba(255,255,255,0.16)',
+          border: '1px solid var(--line2)',
         }}
       >
         {/* Modal Header */}
@@ -129,7 +129,7 @@ export const TemplateHubModal: React.FC = () => {
             flexShrink: 0,
             padding: '14px 20px',
             background: 'linear-gradient(135deg, rgba(14,165,233,0.28), rgba(168,85,247,0.28))',
-            borderBottom: '1px solid rgba(255,255,255,0.1)',
+            borderBottom: '1px solid var(--line2)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -183,7 +183,7 @@ export const TemplateHubModal: React.FC = () => {
         {hubTab === 'builtin' ? (
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
             {/* Search & Filters */}
-            <div style={{ flexShrink: 0, padding: '12px 20px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ flexShrink: 0, padding: '12px 20px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
                   <Search size={13} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-secondary)' }} />
@@ -246,8 +246,8 @@ export const TemplateHubModal: React.FC = () => {
                     style={{
                       borderRadius: 14,
                       overflow: 'hidden',
-                      background: 'rgba(255,255,255,0.04)',
-                      border: '1px solid rgba(255,255,255,0.1)',
+                      background: 'var(--raised)',
+                      border: '1px solid var(--line2)',
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
@@ -290,13 +290,13 @@ export const TemplateHubModal: React.FC = () => {
                         </div>
 
                         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                          <span className="mono" style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: '#e2e8f0' }}>
+                          <span className="mono" style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: 'var(--text)' }}>
                             {tpl.slots.length} Clips
                           </span>
-                          <span className="mono" style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: '#67e8f9' }}>
+                          <span className="mono" style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: 'var(--cyan)' }}>
                             {tpl.bpm} BPM
                           </span>
-                          <span style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: '#fde68a' }}>
+                          <span style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: 'var(--amber)' }}>
                             {tpl.categoryLabel}
                           </span>
                         </div>
@@ -305,7 +305,7 @@ export const TemplateHubModal: React.FC = () => {
                       <div style={{ padding: '10px 12px 6px' }}>
                         <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.3 }}>{tpl.name}</div>
                         <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.4 }}>{tpl.desc}</div>
-                        <div style={{ marginTop: 7, fontSize: 10, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ marginTop: 7, fontSize: 10, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <Music size={10} color="#34d399" />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{musicName} · {lutName}</span>
                         </div>
@@ -374,10 +374,10 @@ export const TemplateHubModal: React.FC = () => {
             </div>
 
             {/* Scanner on Mac */}
-            <div style={{ padding: 14, borderRadius: 14, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ padding: 14, borderRadius: 14, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#67e8f9' }}>Quét Dự Án CapCut / JianYing Cài Trên Máy Mac</div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--cyan)' }}>Quét Dự Án CapCut / JianYing Cài Trên Máy Mac</div>
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                     Tự động kiểm tra `~/Movies/CapCut/...`, App Store Container (`com.lemon.lvoverseas`) và JianYing Pro.
                   </div>
@@ -425,8 +425,8 @@ export const TemplateHubModal: React.FC = () => {
                       style={{
                         padding: '8px 12px',
                         borderRadius: 10,
-                        background: 'rgba(255,255,255,0.04)',
-                        border: '1px solid rgba(255,255,255,0.08)',
+                        background: 'var(--raised)',
+                        border: '1px solid var(--line)',
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
@@ -451,7 +451,7 @@ export const TemplateHubModal: React.FC = () => {
             </div>
 
             {/* Export Shareable / CapCut */}
-            <div style={{ padding: 14, borderRadius: 14, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ padding: 14, borderRadius: 14, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div>
                 <div style={{ fontSize: 13, fontWeight: 700 }}>Lưu Dự Án Hiện Tại Thành Mẫu Dùng Lại / Chia Sẻ</div>
                 <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Đóng gói thành file `.tcapcut-tpl` hoặc xuất ngược về CapCut `draft_content.json`.</div>

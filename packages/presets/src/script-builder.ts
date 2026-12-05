@@ -95,39 +95,58 @@ export function parseScriptToScenes(
   const normalized = rawScript.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
 
-  // Split by blank lines or single lines; if a single long paragraph, split by sentences.
-  let chunks = normalized
+  // Split by blank lines or single lines; merge standalone [Heading] lines with the following narration line.
+  const rawLines = normalized
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
 
-  if (chunks.length === 1 && chunks[0].length > 110) {
-    chunks = chunks[0]
+  let chunks: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i]!;
+    if (/^\[([^\]]+)\]\s*:?\s*$/.test(line) && i + 1 < rawLines.length && !/^\[([^\]]+)\]\s*:?\s*$/.test(rawLines[i + 1]!)) {
+      chunks.push(`${line.replace(/:\s*$/, '')} ${rawLines[i + 1]!}`);
+      i++;
+    } else {
+      chunks.push(line);
+    }
+  }
+
+  if (chunks.length === 1 && chunks[0]!.length > 110) {
+    chunks = chunks[0]!
       .split(/(?<=[.!?…])\s+/)
       .map((s) => s.trim())
       .filter(Boolean);
   }
 
-  return chunks.map((chunk, idx) => {
-    const tagMatch = chunk.match(/^\[([^\]]+)\]\s*(.+)$/);
-    const heading = tagMatch ? tagMatch[1].trim() : idx === 0 ? 'Hook' : `Cảnh ${idx + 1}`;
-    const narration = (tagMatch ? tagMatch[2] : chunk).trim();
-    const words = narration.split(/\s+/).filter(Boolean);
-    const estSec = Number(
-      Math.max(minSceneSec, Math.min(maxSceneSec, words.length / wordsPerSec + 0.55)).toFixed(2)
-    );
+  return chunks
+    .map((chunk, idx): ScriptSceneSpec | null => {
+      const tagMatch = chunk.match(/^\[([^\]]+)\]\s*:?\s*(.*)$/);
+      const heading = tagMatch ? tagMatch[1]!.trim() : idx === 0 ? 'Hook' : `Cảnh ${idx + 1}`;
+      const narration = (tagMatch ? tagMatch[2]! : chunk).trim();
+      if (!narration) return null;
+      const words = narration.split(/\s+/).filter(Boolean);
+      const estSec = Number(
+        Math.max(minSceneSec, Math.min(maxSceneSec, words.length / wordsPerSec + 0.55)).toFixed(2)
+      );
 
-    // Compact punchy on-screen caption (first 9 words if very long)
-    const onScreenText = words.length > 10 ? `${words.slice(0, 9).join(' ')}…` : narration;
+      // Compact punchy on-screen caption (first 9 words if very long)
+      const onScreenText = words.length > 10 ? `${words.slice(0, 9).join(' ')}…` : narration;
 
-    return {
+      return {
+        index: idx,
+        heading,
+        narration,
+        onScreenText,
+        durationSec: estSec,
+        visualCue: heading,
+        transitionId: idx === 0 ? undefined : SCENE_TRANSITIONS[(idx - 1) % SCENE_TRANSITIONS.length],
+      };
+    })
+    .filter((x): x is ScriptSceneSpec => x !== null)
+    .map((sc, idx): ScriptSceneSpec => ({
+      ...sc,
       index: idx,
-      heading,
-      narration,
-      onScreenText,
-      durationSec: estSec,
-      visualCue: heading,
       transitionId: idx === 0 ? undefined : SCENE_TRANSITIONS[(idx - 1) % SCENE_TRANSITIONS.length],
-    };
-  });
+    }));
 }

@@ -116,6 +116,48 @@ describe('@t-capcut/mcp', () => {
       assert.ok(!subRes.isError);
       assert.ok(JSON.parse(subRes.content[0].text).content.startsWith('WEBVTT'));
 
+      // Verify ASS subtitle export + tcapcut_batch_edit_texts karaoke word resync + tcapcut_replace_clip_media by assetId
+      const subAssRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 71,
+        method: 'tools/call',
+        params: { name: 'tcapcut_export_subtitles', arguments: { projectId: s2vPayload.projectId, format: 'ass' } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!subAssRes.isError);
+      assert.ok(JSON.parse(subAssRes.content[0].text).content.includes('[Events]'));
+
+      const s2vProj = db.getProject(s2vPayload.projectId)!;
+      const firstTxt = Object.values(s2vProj.clips).find((c) => c.kind === 'text')!;
+      const batchKaraokeRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 72,
+        method: 'tools/call',
+        params: {
+          name: 'tcapcut_batch_edit_texts',
+          arguments: { projectId: s2vPayload.projectId, edits: [{ clipId: firstTxt.id, text: 'SỬA CHỮ KARAOKE' }] },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!batchKaraokeRes.isError);
+      const updatedTxt = db.getProject(s2vPayload.projectId)!.clips[firstTxt.id]!;
+      assert.equal(updatedTxt.text?.text, 'SỬA CHỮ KARAOKE');
+      assert.equal(updatedTxt.text?.words?.map((w) => w.text).join(' '), 'SỬA CHỮ KARAOKE');
+
+      const firstVid = Object.values(s2vProj.clips).find((c) => c.kind === 'video')!;
+      const altAsset = Object.values(s2vProj.assets).find((a) => a.kind === 'video' && a.id !== firstVid.assetId);
+      if (altAsset) {
+        const swapRes = (await handler.handleRpc({
+          jsonrpc: '2.0',
+          id: 73,
+          method: 'tools/call',
+          params: {
+            name: 'tcapcut_replace_clip_media',
+            arguments: { projectId: s2vPayload.projectId, clipId: firstVid.id, assetId: altAsset.id },
+          },
+        })) as { isError?: boolean; content: Array<{ text: string }> };
+        assert.ok(!swapRes.isError);
+        assert.equal(db.getProject(s2vPayload.projectId)!.clips[firstVid.id]!.assetId, altAsset.id);
+      }
+
       // Resources & Prompts
       const bkResource = (await handler.handleRpc({
         jsonrpc: '2.0',

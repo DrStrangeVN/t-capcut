@@ -75,6 +75,15 @@ const VALID_OPS = new Set<ChatCutDiffOp['op']>([
   'text_behind_subject',
   'voiceover_tts',
   'remove_fillers',
+  'apply_animation',
+  'insert_sub_template',
+  'add_text_template',
+  'auto_beat_montage',
+  'close_gaps',
+  'add_hook_title',
+  'batch_restyle_captions',
+  'auto_duck_music',
+  'apply_brand_kit',
 ]);
 
 async function tryLlmPlan(
@@ -91,7 +100,7 @@ async function tryLlmPlan(
     durSec: Number((c.durationUs / US_PER_SEC).toFixed(2)),
   }));
   const systemPrompt =
-    `You are T-ChatCut v3 AI video director. Reply ONLY with valid JSON: {"summary": string, "ops": [{"op": one of split|delete|trim|add_caption|apply_color|apply_transform|apply_audio|set_speed|add_effect|add_marker|set_aspect|apply_template|add_transition|add_sticker|add_music|beat_cut|apply_lut|reframe_face|text_behind_subject|voiceover_tts|remove_fillers, "description": string, "targetClipId"?: string, "timeUs"?: number, "durationUs"?: number, "payload"?: object}]}. Units: microseconds (1s=1000000). Available LUTs: ${LUTS_CATALOG.map((l) => l.id).join(',')}. VFX: ${VFX_CATALOG.slice(0, 18).map((v) => v.id).join(',')}. Transitions: ${TRANSITIONS_CATALOG.slice(0, 16).map((t) => t.id).join(',')}. Templates: ${VIDEO_TEMPLATES_CATALOG.map((t) => t.id).join(',')}.`;
+    `You are T-ChatCut v7 AI video director. Reply ONLY with valid JSON: {"summary": string, "ops": [{"op": one of ${Array.from(VALID_OPS).join('|')}, "description": string, "targetClipId"?: string, "timeUs"?: number, "durationUs"?: number, "payload"?: object}]}. Units: microseconds (1s=1000000). Available LUTs: ${LUTS_CATALOG.map((l) => l.id).join(',')}. VFX: ${VFX_CATALOG.slice(0, 18).map((v) => v.id).join(',')}. Transitions: ${TRANSITIONS_CATALOG.slice(0, 16).map((t) => t.id).join(',')}. Templates: ${VIDEO_TEMPLATES_CATALOG.slice(0, 24).map((t) => t.id).join(',')}.`;
   const userContent = `Project aspectRatio=${project.settings.aspectRatio}, beats=${project.markers.filter((m) => m.kind === 'beat').length}, targetClips=${JSON.stringify(summaryClips)}\nUser request: ${prompt}`;
 
   try {
@@ -781,11 +790,13 @@ export function applyChatCutPlan(project: Project, plan: ChatCutPlan): Project {
       c.colorGrade.lutIntensity = Number(op.payload?.lutIntensity ?? 0.85);
     } else if (op.op === 'add_transition' && op.targetClipId && next.clips[op.targetClipId]) {
       const c = next.clips[op.targetClipId];
+      const trType = String(op.payload?.type ?? op.payload?.transitionId ?? 'dissolve');
+      const trPreset = TRANSITIONS_CATALOG.find((t) => t.id === trType);
       c.transitionIn = {
-        id: String(op.payload?.id ?? `tr_${Date.now()}`),
-        name: String(op.payload?.name ?? 'Cross Dissolve'),
-        type: String(op.payload?.type ?? 'dissolve'),
-        durationUs: Number(op.payload?.durationUs ?? 450_000),
+        id: String(op.payload?.id ?? trPreset?.id ?? `tr_${Date.now()}`),
+        name: String(op.payload?.name ?? trPreset?.name ?? 'Cross Dissolve'),
+        type: trType,
+        durationUs: Number(op.payload?.durationUs ?? trPreset?.defaultDurationUs ?? 450_000),
       };
     } else if (op.op === 'add_sticker') {
       const overlayTrack = next.tracks.find((t) => t.type === 'overlay') ?? next.tracks[0];
@@ -935,11 +946,16 @@ export function applyChatCutPlan(project: Project, plan: ChatCutPlan): Project {
       const preset = TEXT_CATALOG.find((t) => t.id === presetId) ?? TEXT_CATALOG[0]!;
       const hookText = String(op.payload?.text ?? next.name.toUpperCase());
       const style = buildTextStyleFromPreset(preset, hookText);
+      const startAt = op.timeUs ?? 150_000;
       const dur = op.durationUs ?? 2_600_000;
       const rawWords = hookText.trim().split(/\s+/).filter(Boolean);
       const step = Math.floor(dur / Math.max(1, rawWords.length));
       style.karaokeEnabled = true;
-      style.words = rawWords.map((w, wi) => ({ text: w, startUs: wi * step, endUs: (wi + 1) * step }));
+      style.words = rawWords.map((w, wi) => ({
+        text: w,
+        startUs: startAt + wi * step,
+        endUs: startAt + Math.min(dur, (wi + 1) * step),
+      }));
       const hid = `hook_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       next.clips[hid] = {
         id: hid,
@@ -947,7 +963,7 @@ export function applyChatCutPlan(project: Project, plan: ChatCutPlan): Project {
         assetId: null,
         kind: 'text',
         name: `Hook: ${hookText.slice(0, 22)}`,
-        timelineStartUs: op.timeUs ?? 150_000,
+        timelineStartUs: startAt,
         durationUs: dur,
         sourceStartUs: 0,
         sourceDurationUs: dur,
@@ -968,7 +984,7 @@ export function applyChatCutPlan(project: Project, plan: ChatCutPlan): Project {
     } else if (op.op === 'batch_restyle_captions') {
       const preset = op.payload?.karaokePreset as NonNullable<Clip['text']>['karaokePreset'] | undefined;
       for (const c of Object.values(next.clips)) {
-        if (c.kind === 'text' && c.text) {
+        if (c.kind === 'text' && c.id !== 'brand_kit_watermark' && c.text) {
           if (preset) c.text.karaokePreset = preset;
           if (op.payload?.karaokeEnabled !== undefined) c.text.karaokeEnabled = Boolean(op.payload.karaokeEnabled);
           if (op.payload?.color) c.text.color = String(op.payload.color);
@@ -981,6 +997,12 @@ export function applyChatCutPlan(project: Project, plan: ChatCutPlan): Project {
       const duckDb = Number(op.payload?.duckAmountDb ?? -14);
       for (const c of Object.values(next.clips)) {
         if (c.kind === 'audio') {
+          const trackName = next.tracks.find((t) => t.id === c.trackId)?.name?.toLowerCase() ?? '';
+          const isVoice =
+            c.audio.voicePreset !== 'none' ||
+            /voiceover|tts|mic|ghi âm|thoại|narration/.test(c.name.toLowerCase()) ||
+            /voiceover|thoại|mic/.test(trackName);
+          if (isVoice) continue;
           c.audio.volume = Math.min(c.audio.volume, vol);
           c.audio.autoDucking = true;
           c.audio.duckAmountDb = duckDb;

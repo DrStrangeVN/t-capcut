@@ -10,6 +10,7 @@ import {
   type Clip,
   type Project,
 } from '@t-capcut/schema';
+import { LUT_BY_ID } from './luts-catalog.js';
 
 export const DEFAULT_BRAND_KITS: BrandKitRecord[] = [
   {
@@ -90,8 +91,11 @@ export function applyBrandKitToProject(
   const applyLut = opts?.applyLut !== false;
   const includeWatermark = opts?.includeWatermark !== false && Boolean(brandKit.handleText?.trim());
 
+  const watermarkId = 'brand_kit_watermark';
+  const lutTitle = brandKit.defaultLutId ? (LUT_BY_ID[brandKit.defaultLutId]?.title ?? brandKit.defaultLutId) : null;
   let maxEndUs = 0;
   for (const clip of Object.values(next.clips)) {
+    if (clip.id === watermarkId) continue;
     maxEndUs = Math.max(maxEndUs, clip.timelineStartUs + clip.durationUs);
     if (clip.kind === 'text' && clip.text) {
       clip.text.fontFamily = brandKit.fontFamily;
@@ -106,7 +110,7 @@ export function applyBrandKitToProject(
       updatedClips++;
     } else if (applyLut && brandKit.defaultLutId && (clip.kind === 'video' || clip.kind === 'image')) {
       clip.colorGrade.lutId = brandKit.defaultLutId;
-      clip.colorGrade.lutName = brandKit.defaultLutId;
+      clip.colorGrade.lutName = lutTitle ?? brandKit.defaultLutId;
       if (!clip.colorGrade.lutIntensity || clip.colorGrade.lutIntensity <= 0) {
         clip.colorGrade.lutIntensity = 0.78;
       }
@@ -115,7 +119,6 @@ export function applyBrandKitToProject(
   }
 
   // Idempotent corner watermark
-  const watermarkId = 'brand_kit_watermark';
   let watermarkClipId: string | null = null;
   if (includeWatermark && brandKit.handleText?.trim()) {
     const textTrack = next.tracks.find((t) => t.type === 'text') ?? next.tracks[0];

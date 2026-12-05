@@ -273,9 +273,15 @@ function buildAudioFilterGraph(
     filterChains.push(
       `[${idx}:a]atrim=start=${startSec}:end=${endSec},asetpts=PTS-STARTPTS,volume=${vol.toFixed(2)}${extraStr}${panFilter},adelay=${delayMs}|${delayMs}${lbl}`
     );
+    const isVoiceAudio =
+      !clip.audio.autoDucking &&
+      (clip.kind === 'video' ||
+        clip.audio.voicePreset !== 'none' ||
+        /voiceover|tts|mic|ghi âm|thoại|narration/i.test(clip.name) ||
+        /voiceover|thoại|mic/i.test(track?.name ?? ''));
     audioLabels.push({
       label: lbl,
-      isVoice: clip.kind === 'video' && !clip.audio.autoDucking,
+      isVoice: isVoiceAudio,
       autoDuck: clip.audio.autoDucking,
     });
   }
@@ -773,12 +779,23 @@ export async function exportProject(
       const posY = `(H-h)/2+${Math.round(tc.transform.y * outH * 0.5)}`;
 
       const words = t.karaokeEnabled && t.words && t.words.length > 0 ? t.words : null;
+      const isClipLocalWords =
+        Boolean(words && words.length > 0) &&
+        tc.timelineStartUs > 50_000 &&
+        words![words!.length - 1]!.endUs <= tc.durationUs + 150_000 &&
+        words![0]!.startUs < tc.timelineStartUs - 50_000;
+      const wordOffsetUs = isClipLocalWords ? tc.timelineStartUs : 0;
+      const clipEndUs = tc.timelineStartUs + tc.durationUs;
       const wordSpans = words
-        ? words.slice(0, 24).map((w, wi) => ({
-            activeWordIndex: wi,
-            startSec: Math.max(0, w.startUs / US_PER_SEC).toFixed(3),
-            endSec: Math.max((w.startUs + 50_000) / US_PER_SEC, w.endUs / US_PER_SEC).toFixed(3),
-          }))
+        ? words.slice(0, 24).map((w, wi) => {
+            const ws = Math.max(tc.timelineStartUs, Math.min(clipEndUs, w.startUs + wordOffsetUs));
+            const we = Math.max(ws + 50_000, Math.min(clipEndUs, w.endUs + wordOffsetUs));
+            return {
+              activeWordIndex: wi,
+              startSec: Math.max(0, ws / US_PER_SEC).toFixed(3),
+              endSec: Math.max((ws + 50_000) / US_PER_SEC, we / US_PER_SEC).toFixed(3),
+            };
+          })
         : [
             {
               activeWordIndex: null as number | null,
@@ -1018,18 +1035,77 @@ export async function exportAnimatedGifOrWebp(
         if (fs.existsSync(palette)) fs.unlinkSync(palette);
       }
     } else {
-      await execFileAsync('ffmpeg', [
-        '-y',
-        '-i', tmpMp4,
-        '-vcodec', 'libwebp',
-        '-filter:v', `fps=${fps},scale=${width}:-1:flags=lanczos`,
-        '-lossless', '0',
-        '-compression_level', '4',
-        '-q:v', '75',
-        '-loop', '0',
-        '-an',
-        opts.outputPath,
-      ]);
+      // Try FFmpeg native libwebp first; on macOS Homebrew FFmpeg builds without --enable-libwebp,
+      // seamlessly render 24-bit Lanczos PNG frames and assemble a truecolor animated WebP via img2webp (or gif2webp).
+      try {
+        await execFileAsync('ffmpeg', [
+          '-y',
+          '-i', tmpMp4,
+          '-vcodec', 'libwebp',
+          '-filter:v', `fps=${fps},scale=${width}:-1:flags=lanczos`,
+          '-lossless', '0',
+          '-compression_level', '4',
+          '-q:v', '75',
+          '-loop', '0',
+          '-an',
+          opts.outputPath,
+        ]);
+      } catch {
+        const framesDir = path.join(tempDir, `webp_frames_${Date.now()}`);
+        fs.mkdirSync(framesDir, { recursive: true });
+        try {
+          await execFileAsync('ffmpeg', [
+            '-y',
+            '-i', tmpMp4,
+            '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos`,
+            path.join(framesDir, 'frame_%04d.png'),
+          ]);
+          const frames = fs
+            .readdirSync(framesDir)
+            .filter((f) => f.endsWith('.png'))
+            .sort()
+            .map((f) => path.join(framesDir, f));
+          if (frames.length === 0) {
+            throw new Error('Không trích xuất được khung hình để tạo Animated WebP.');
+          }
+          const delayMs = Math.max(20, Math.round(1000 / fps));
+          const img2webpBin = ['/opt/homebrew/bin/img2webp', '/usr/local/bin/img2webp', 'img2webp'].find(
+            (b) => b === 'img2webp' || fs.existsSync(b)
+          )!;
+          try {
+            await execFileAsync(img2webpBin, [
+              '-loop', '0',
+              '-d', String(delayMs),
+              '-lossy',
+              '-q', '78',
+              '-m', '4',
+              ...frames,
+              '-o', opts.outputPath,
+            ]);
+          } catch {
+            // Secondary fallback via palette GIF -> gif2webp
+            const tmpGif = path.join(framesDir, 'fallback.gif');
+            const pal = path.join(framesDir, 'pal.png');
+            await execFileAsync('ffmpeg', [
+              '-y', '-i', tmpMp4,
+              '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos,palettegen=stats_mode=diff`,
+              pal,
+            ]);
+            await execFileAsync('ffmpeg', [
+              '-y', '-i', tmpMp4, '-i', pal,
+              '-lavfi', `fps=${fps},scale=${width}:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3`,
+              '-loop', '0',
+              tmpGif,
+            ]);
+            const gif2webpBin = ['/opt/homebrew/bin/gif2webp', '/usr/local/bin/gif2webp', 'gif2webp'].find(
+              (b) => b === 'gif2webp' || fs.existsSync(b)
+            )!;
+            await execFileAsync(gif2webpBin, ['-q', '78', '-m', '4', tmpGif, '-o', opts.outputPath]);
+          }
+        } finally {
+          fs.rmSync(framesDir, { recursive: true, force: true });
+        }
+      }
     }
   } finally {
     if (fs.existsSync(tmpMp4)) fs.unlinkSync(tmpMp4);
