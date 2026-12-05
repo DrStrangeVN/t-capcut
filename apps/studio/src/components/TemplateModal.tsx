@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Film, Sparkles, Type, Upload, Wand2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Film, Sparkles, Type, Upload, Wand2, X, Zap, ZoomIn } from 'lucide-react';
 import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
 import { AUDIO_BY_ID, LUT_BY_ID } from '@t-capcut/presets';
 import { useEditorStore } from '../store/useEditorStore';
@@ -23,6 +23,14 @@ export const TemplateModal: React.FC = () => {
   const [slotMap, setSlotMap] = useState<Record<number, string>>({});
   const [slotSlipUs, setSlotSlipUs] = useState<Record<number, number>>({});
   const [textOverrides, setTextOverrides] = useState<Record<number, string>>({});
+
+  // Reset modal overrides cleanly whenever a different template is opened
+  useEffect(() => {
+    setModalTab('slots');
+    setSlotMap({});
+    setSlotSlipUs({});
+    setTextOverrides({});
+  }, [template?.id]);
 
   const visualAssets: MediaAsset[] = useMemo(() => {
     if (!project) return [];
@@ -396,11 +404,11 @@ export const TemplateModal: React.FC = () => {
                         </div>
                       );
                     })()}
-                    <div style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                       {slot.transitionId && <span>⇄ {slot.transitionId}</span>}
-                      {slot.vfxId && <span>✨ {slot.vfxId}</span>}
-                      {slot.speedMode === 'curve' && <span>⚡ Curve ({slot.speedPreset})</span>}
-                      {slot.kenBurnsZoom && <span>🔍 Ken Burns</span>}
+                      {slot.vfxId && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><Sparkles size={10} /> {slot.vfxId}</span>}
+                      {slot.speedMode === 'curve' && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><Zap size={10} /> Curve ({slot.speedPreset})</span>}
+                      {slot.kenBurnsZoom && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><ZoomIn size={10} /> Ken Burns</span>}
                     </div>
                   </div>
                 );

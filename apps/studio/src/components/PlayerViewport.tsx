@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   US_PER_SEC,
+  getClipPropertyAtTime,
   isClipAudioAudible,
   mapLocalTimelineToSourceUs,
   resolveEffectiveClips,
@@ -34,7 +35,17 @@ import { assetMediaUrl } from '../engine/api';
 import { AudioGraphEngine } from '../engine/AudioGraphEngine';
 import { renderAllOverlays2D } from '../engine/OverlayRenderer';
 import { playbackClock } from '../engine/PlaybackClock';
-import { applyMaskGizmoDrag, clientToNormalizedCanvas } from '../engine/proControlsHelpers';
+import {
+  applyMaskGizmoDrag,
+  clientToNormalizedCanvas,
+  clipUvToStageNorm,
+  computeClipFitFactors,
+  computeMaskGizmoStageBox,
+  projectDeltaToMaskLocal,
+  stageDeltaToClipUvDelta,
+  type ClipFitFactors,
+  type ClipStageTransformInput,
+} from '../engine/proControlsHelpers';
 import { WebGLCompositor } from '../engine/WebGLCompositor';
 import { useEditorStore } from '../store/useEditorStore';
 import { VideoScopesPanel } from './VideoScopesPanel';
@@ -83,6 +94,8 @@ type GizmoDragState =
       startX: number;
       startY: number;
       origMask: MaskState;
+      clipTransform: ClipStageTransformInput;
+      fit: ClipFitFactors;
     }
   | {
       kind: 'mask-resize';
@@ -92,6 +105,8 @@ type GizmoDragState =
       signX: 1 | -1;
       signY: 1 | -1;
       origMask: MaskState;
+      clipTransform: ClipStageTransformInput;
+      fit: ClipFitFactors;
     }
   | {
       kind: 'mask-rotate';
@@ -99,6 +114,7 @@ type GizmoDragState =
       centerClientX: number;
       centerClientY: number;
       startAngle: number;
+      flipSign: 1 | -1;
       origMask: MaskState;
     };
 
@@ -655,25 +671,33 @@ export const PlayerViewport: React.FC = () => {
       compareStateRef.current.splitX = nx;
     } else if (drag.kind === 'mask-move') {
       const rect = e.currentTarget.getBoundingClientRect();
-      const dx = (e.clientX - drag.startX) / Math.max(1, rect.width);
-      const dy = (e.clientY - drag.startY) / Math.max(1, rect.height);
-      const nextMask = applyMaskGizmoDrag(drag.origMask, 'move', dx, dy);
+      const dsx = (e.clientX - drag.startX) / Math.max(1, rect.width);
+      const dsy = (e.clientY - drag.startY) / Math.max(1, rect.height);
+      const { du, dv } = stageDeltaToClipUvDelta(dsx, dsy, drag.clipTransform, drag.fit);
+      const nextMask = applyMaskGizmoDrag(drag.origMask, 'move', du, dv);
       previewSelectedClip((c) => {
         c.mask.centerX = nextMask.centerX;
         c.mask.centerY = nextMask.centerY;
       });
     } else if (drag.kind === 'mask-resize') {
       const rect = e.currentTarget.getBoundingClientRect();
-      const dx = ((e.clientX - drag.startX) / Math.max(1, rect.width)) * drag.signX;
-      const dy = ((e.clientY - drag.startY) / Math.max(1, rect.height)) * drag.signY;
-      const nextMask = applyMaskGizmoDrag(drag.origMask, 'resize', dx, dy);
+      const dsx = (e.clientX - drag.startX) / Math.max(1, rect.width);
+      const dsy = (e.clientY - drag.startY) / Math.max(1, rect.height);
+      const { du, dv } = stageDeltaToClipUvDelta(dsx, dsy, drag.clipTransform, drag.fit);
+      const { localDu, localDv } = projectDeltaToMaskLocal(du, dv, drag.origMask.rotation);
+      const nextMask = applyMaskGizmoDrag(
+        drag.origMask,
+        'resize',
+        localDu * drag.signX,
+        localDv * drag.signY
+      );
       previewSelectedClip((c) => {
         c.mask.width = nextMask.width;
         c.mask.height = nextMask.height;
       });
     } else if (drag.kind === 'mask-rotate') {
       const curAng = Math.atan2(e.clientY - drag.centerClientY, e.clientX - drag.centerClientX);
-      const deg = ((curAng - drag.startAngle) * 180) / Math.PI;
+      const deg = (((curAng - drag.startAngle) * 180) / Math.PI) * drag.flipSign;
       const nextMask = applyMaskGizmoDrag(drag.origMask, 'rotate', 0, 0, deg);
       previewSelectedClip((c) => {
         c.mask.rotation = nextMask.rotation;
@@ -1010,141 +1034,189 @@ export const PlayerViewport: React.FC = () => {
             </div>
           )}
 
-          {/* Interactive On-Canvas Mask Gizmo (active whenever selectedClip has mask.shape !== 'none') */}
-          {showGizmo && selectedClip && selectedClip.mask.shape !== 'none' && (
-            <div
-              data-testid="mask-gizmo"
-              style={{
-                position: 'absolute',
-                left: `${selectedClip.mask.centerX * 100}%`,
-                top: `${selectedClip.mask.centerY * 100}%`,
-                width: `${Math.max(8, selectedClip.mask.width * 100)}%`,
-                height: `${Math.max(8, selectedClip.mask.height * 100)}%`,
-                transform: `translate(-50%, -50%) rotate(${selectedClip.mask.rotation}deg)`,
-                border: '1.5px dashed #fbbf24',
-                borderRadius: selectedClip.mask.shape === 'circle' ? '50%' : `${Math.round((selectedClip.mask.roundness ?? 0.05) * 40)}px`,
-                boxShadow: '0 0 0 1px rgba(0,0,0,0.55)',
-                pointerEvents: 'none',
-                zIndex: 6,
-              }}
-            >
-              {/* Mask Center Move Handle */}
+          {/* Interactive On-Canvas Mask Gizmo (aligned to WebGL clip aspect-fit + transform) */}
+          {showGizmo && selectedClip && project && selectedClip.mask.shape !== 'none' && (() => {
+            const localUs = Math.max(0, curTimeForGizmo - selectedClip.timelineStartUs);
+            const asset = selectedClip.assetId ? project.assets[selectedClip.assetId] : undefined;
+            const mediaEl = selectedClip.assetId
+              ? mediaElementsRef.current.get(selectedClip.id) ?? mediaElementsRef.current.get(selectedClip.assetId)
+              : undefined;
+            const srcW =
+              (mediaEl instanceof HTMLVideoElement ? mediaEl.videoWidth : mediaEl?.naturalWidth) ||
+              asset?.width ||
+              project.settings.width;
+            const srcH =
+              (mediaEl instanceof HTMLVideoElement ? mediaEl.videoHeight : mediaEl?.naturalHeight) ||
+              asset?.height ||
+              project.settings.height;
+            const fit = computeClipFitFactors(
+              srcW,
+              srcH,
+              project.settings.width,
+              project.settings.height,
+              selectedClip.transform.fillMode
+            );
+            const clipTransform: ClipStageTransformInput = {
+              x: getClipPropertyAtTime(selectedClip, 'x', localUs),
+              y: getClipPropertyAtTime(selectedClip, 'y', localUs),
+              scaleX: getClipPropertyAtTime(selectedClip, 'scaleX', localUs),
+              scaleY: getClipPropertyAtTime(selectedClip, 'scaleY', localUs),
+              rotation: getClipPropertyAtTime(selectedClip, 'rotation', localUs),
+              flipH: selectedClip.transform.flipH,
+              flipV: selectedClip.transform.flipV,
+              fillMode: selectedClip.transform.fillMode,
+            };
+            const maskScale = getClipPropertyAtTime(selectedClip, 'maskScale', localUs);
+            const stageAspect = project.settings.width / Math.max(1, project.settings.height);
+            const box = computeMaskGizmoStageBox(selectedClip.mask, clipTransform, fit, stageAspect, maskScale);
+            const flipSign: 1 | -1 = (clipTransform.flipH ? -1 : 1) * (clipTransform.flipV ? -1 : 1) < 0 ? -1 : 1;
+
+            return (
               <div
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  stageRef.current?.setPointerCapture(e.pointerId);
-                  dragRef.current = {
-                    kind: 'mask-move',
-                    clipId: selectedClip.id,
-                    startX: e.clientX,
-                    startY: e.clientY,
-                    origMask: { ...selectedClip.mask },
-                  };
-                }}
-                title="Kéo tâm Mask trực tiếp trên Preview"
+                data-testid="mask-gizmo"
                 style={{
                   position: 'absolute',
-                  left: '50%',
-                  top: '50%',
-                  transform: 'translate(-50%, -50%)',
-                  width: 18,
-                  height: 18,
-                  borderRadius: '50%',
-                  background: 'rgba(251, 191, 36, 0.25)',
-                  border: '2px solid #fbbf24',
-                  cursor: 'move',
-                  pointerEvents: 'auto',
-                }}
-              />
-              {/* Mask Rotate Handle */}
-              <div
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  if (!stageRef.current) return;
-                  stageRef.current.setPointerCapture(e.pointerId);
-                  const rect = stageRef.current.getBoundingClientRect();
-                  const cx = rect.left + selectedClip.mask.centerX * rect.width;
-                  const cy = rect.top + selectedClip.mask.centerY * rect.height;
-                  dragRef.current = {
-                    kind: 'mask-rotate',
-                    clipId: selectedClip.id,
-                    centerClientX: cx,
-                    centerClientY: cy,
-                    startAngle: Math.atan2(e.clientY - cy, e.clientX - cx),
-                    origMask: { ...selectedClip.mask },
-                  };
-                }}
-                title="Xoay góc Mask"
-                style={{
-                  position: 'absolute',
-                  top: -22,
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  width: 16,
-                  height: 16,
-                  borderRadius: '50%',
-                  background: '#18181b',
-                  border: '1.5px solid #fbbf24',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'grab',
-                  pointerEvents: 'auto',
+                  left: `${box.leftPct}%`,
+                  top: `${box.topPct}%`,
+                  width: `${box.widthPct}%`,
+                  height: `${box.heightPct}%`,
+                  transform: `translate(-50%, -50%) rotate(${box.rotationDeg}deg)`,
+                  border: '1.5px dashed #fbbf24',
+                  borderRadius: selectedClip.mask.shape === 'circle' ? '50%' : `${Math.round((selectedClip.mask.roundness ?? 0.05) * 40)}px`,
+                  boxShadow: '0 0 0 1px rgba(0,0,0,0.55)',
+                  pointerEvents: 'none',
+                  zIndex: 6,
                 }}
               >
-                <RotateCw size={9} color="#fbbf24" />
-              </div>
-              {/* 4 Corner Resize Handles for Mask */}
-              {(
-                [
-                  { top: -5, left: -5, signX: -1, signY: -1, cursor: 'nwse-resize' },
-                  { top: -5, right: -5, signX: 1, signY: -1, cursor: 'nesw-resize' },
-                  { bottom: -5, left: -5, signX: -1, signY: 1, cursor: 'nesw-resize' },
-                  { bottom: -5, right: -5, signX: 1, signY: 1, cursor: 'nwse-resize' },
-                ] as Array<{
-                  top?: number;
-                  bottom?: number;
-                  left?: number;
-                  right?: number;
-                  signX: 1 | -1;
-                  signY: 1 | -1;
-                  cursor: string;
-                }>
-              ).map((h, i) => (
+                {/* Mask Center Move Handle */}
                 <div
-                  key={i}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     stageRef.current?.setPointerCapture(e.pointerId);
                     dragRef.current = {
-                      kind: 'mask-resize',
+                      kind: 'mask-move',
                       clipId: selectedClip.id,
                       startX: e.clientX,
                       startY: e.clientY,
-                      signX: h.signX,
-                      signY: h.signY,
+                      origMask: { ...selectedClip.mask },
+                      clipTransform,
+                      fit,
+                    };
+                  }}
+                  title="Kéo tâm Mask trực tiếp trên Preview"
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: '50%',
+                    transform: 'translate(-50%, -50%)',
+                    width: 18,
+                    height: 18,
+                    borderRadius: '50%',
+                    background: 'rgba(251, 191, 36, 0.25)',
+                    border: '2px solid #fbbf24',
+                    cursor: 'move',
+                    pointerEvents: 'auto',
+                  }}
+                />
+                {/* Mask Rotate Handle */}
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (!stageRef.current) return;
+                    stageRef.current.setPointerCapture(e.pointerId);
+                    const rect = stageRef.current.getBoundingClientRect();
+                    const stageCenter = clipUvToStageNorm(
+                      selectedClip.mask.centerX,
+                      selectedClip.mask.centerY,
+                      clipTransform,
+                      fit
+                    );
+                    const cx = rect.left + stageCenter.sx * rect.width;
+                    const cy = rect.top + stageCenter.sy * rect.height;
+                    dragRef.current = {
+                      kind: 'mask-rotate',
+                      clipId: selectedClip.id,
+                      centerClientX: cx,
+                      centerClientY: cy,
+                      startAngle: Math.atan2(e.clientY - cy, e.clientX - cx),
+                      flipSign,
                       origMask: { ...selectedClip.mask },
                     };
                   }}
-                  title="Kéo thay đổi kích thước Mask"
+                  title="Xoay góc Mask"
                   style={{
                     position: 'absolute',
-                    width: 10,
-                    height: 10,
+                    top: -22,
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    width: 16,
+                    height: 16,
                     borderRadius: '50%',
-                    background: '#fbbf24',
-                    border: '1.5px solid #18181b',
-                    cursor: h.cursor,
+                    background: '#18181b',
+                    border: '1.5px solid #fbbf24',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'grab',
                     pointerEvents: 'auto',
-                    ...(h.top !== undefined ? { top: h.top } : {}),
-                    ...(h.bottom !== undefined ? { bottom: h.bottom } : {}),
-                    ...(h.left !== undefined ? { left: h.left } : {}),
-                    ...(h.right !== undefined ? { right: h.right } : {}),
                   }}
-                />
-              ))}
-            </div>
-          )}
+                >
+                  <RotateCw size={9} color="#fbbf24" />
+                </div>
+                {/* 4 Corner Resize Handles for Mask */}
+                {(
+                  [
+                    { top: -5, left: -5, signX: -1, signY: -1, cursor: 'nwse-resize' },
+                    { top: -5, right: -5, signX: 1, signY: -1, cursor: 'nesw-resize' },
+                    { bottom: -5, left: -5, signX: -1, signY: 1, cursor: 'nesw-resize' },
+                    { bottom: -5, right: -5, signX: 1, signY: 1, cursor: 'nwse-resize' },
+                  ] as Array<{
+                    top?: number;
+                    bottom?: number;
+                    left?: number;
+                    right?: number;
+                    signX: 1 | -1;
+                    signY: 1 | -1;
+                    cursor: string;
+                  }>
+                ).map((h, i) => (
+                  <div
+                    key={i}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      stageRef.current?.setPointerCapture(e.pointerId);
+                      dragRef.current = {
+                        kind: 'mask-resize',
+                        clipId: selectedClip.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        signX: h.signX,
+                        signY: h.signY,
+                        origMask: { ...selectedClip.mask },
+                        clipTransform,
+                        fit,
+                      };
+                    }}
+                    title="Kéo thay đổi kích thước Mask"
+                    style={{
+                      position: 'absolute',
+                      width: 10,
+                      height: 10,
+                      borderRadius: '50%',
+                      background: '#fbbf24',
+                      border: '1.5px solid #18181b',
+                      cursor: h.cursor,
+                      pointerEvents: 'auto',
+                      ...(h.top !== undefined ? { top: h.top } : {}),
+                      ...(h.bottom !== undefined ? { bottom: h.bottom } : {}),
+                      ...(h.left !== undefined ? { left: h.left } : {}),
+                      ...(h.right !== undefined ? { right: h.right } : {}),
+                    }}
+                  />
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Drop-to-Canvas Visual Indicator */}
           {canvasDragOver && (

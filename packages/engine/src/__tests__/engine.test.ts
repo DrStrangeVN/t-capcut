@@ -712,6 +712,7 @@ describe('@t-capcut/engine', () => {
         fetchImpl: errorFetch,
       });
       assert.ok(fallbackPlan.ops.some((o) => o.op === 'set_aspect'));
+      assert.ok(fallbackPlan.summary.includes('CLAUDE') && fallbackPlan.summary.includes('HTTP 500'));
       db.close();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

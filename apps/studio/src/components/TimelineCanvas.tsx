@@ -151,7 +151,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
   const [contextMenu, setContextMenu] = useState<{ clipId: string; kind: Clip['kind']; x: number; y: number } | null>(null);
   const [showKeyframeGraph, setShowKeyframeGraph] = useState(false);
   const [showVoiceoverPopover, setShowVoiceoverPopover] = useState(false);
+  const [hoverCursor, setHoverCursor] = useState<string>('default');
   const audioDragHudRef = useRef<{ text: string; x: number; y: number } | null>(null);
+  const didMutateDragRef = useRef<boolean>(false);
 
   const scope = project ? getScopeTracksAndClips(project, nestedScopeId) : null;
   const tracks = scope ? [...scope.tracks].sort((a, b) => b.index - a.index) : [];
@@ -674,6 +676,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
 
     // Clone working clip map cleanly so we never mutate React state in-place before commit
     draftClipsRef.current = JSON.parse(JSON.stringify(scope.clips)) as Record<string, Clip>;
+    didMutateDragRef.current = false;
 
     if (hit.edge === 'audio-fade-in') {
       dragRef.current = {
@@ -733,10 +736,32 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    if (!drag || !project || !scope) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+
+    if (!drag) {
+      if (tool === 'blade') {
+        if (hoverCursor !== 'crosshair') setHoverCursor('crosshair');
+        return;
+      }
+      if (y <= RULER_H) {
+        if (hoverCursor !== 'ew-resize') setHoverCursor('ew-resize');
+        return;
+      }
+      const hit = hitTestClip(x, y);
+      let nextCursor = 'default';
+      if (hit) {
+        if (hit.edge === 'audio-fade-in' || hit.edge === 'audio-fade-out') nextCursor = 'ew-resize';
+        else if (hit.edge === 'audio-volume') nextCursor = 'ns-resize';
+        else if (hit.edge === 'left' || hit.edge === 'right') nextCursor = 'col-resize';
+        else if (hit.keyframeTimeUs !== undefined) nextCursor = 'pointer';
+        else nextCursor = 'grab';
+      }
+      if (hoverCursor !== nextCursor) setHoverCursor(nextCursor);
+      return;
+    }
+    if (!project || !scope) return;
 
     if (drag.kind === 'scrub') {
       setPlayheadUs(xToUs(x));
@@ -766,21 +791,30 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
 
     if (drag.kind === 'audio-fade-in') {
       const nextUs = computeAudioFadeDragUs(x, drag.clipLeftX, drag.clipWidthPx, clip.durationUs, zoomPxPerSec, 'in');
-      clip.audio.fadeInUs = nextUs;
+      if (clip.audio.fadeInUs !== nextUs) {
+        clip.audio.fadeInUs = nextUs;
+        didMutateDragRef.current = true;
+      }
       audioDragHudRef.current = { text: `Fade In ${(nextUs / US_PER_SEC).toFixed(2)}s`, x, y };
       drawTimeline();
       return;
     }
     if (drag.kind === 'audio-fade-out') {
       const nextUs = computeAudioFadeDragUs(x, drag.clipLeftX, drag.clipWidthPx, clip.durationUs, zoomPxPerSec, 'out');
-      clip.audio.fadeOutUs = nextUs;
+      if (clip.audio.fadeOutUs !== nextUs) {
+        clip.audio.fadeOutUs = nextUs;
+        didMutateDragRef.current = true;
+      }
       audioDragHudRef.current = { text: `Fade Out ${(nextUs / US_PER_SEC).toFixed(2)}s`, x, y };
       drawTimeline();
       return;
     }
     if (drag.kind === 'audio-volume') {
       const nextVol = computeAudioVolumeFromY(y, drag.cy, drag.ch);
-      clip.audio.volume = nextVol;
+      if (clip.audio.volume !== nextVol) {
+        clip.audio.volume = nextVol;
+        didMutateDragRef.current = true;
+      }
       audioDragHudRef.current = { text: `Vol ${Math.round(nextVol * 100)}% (${volumeToDbLabel(nextVol)})`, x, y };
       drawTimeline();
       return;
@@ -821,16 +855,22 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
         }
       }
       snapGuideXRef.current = snappedX;
+      if (clip.timelineStartUs !== candidate || clip.trackId !== drag.origTrackId || drag.isDuplicate) {
+        didMutateDragRef.current = true;
+      }
       clip.timelineStartUs = candidate;
       drawTimeline();
     } else if (drag.kind === 'trim-left') {
       const clampedDelta = Math.min(drag.origDurUs - 200_000, Math.max(-drag.origStartUs, deltaUs));
+      if (clampedDelta !== 0) didMutateDragRef.current = true;
       clip.timelineStartUs = drag.origStartUs + clampedDelta;
       clip.durationUs = drag.origDurUs - clampedDelta;
       clip.sourceStartUs = Math.max(0, drag.origSrcStartUs + clampedDelta);
       drawTimeline();
     } else if (drag.kind === 'trim-right') {
-      clip.durationUs = Math.max(200_000, drag.origDurUs + deltaUs);
+      const nextDur = Math.max(200_000, drag.origDurUs + deltaUs);
+      if (nextDur !== drag.origDurUs) didMutateDragRef.current = true;
+      clip.durationUs = nextDur;
       clip.sourceDurationUs = Math.round(clip.durationUs * (clip.speed.rate || 1));
       drawTimeline();
     }
@@ -885,7 +925,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
 
     const finishedClips = draftClipsRef.current;
     draftClipsRef.current = null;
-    if (finishedClips) {
+    const didMutate = didMutateDragRef.current;
+    didMutateDragRef.current = false;
+    if (finishedClips && didMutate) {
       const next = JSON.parse(JSON.stringify(project)) as typeof project;
       if (nestedScopeId && next.nestedTimelines?.[nestedScopeId]) {
         next.nestedTimelines[nestedScopeId].clips = finishedClips;
@@ -893,6 +935,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
         next.clips = finishedClips;
       }
       void commitProject(drag.kind === 'move' && drag.isDuplicate ? 'Nhân bản (Option+Drag)' : `Timeline (${drag.kind})`, next);
+    } else {
+      drawTimeline();
     }
   };
 
@@ -964,9 +1008,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
   };
 
   const selectedClip = scope && selectedClipId ? scope.clips[selectedClipId] : null;
+  const maxDrawerTimelineH = typeof window !== 'undefined' ? Math.max(360, Math.round(window.innerHeight * 0.54)) : 470;
+  const effectiveHeightPx = showKeyframeGraph ? Math.min(maxDrawerTimelineH, Math.max(heightPx, heightPx + 148)) : heightPx;
 
   return (
-    <div className="nle-content-surface" style={{ height: heightPx, display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0 }}>
+    <div className="nle-content-surface" style={{ height: effectiveHeightPx, display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0, transition: 'height 140ms ease' }}>
       {/* Timeline Toolbar + Nested Breadcrumb */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 12px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1020,7 +1066,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 className="liquid-glass-modal"
                 style={{
                   position: 'fixed',
-                  bottom: heightPx + 18,
+                  bottom: Math.min(typeof window !== 'undefined' ? window.innerHeight - 280 : effectiveHeightPx + 18, effectiveHeightPx + 18),
                   left: 140,
                   width: 300,
                   padding: 8,
@@ -1231,7 +1277,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
               width: '100%',
               height: '100%',
               display: 'block',
-              cursor: tool === 'blade' ? 'crosshair' : 'default',
+              cursor: tool === 'blade' ? 'crosshair' : hoverCursor,
             }}
           />
         </div>

@@ -80,6 +80,141 @@ export function sampleTrilinearLut3D(
   return out;
 }
 
+export interface ClipStageTransformInput {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  fillMode?: 'fit' | 'cover';
+}
+
+export interface ClipFitFactors {
+  fitX: number;
+  fitY: number;
+}
+
+/**
+ * Compute WebGL VERTEX_SHADER aspect fit/cover multipliers matching WebGLCompositor.ts exactly.
+ */
+export function computeClipFitFactors(
+  srcW: number,
+  srcH: number,
+  outW: number,
+  outH: number,
+  fillMode: 'fit' | 'cover' = 'fit'
+): ClipFitFactors {
+  const aspectSrc = Math.max(1, srcW) / Math.max(1, srcH);
+  const aspectOut = Math.max(1, outW) / Math.max(1, outH);
+  if (fillMode === 'cover') {
+    return aspectSrc > aspectOut
+      ? { fitX: aspectSrc / aspectOut, fitY: 1 }
+      : { fitX: 1, fitY: aspectOut / aspectSrc };
+  }
+  return aspectSrc > aspectOut
+    ? { fitX: 1, fitY: aspectOut / aspectSrc }
+    : { fitX: aspectSrc / aspectOut, fitY: 1 };
+}
+
+/**
+ * Map a clip-local UV coordinate (u, v in [0, 1]) into normalized stage coordinates (sx, sy in [0, 1]),
+ * matching WebGLCompositor.ts VERTEX_SHADER pixel-for-pixel across aspect fit/cover, pan, scale, flip, and rotation.
+ */
+export function clipUvToStageNorm(
+  u: number,
+  v: number,
+  transform: ClipStageTransformInput,
+  fit: ClipFitFactors
+): { sx: number; sy: number } {
+  const aPosX = u * 2 - 1;
+  const aPosY = 1 - v * 2;
+  const fx = fit.fitX * transform.scaleX * (transform.flipH ? -1 : 1);
+  const fy = fit.fitY * transform.scaleY * (transform.flipV ? -1 : 1);
+  const lx = aPosX * fx;
+  const ly = aPosY * fy;
+  const rad = (transform.rotation * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const rx = lx * c - ly * s;
+  const ry = lx * s + ly * c;
+  const ndcX = rx + transform.x;
+  const ndcY = ry - transform.y;
+  return {
+    sx: (ndcX + 1) * 0.5,
+    sy: (1 - ndcY) * 0.5,
+  };
+}
+
+/**
+ * Inverse-map a stage-normalized pointer delta (dsx, dsy) into clip-local UV delta (du, dv).
+ */
+export function stageDeltaToClipUvDelta(
+  dsx: number,
+  dsy: number,
+  transform: ClipStageTransformInput,
+  fit: ClipFitFactors
+): { du: number; dv: number } {
+  const fx = fit.fitX * transform.scaleX * (transform.flipH ? -1 : 1);
+  const fy = fit.fitY * transform.scaleY * (transform.flipV ? -1 : 1);
+  const safeFx = Math.abs(fx) < 1e-4 ? (fx < 0 ? -1e-4 : 1e-4) : fx;
+  const safeFy = Math.abs(fy) < 1e-4 ? (fy < 0 ? -1e-4 : 1e-4) : fy;
+  const rad = (transform.rotation * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return {
+    du: (dsx * c - dsy * s) / safeFx,
+    dv: (dsx * s + dsy * c) / safeFy,
+  };
+}
+
+/**
+ * Project a clip-local UV delta into a rotated mask's local axes so corner handles resize along rotated mask edges.
+ */
+export function projectDeltaToMaskLocal(du: number, dv: number, maskRotationDeg: number): { localDu: number; localDv: number } {
+  const rad = (maskRotationDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return {
+    localDu: du * c + dv * s,
+    localDv: -du * s + dv * c,
+  };
+}
+
+/**
+ * Compute stage-percentage geometry for the HTML Mask Gizmo overlay aligned to WebGLCompositor.
+ */
+export function computeMaskGizmoStageBox(
+  mask: MaskState,
+  transform: ClipStageTransformInput,
+  fit: ClipFitFactors,
+  stageAspect: number,
+  maskScale = 1
+): { leftPct: number; topPct: number; widthPct: number; heightPct: number; rotationDeg: number } {
+  const center = clipUvToStageNorm(mask.centerX, mask.centerY, transform, fit);
+  const flipSign = (transform.flipH ? -1 : 1) * (transform.flipV ? -1 : 1);
+  const fx = fit.fitX * transform.scaleX * (transform.flipH ? -1 : 1);
+  const fy = fit.fitY * transform.scaleY * (transform.flipV ? -1 : 1);
+  const rad = (transform.rotation * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  // Screen-space rotation induced by WebGL NDC rotation on an aspect-ratio viewport
+  const clipScreenRotDeg =
+    Math.abs(transform.rotation) > 1e-3
+      ? (Math.atan2(-s / Math.max(0.1, stageAspect), c) * 180) / Math.PI
+      : 0;
+  const widthPct = Math.max(3, mask.width * maskScale * Math.abs(fx) * 100);
+  const heightPct = Math.max(3, mask.height * maskScale * Math.abs(fy) * 100);
+  return {
+    leftPct: center.sx * 100,
+    topPct: center.sy * 100,
+    widthPct,
+    heightPct,
+    rotationDeg: clipScreenRotDeg + mask.rotation * flipSign,
+  };
+}
+
 /**
  * Clamp Mask Gizmo updates in normalized UV space:
  * centerX/centerY in [0, 1] (0.5 = clip center, matching schema MaskState & WebGLCompositor `uv - uMaskCenter`),

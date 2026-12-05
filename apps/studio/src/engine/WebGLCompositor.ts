@@ -981,23 +981,24 @@ void main() {
   if (uTransType == 9) { // dip_black
     float w = p < 0.5 ? (1.0 - p * 2.0) : ((p - 0.5) * 2.0);
     vec4 src = p < 0.5 ? fromCol : toCol;
-    fragColor = vec4(src.rgb * w, 1.0); return;
+    fragColor = vec4(src.rgb * w, src.a); return;
   }
   if (uTransType == 10) { // flash_white
     float flash = pow(sin(p * 3.14159), 2.0);
     vec4 blended = mix(fromCol, toCol, step(0.5, p));
-    fragColor = vec4(mix(blended.rgb, vec3(1.0), flash * 0.92), 1.0); return;
+    fragColor = vec4(mix(blended.rgb, vec3(1.0), flash * 0.92), blended.a); return;
   }
   if (uTransType == 11) { // film_burn
     float flare = pow(sin(p * 3.14159), 1.4);
     vec3 fire = mix(vec3(1.0, 0.28, 0.04), vec3(1.0, 0.85, 0.35), uv.x);
     vec4 baseMix = mix(fromCol, toCol, e);
-    fragColor = vec4(clamp(baseMix.rgb + fire * flare * 0.9, 0.0, 1.0), 1.0); return;
+    fragColor = vec4(clamp(baseMix.rgb + fire * flare * 0.9, 0.0, 1.0), baseMix.a); return;
   }
   if (uTransType == 12) { // light_leak
     float leak = sin(p * 3.14159);
     vec3 wash = mix(vec3(1.0, 0.65, 0.2), vec3(0.95, 0.3, 0.7), uv.y);
-    fragColor = vec4(clamp(mix(fromCol.rgb, toCol.rgb, e) + wash * leak * 0.65, 0.0, 1.0), 1.0); return;
+    vec4 baseMix = mix(fromCol, toCol, e);
+    fragColor = vec4(clamp(baseMix.rgb + wash * leak * 0.65, 0.0, 1.0), baseMix.a); return;
   }
 
   // 13..18: Geometric Wipes
@@ -1181,7 +1182,10 @@ void main() {
   if (uBgMode == 2) {
     vec2 topDown = vec2(vUv.x, 1.0 - vUv.y);
     vec2 baseUv = aspectCoverUv(topDown);
-    float texelX = spread / max(64.0, uResolution.x);
+    float aspectSrc = uSrcResolution.x / max(1.0, uSrcResolution.y);
+    float aspectOut = uResolution.x / max(1.0, uResolution.y);
+    float coverScaleX = aspectSrc > aspectOut ? (aspectOut / aspectSrc) : 1.0;
+    float texelX = (spread * coverScaleX) / max(64.0, uResolution.x);
     vec3 acc = texture(uTexture, baseUv).rgb * weights[0];
     for (int i = 1; i < 6; i++) {
       float off = float(i) * texelX;
@@ -1643,7 +1647,9 @@ void main() {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
     if (targetFbo !== null) {
-      gl.clearColor(0.02, 0.025, 0.04, 1);
+      // Write straight RGBA with transparent alpha=0 outside clip/mask so canvas background & lower tracks remain intact
+      gl.disable(gl.BLEND);
+      gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
     gl.viewport(0, 0, w, h);
@@ -1773,6 +1779,9 @@ void main() {
     gl.uniform1i(this.uLoc.uMaskInverted, clip.mask.inverted ? 1 : 0);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (targetFbo !== null) {
+      gl.enable(gl.BLEND);
+    }
     return true;
   }
 
@@ -1788,6 +1797,8 @@ void main() {
     let writeFbo = this.fxFboB;
     let writeTex = this.fxTexB;
 
+    // Disable blending across offscreen ping-pong passes so straight alpha is preserved without stale FBO ghosting
+    gl.disable(gl.BLEND);
     for (const fx of effects) {
       if (fx.enabled === false) continue;
 
@@ -1828,6 +1839,7 @@ void main() {
       writeFbo = readTex === this.fxTexA ? this.fxFboB : this.fxFboA;
     }
 
+    gl.enable(gl.BLEND);
     return readTex;
   }
 
@@ -1920,11 +1932,25 @@ void main() {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.enable(gl.BLEND);
     } else if (bgCfg?.mode === 'blur' && activeVisualClips.length > 0) {
-      const bgClip = activeVisualClips[0]!;
-      const bgEl = bgClip.assetId ? (mediaElements.get(bgClip.id) ?? mediaElements.get(bgClip.assetId)) : undefined;
-      const srcW = bgEl ? (bgEl instanceof HTMLVideoElement ? bgEl.videoWidth : bgEl.naturalWidth) : 0;
-      const srcH = bgEl ? (bgEl instanceof HTMLVideoElement ? bgEl.videoHeight : bgEl.naturalHeight) : 0;
-      if (bgEl && srcW > 0 && srcH > 0) {
+      let bgClip: Clip | null = null;
+      let bgEl: HTMLVideoElement | HTMLImageElement | undefined;
+      let srcW = 0;
+      let srcH = 0;
+      for (const candidate of activeVisualClips) {
+        if (!candidate.assetId) continue;
+        const el = mediaElements.get(candidate.id) ?? mediaElements.get(candidate.assetId);
+        if (!el) continue;
+        const cw = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
+        const ch = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+        if (cw > 0 && ch > 0) {
+          bgClip = candidate;
+          bgEl = el;
+          srcW = cw;
+          srcH = ch;
+          break;
+        }
+      }
+      if (bgClip && bgEl && srcW > 0 && srcH > 0) {
         const srcTex = this.getOrUpdateTexture(bgClip.id, bgEl, options?.forceUpload);
         const blurAmt = typeof bgCfg.blurAmount === 'number' ? bgCfg.blurAmount : 0.75;
         gl.disable(gl.BLEND);
@@ -2041,7 +2067,7 @@ void main() {
         } else {
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.transFromFbo);
           gl.viewport(0, 0, w, h);
-          gl.clearColor(0, 0, 0, 1);
+          gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
         }
 

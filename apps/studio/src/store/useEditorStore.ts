@@ -285,7 +285,7 @@ interface EditorState {
   applyCustomTemplate: (rec: CustomTemplateRecord) => Promise<void>;
   addStockMediaPreset: (presetId: string, pos?: { x?: number; y?: number }) => Promise<void>;
   loadDemoPack: () => Promise<void>;
-  uploadVoiceoverBlob: (blob: Blob, ext?: string) => Promise<void>;
+  uploadVoiceoverBlob: (blob: Blob, ext?: string, atUs?: Microseconds) => Promise<void>;
   addTextTemplateClip: (preset: ComposedTextTemplate, pos?: { x?: number; y?: number }) => Promise<void>;
 }
 
@@ -3102,14 +3102,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ busyTask: null });
     }
   },
-  uploadVoiceoverBlob: async (blob, ext = 'webm') => {
+  uploadVoiceoverBlob: async (blob, ext = 'webm', atUs) => {
     set({ busyTask: 'Đang lưu bản ghi âm Voiceover...' });
     try {
+      const insertAtUs = atUs ?? playbackClock.getTimeUs();
       const { asset } = await engineApi.uploadVoiceoverRecording(blob, ext);
-      await get().addAssetToTimeline(asset, undefined, get().playheadUs);
-      set({ statusMessage: `Đã chèn bản ghi âm "${asset.name}" tại playhead!` });
+      await get().addAssetToTimeline(asset, undefined, insertAtUs);
+      await get().loadWaveform(asset);
+      set({ statusMessage: `Đã chèn bản ghi âm "${asset.name}" tại ${(insertAtUs / US_PER_SEC).toFixed(1)}s!` });
     } catch (err) {
       set({ errorMessage: `Lỗi ghi âm Voiceover: ${err instanceof Error ? err.message : String(err)}` });
+      throw err;
     } finally {
       set({ busyTask: null });
     }
@@ -3148,6 +3151,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       autoReframeEnabled: false,
     };
     await get().commitProject(`Chèn Mẫu Chữ: ${preset.name}`, next);
-    set({ selectedClipId: id, statusMessage: `Đã chèn mẫu chữ đôi "${preset.name}"!` });
+    set({ selectedClipId: id, selectedClipIds: [id], statusMessage: `Đã chèn mẫu chữ đôi "${preset.name}"!` });
   },
 }));

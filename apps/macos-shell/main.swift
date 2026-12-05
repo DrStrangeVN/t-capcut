@@ -165,6 +165,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
         alert.beginSheetModal(for: window) { resp in completionHandler(resp == .alertFirstButtonReturn) }
     }
 
+    @available(macOS 12.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        if origin.host == "127.0.0.1" || origin.host == "localhost" {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.deny)
+        }
+    }
+
     // MARK: - WKScriptMessageHandler (Zero-Copy Local File Import + Finder Reveal)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Square, X } from 'lucide-react';
+import { playbackClock } from '../engine/PlaybackClock';
 import { useEditorStore } from '../store/useEditorStore';
 
 interface VoiceoverRecorderProps {
@@ -29,21 +30,31 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
   const rafRef = useRef<number>(0);
   const timerRef = useRef<number>(0);
   const countdownTimerRef = useRef<number>(0);
+  const recordStartUsRef = useRef<number>(0);
+  const abortedRef = useRef<boolean>(false);
+  const monoTrackRef = useRef<boolean>(false);
 
   const vuLeftRef = useRef<HTMLDivElement | null>(null);
   const vuRightRef = useRef<HTMLDivElement | null>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const waveHistoryRef = useRef<number[]>([]);
 
-  const cleanupHardware = () => {
+  const cleanupHardware = (abort = false) => {
+    if (abort) abortedRef.current = true;
     cancelAnimationFrame(rafRef.current);
     window.clearInterval(timerRef.current);
     window.clearTimeout(countdownTimerRef.current);
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // ignore
+    if (mediaRecorderRef.current) {
+      if (abort) {
+        mediaRecorderRef.current.ondataavailable = null;
+        mediaRecorderRef.current.onstop = null;
+      }
+      if (mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
       }
     }
     mediaRecorderRef.current = null;
@@ -61,7 +72,7 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
 
   useEffect(() => {
     return () => {
-      cleanupHardware();
+      cleanupHardware(true);
     };
   }, []);
 
@@ -81,7 +92,8 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
         sumR += bufR[i]! * bufR[i]!;
       }
       const rmsL = Math.min(1, Math.sqrt(sumL / bufL.length) * 4.2);
-      const rmsR = Math.min(1, Math.sqrt(sumR / bufR.length) * 4.2);
+      const rawRmsR = Math.min(1, Math.sqrt(sumR / bufR.length) * 4.2);
+      const rmsR = monoTrackRef.current || (rawRmsR < 0.001 && rmsL > 0.015) ? rmsL : rawRmsR;
       if (vuLeftRef.current) vuLeftRef.current.style.width = `${Math.round(rmsL * 100)}%`;
       if (vuRightRef.current) vuRightRef.current.style.width = `${Math.round(rmsR * 100)}%`;
 
@@ -111,6 +123,11 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
   };
 
   const beginCaptureAfterCountdown = (stream: MediaStream) => {
+    if (abortedRef.current) return;
+    recordStartUsRef.current = playbackClock.getTimeUs();
+    const trackChannels = stream.getAudioTracks()[0]?.getSettings?.().channelCount ?? 1;
+    monoTrackRef.current = trackChannels <= 1;
+
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
     audioCtxRef.current = ctx;
@@ -122,7 +139,7 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
     aR.fftSize = 256;
     src.connect(splitter);
     splitter.connect(aL, 0);
-    splitter.connect(aR, src.channelCount > 1 ? 1 : 0);
+    splitter.connect(aR, monoTrackRef.current ? 0 : 1);
     analyserLRef.current = aL;
     analyserRRef.current = aR;
 
@@ -137,7 +154,14 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
         : undefined;
 
     const recorder = supported ? new MediaRecorder(stream, { mimeType: supported.mime }) : new MediaRecorder(stream);
-    const chosenExt = supported?.ext ?? 'webm';
+    const resolvedMime = (recorder.mimeType || supported?.mime || 'audio/webm').toLowerCase();
+    const chosenExt =
+      supported?.ext ??
+      (resolvedMime.includes('mp4') || resolvedMime.includes('m4a')
+        ? 'm4a'
+        : resolvedMime.includes('ogg')
+          ? 'ogg'
+          : 'webm');
     chunksRef.current = [];
     waveHistoryRef.current = [];
 
@@ -147,8 +171,10 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
 
     recorder.onstop = async () => {
       setIsPlaying(false);
-      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-      cleanupHardware();
+      if (abortedRef.current) return;
+      const insertAtUs = recordStartUsRef.current;
+      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || resolvedMime });
+      cleanupHardware(false);
       if (blob.size < 256) {
         setPhase('idle');
         setElapsedSec(0);
@@ -156,14 +182,16 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
       }
       setPhase('uploading');
       try {
-        await uploadVoiceoverBlob(blob, chosenExt);
+        await uploadVoiceoverBlob(blob, chosenExt, insertAtUs);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setMicError(msg);
         setErrorMessage(`Lỗi lưu ghi âm: ${msg}`);
       } finally {
-        setPhase('idle');
-        setElapsedSec(0);
+        if (!abortedRef.current) {
+          setPhase('idle');
+          setElapsedSec(0);
+        }
       }
     };
 
@@ -182,6 +210,7 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
 
   const handleStartRecord = async () => {
     setMicError(null);
+    abortedRef.current = false;
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setMicError('Trình duyệt / môi trường hiện tại không hỗ trợ Micro (getUserMedia).');
       return;
@@ -213,7 +242,7 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
 
   const handleStopRecord = () => {
     if (phase === 'countdown') {
-      cleanupHardware();
+      cleanupHardware(true);
       setPhase('idle');
       return;
     }
@@ -240,7 +269,7 @@ export const VoiceoverRecorder: React.FC<VoiceoverRecorderProps> = ({ compact = 
           <span>Thu Âm Voiceover Trực Tiếp (Mac Mic)</span>
         </div>
         {onClose && (
-          <button className="glass-btn" style={{ padding: '2px 5px' }} onClick={() => { cleanupHardware(); onClose(); }} title="Đóng">
+          <button className="glass-btn" style={{ padding: '2px 5px' }} onClick={() => { setIsPlaying(false); cleanupHardware(true); onClose(); }} title="Đóng">
             <X size={12} />
           </button>
         )}

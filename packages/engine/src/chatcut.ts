@@ -208,7 +208,7 @@ async function tryLlmPlan(
   targetClips: Clip[],
   llm: ChatCutLlmConfig,
   fetchImpl: typeof fetch = fetch
-): Promise<ChatCutPlan | null> {
+): Promise<{ plan: ChatCutPlan | null; failureReason?: string }> {
   const summaryClips = targetClips.slice(0, 12).map((c) => ({
     id: c.id,
     kind: c.kind,
@@ -221,7 +221,7 @@ async function tryLlmPlan(
   const userContent = `Project aspectRatio=${project.settings.aspectRatio}, beats=${project.markers.filter((m) => m.kind === 'beat').length}, targetClips=${JSON.stringify(summaryClips)}\nUser request: ${prompt}`;
 
   const spec = buildLlmRequestSpec(llm, systemPrompt, userContent);
-  if (!spec) return null;
+  if (!spec) return { plan: null, failureReason: 'thiếu API key' };
 
   try {
     let rawText = '';
@@ -234,7 +234,7 @@ async function tryLlmPlan(
         signal: controller.signal,
         body: JSON.stringify(spec.body),
       });
-      if (!res.ok) return null;
+      if (!res.ok) return { plan: null, failureReason: `HTTP ${res.status}` };
       const data: unknown = await res.json();
       rawText = extractLlmResponseText(llm.provider, data);
     } finally {
@@ -242,21 +242,26 @@ async function tryLlmPlan(
     }
 
     const jsonSlice = extractJsonObject(rawText);
-    if (!jsonSlice) return null;
+    if (!jsonSlice) return { plan: null, failureReason: 'phản hồi trống' };
     const parsed = JSON.parse(jsonSlice) as { summary?: string; ops?: ChatCutDiffOp[] };
-    if (!Array.isArray(parsed.ops) || parsed.ops.length === 0) return null;
+    if (!Array.isArray(parsed.ops) || parsed.ops.length === 0) {
+      return { plan: null, failureReason: 'không có thao tác hợp lệ' };
+    }
     const validOps = parsed.ops.filter((o) => VALID_OPS.has(o.op) && typeof o.description === 'string');
-    if (validOps.length === 0) return null;
+    if (validOps.length === 0) return { plan: null, failureReason: 'không có thao tác hợp lệ' };
 
     return {
-      id: `plan_llm_${Date.now()}`,
-      prompt,
-      summary: parsed.summary || `T-ChatCut (${llm.provider}) đã lập kế hoạch ${validOps.length} thao tác.`,
-      ops: validOps,
-      estimatedTimeSavedSec: validOps.length * 14,
+      plan: {
+        id: `plan_llm_${Date.now()}`,
+        prompt,
+        summary: parsed.summary || `T-ChatCut (${llm.provider}) đã lập kế hoạch ${validOps.length} thao tác.`,
+        ops: validOps,
+        estimatedTimeSavedSec: validOps.length * 14,
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'lỗi kết nối';
+    return { plan: null, failureReason: msg.slice(0, 64) };
   }
 }
 
@@ -278,9 +283,12 @@ export async function buildChatCutPlan(
   const primaryAsset =
     (primaryClip?.assetId ? project.assets[primaryClip.assetId] : undefined) ?? Object.values(project.assets)[0];
 
+  let llmFallbackNotice = '';
   if (options?.llmConfig) {
-    const llmPlan = await tryLlmPlan(project, prompt, targetClips, options.llmConfig, options.fetchImpl);
-    if (llmPlan) return llmPlan;
+    const llmAttempt = await tryLlmPlan(project, prompt, targetClips, options.llmConfig, options.fetchImpl);
+    if (llmAttempt.plan) return llmAttempt.plan;
+    const reason = llmAttempt.failureReason ? `: ${llmAttempt.failureReason}` : '';
+    llmFallbackNotice = ` (${options.llmConfig.provider.toUpperCase()} fallback${reason} → Offline Planner)`;
   }
 
   const q = prompt.toLowerCase();
@@ -687,7 +695,7 @@ export async function buildChatCutPlan(
   return {
     id: `plan_${Date.now()}`,
     prompt,
-    summary: `T-ChatCut v7 đã lập kế hoạch ${ops.length} thao tác chỉnh sửa trên ${targetClips.length} clip.`,
+    summary: `T-ChatCut v7 đã lập kế hoạch ${ops.length} thao tác chỉnh sửa trên ${targetClips.length} clip.${llmFallbackNotice}`,
     ops,
     estimatedTimeSavedSec: ops.length * 14,
   };

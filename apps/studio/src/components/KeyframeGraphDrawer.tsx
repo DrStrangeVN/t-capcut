@@ -57,11 +57,26 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
   const setPlayheadUs = useEditorStore((s) => s.setPlayheadUs);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<GraphDrag | null>(null);
 
   const [prop, setProp] = useState<AnimatableProperty>('scaleX');
   const [selectedKfId, setSelectedKfId] = useState<string | null>(null);
   const [localPlayheadUs, setLocalPlayheadUs] = useState<number>(() => playbackClock.getTimeUs());
+  const [svgWidth, setSvgWidth] = useState<number>(720);
+
+  useEffect(() => {
+    const el = svgContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.max(320, Math.round(el.clientWidth - 20));
+      setSvgWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [clip?.id]);
 
   useEffect(() => {
     const unsub = playbackClock.subscribe(() => {
@@ -86,11 +101,11 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
 
   const selectedPoint = points.find((p) => p.id === selectedKfId) ?? points[0] ?? null;
 
-  const W = 680;
-  const H = 136;
-  const PAD_L = 42;
+  const W = svgWidth;
+  const H = 114;
+  const PAD_L = 46;
   const PAD_R = 16;
-  const PAD_T = 14;
+  const PAD_T = 12;
   const PAD_B = 20;
   const plotW = W - PAD_L - PAD_R;
   const plotH = H - PAD_T - PAD_B;
@@ -220,7 +235,7 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
     }
     parts.push(`L ${(W - PAD_R).toFixed(1)} ${valToY(last.value).toFixed(1)}`);
     return parts.join(' ');
-  }, [clip, points, prop, durUs]);
+  }, [clip, points, prop, durUs, W]);
 
   const clipLocalPlayheadUs = clip ? localPlayheadUs - clip.timelineStartUs : 0;
   const playheadInClip = clip && clipLocalPlayheadUs >= 0 && clipLocalPlayheadUs <= clip.durationUs;
@@ -233,7 +248,7 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
     <div
       data-testid="keyframe-graph-drawer"
       style={{
-        height: 196,
+        height: 164,
         flexShrink: 0,
         borderBottom: '1px solid var(--line)',
         backgroundColor: 'var(--panel)',
@@ -288,10 +303,13 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
               <button
                 className="glass-btn"
                 style={{ padding: '2px 7px', fontSize: 10 }}
-                onClick={() => {
+                onClick={async () => {
                   const localUs = Math.max(0, Math.min(clip.durationUs, playbackClock.getTimeUs() - clip.timelineStartUs));
                   const val = getClipPropertyAtTime(clip, prop, localUs);
-                  void addKeyframeAtPlayhead(prop, val);
+                  await addKeyframeAtPlayhead(prop, val);
+                  const freshClip = useEditorStore.getState().project?.clips[clip.id];
+                  const added = freshClip?.keyframes[prop]?.find((k) => Math.abs(k.timeUs - localUs) < 40_000);
+                  if (added) setSelectedKfId(added.id);
                 }}
                 title="Thêm Keyframe tại Playhead"
               >
@@ -299,17 +317,24 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
               </button>
               {selectedPoint && (
                 <>
-                  {Object.keys(EASING_PRESETS).map((key) => (
-                    <button
-                      key={key}
-                      className="glass-btn"
-                      style={{ padding: '2px 6px', fontSize: 9.5 }}
-                      onClick={() => applyEasingPreset(key)}
-                      title={`Áp đường cong ${EASING_LABELS[key]}`}
-                    >
-                      {EASING_LABELS[key]}
-                    </button>
-                  ))}
+                  {Object.keys(EASING_PRESETS).map((key) => {
+                    const presetArr = EASING_PRESETS[key];
+                    const curEase = selectedPoint.easing ?? [0.42, 0, 0.58, 1];
+                    const isActiveEase =
+                      Boolean(presetArr) &&
+                      presetArr.every((v, idx) => Math.abs(v - (curEase[idx] ?? 0)) < 0.015);
+                    return (
+                      <button
+                        key={key}
+                        className={`glass-btn ${isActiveEase ? 'glass-btn-active' : ''}`}
+                        style={{ padding: '2px 6px', fontSize: 9.5 }}
+                        onClick={() => applyEasingPreset(key)}
+                        title={`Áp đường cong ${EASING_LABELS[key]}`}
+                      >
+                        {EASING_LABELS[key]}
+                      </button>
+                    );
+                  })}
                   <button
                     className="glass-btn"
                     style={{ padding: '2px 6px', fontSize: 10, color: 'var(--rose)' }}
@@ -334,11 +359,14 @@ export const KeyframeGraphDrawer: React.FC<KeyframeGraphDrawerProps> = ({ clip, 
           Chọn một clip trên Timeline để chỉnh đường cong Keyframe Bezier trực quan.
         </div>
       ) : (
-        <div style={{ flex: 1, minHeight: 0, padding: '4px 10px', display: 'flex', alignItems: 'center' }}>
+        <div
+          ref={svgContainerRef}
+          style={{ flex: 1, minHeight: 0, padding: '4px 10px', display: 'flex', alignItems: 'center' }}
+        >
           <svg
             ref={svgRef}
             viewBox={`0 0 ${W} ${H}`}
-            preserveAspectRatio="none"
+            preserveAspectRatio="xMidYMid meet"
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}

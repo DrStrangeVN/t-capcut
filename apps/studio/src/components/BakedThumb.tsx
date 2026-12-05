@@ -51,6 +51,16 @@ export type BakedThumbProps =
   | BakedStickerThumbProps
   | BakedTextTemplateThumbProps;
 
+let mosaicScratchCanvas: HTMLCanvasElement | null = null;
+function getMosaicScratchCanvas(): HTMLCanvasElement {
+  if (!mosaicScratchCanvas) {
+    mosaicScratchCanvas = document.createElement('canvas');
+    mosaicScratchCanvas.width = 18;
+    mosaicScratchCanvas.height = 10;
+  }
+  return mosaicScratchCanvas;
+}
+
 function drawVfxPreviewFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -77,9 +87,7 @@ function drawVfxPreviewFrame(
     ctx.drawImage(base, (w - nw) * 0.5, (h - nh) * 0.5, nw, nh);
   } else if (id.includes('mosaic') || id.includes('pixel')) {
     ctx.imageSmoothingEnabled = false;
-    const tmp = document.createElement('canvas');
-    tmp.width = 18;
-    tmp.height = 10;
+    const tmp = getMosaicScratchCanvas();
     tmp.getContext('2d')!.drawImage(base, 0, 0, 18, 10);
     ctx.drawImage(tmp, 0, 0, w, h);
     ctx.imageSmoothingEnabled = true;
@@ -389,6 +397,9 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
   const loadedLuts = useEditorStore((s) => s.loadedLuts);
 
   const lutId = props.kind === 'lut' ? props.preset.id : '';
+  const presetId = props.preset.id;
+  const propsRef = useRef<BakedThumbProps>(props);
+  propsRef.current = props;
   const [bakedUrl, setBakedUrl] = useState<string | null>(() => (lutId ? getCachedLutThumb(lutId) : null));
   const activeHover = props.hovered ?? localHover;
 
@@ -443,14 +454,15 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
     if (!ctx) return;
 
     const renderAt = (t: number) => {
-      if (props.kind === 'vfx') {
-        drawVfxPreviewFrame(ctx, w, h, props.preset, t);
-      } else if (props.kind === 'transition') {
-        drawTransitionPreviewFrame(ctx, w, h, props.preset, t % 1);
-      } else if (props.kind === 'sticker') {
-        drawStickerPreviewFrame(ctx, w, h, props.preset, t);
-      } else if (props.kind === 'textTemplate') {
-        drawTextTemplatePreviewFrame(ctx, w, h, props.preset, t);
+      const cur = propsRef.current;
+      if (cur.kind === 'vfx') {
+        drawVfxPreviewFrame(ctx, w, h, cur.preset, t);
+      } else if (cur.kind === 'transition') {
+        drawTransitionPreviewFrame(ctx, w, h, cur.preset, t % 1);
+      } else if (cur.kind === 'sticker') {
+        drawStickerPreviewFrame(ctx, w, h, cur.preset, t);
+      } else if (cur.kind === 'textTemplate') {
+        drawTextTemplatePreviewFrame(ctx, w, h, cur.preset, t);
       }
     };
 
@@ -468,7 +480,7 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [props, height, isVisible, activeHover]);
+  }, [props.kind, presetId, height, isVisible, activeHover]);
 
   if (props.kind === 'lut') {
     return (
