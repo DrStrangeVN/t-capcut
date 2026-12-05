@@ -23,6 +23,8 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AspectRatioPreset } from '@t-capcut/schema';
+import { CAPCUT_FONTS_CATALOG } from '@t-capcut/presets';
+import { presetFontUrl } from './engine/api';
 import { ChatCutModal } from './components/ChatCutModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ExportModal } from './components/ExportModal';
@@ -115,6 +117,22 @@ export const App: React.FC = () => {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // Register all embedded CapCut Vietnamese & Display @font-face rules for Canvas2D & UI
+  useEffect(() => {
+    const id = 'tcapcut-capcut-fonts';
+    if (document.getElementById(id)) return;
+    const styleEl = document.createElement('style');
+    styleEl.id = id;
+    styleEl.textContent = CAPCUT_FONTS_CATALOG.map(
+      (f) =>
+        `@font-face { font-family: "${f.family.replace(/"/g, '\\"')}"; src: url("${presetFontUrl(f.filename)}") format("${f.format}"); font-display: swap; }`
+    ).join('\n');
+    document.head.appendChild(styleEl);
+    return () => {
+      styleEl.remove();
+    };
+  }, []);
 
   // Sync Minimal Specular Liquid Glass theme, glass density, and macOS Reduce Transparency
   useEffect(() => {

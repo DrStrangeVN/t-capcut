@@ -56,6 +56,7 @@ export const QuickCreateModal: React.FC = () => {
   const [ratioFilter, setRatioFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [onlyFavs, setOnlyFavs] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(36);
   const [selectedTpl, setSelectedTpl] = useState<VideoTemplatePreset>(
     () => VIDEO_TEMPLATES_CATALOG.find((t) => t.id === 'tpl_v7_tiktok_shop_live') ?? VIDEO_TEMPLATES_CATALOG[0]!
   );
@@ -231,7 +232,7 @@ export const QuickCreateModal: React.FC = () => {
                   alignContent: 'start',
                 }}
               >
-                {filteredTemplates.map((tpl) => {
+                {filteredTemplates.slice(0, visibleLimit).map((tpl) => {
                   const isSel = selectedTpl.id === tpl.id;
                   const isFav = favoritePresetIds.includes(tpl.id);
                   const totalSec = (
@@ -270,6 +271,11 @@ export const QuickCreateModal: React.FC = () => {
                                 v7 Pro
                               </span>
                             )}
+                            {tpl.id.startsWith('tpl_cc_') && (
+                              <span style={{ fontSize: 9, fontWeight: 700, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
+                                CapCut
+                              </span>
+                            )}
                             <button
                               className="glass-btn"
                               style={{ padding: '2px 4px', border: 'none', background: 'rgba(0,0,0,0.55)' }}
@@ -298,6 +304,17 @@ export const QuickCreateModal: React.FC = () => {
                     </div>
                   );
                 })}
+                {filteredTemplates.length > visibleLimit && (
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'center', paddingTop: 6 }}>
+                    <button
+                      className="glass-btn"
+                      style={{ padding: '6px 16px', fontSize: 11.5, fontWeight: 600 }}
+                      onClick={() => setVisibleLimit((v) => v + 36)}
+                    >
+                      Xem thêm (+36 · còn {filteredTemplates.length - visibleLimit} mẫu)
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

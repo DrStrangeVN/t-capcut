@@ -25,8 +25,9 @@ import {
   type MediaAsset,
   type Project,
 } from '@t-capcut/schema';
-import { AUDIO_BY_ID, DEMO_SCENES_CATALOG, LUT_BY_ID, STOCK_BY_ID, STOCK_MEDIA_CATALOG, TEMPLATE_BY_ID, applyBrandKitToProject, applyVideoTemplateToProject } from '@t-capcut/presets';
+import { AUDIO_BY_ID, CAPCUT_FONTS_CATALOG, DEMO_SCENES_CATALOG, LUT_BY_ID, STOCK_BY_ID, STOCK_MEDIA_CATALOG, TEMPLATE_BY_ID, applyBrandKitToProject, applyVideoTemplateToProject } from '@t-capcut/presets';
 import { detectBeats, detectScenes, detectSilence, detectViralHighlights, downloadWhisperModel, findFillerWordSpans, generateLocalTtsVoiceover, getAiCapabilities, listSystemFonts, runAppleVisionFaceTrack, runAppleVisionMatting, runAppleVisionObjectMatting, scanLocalCapCutDrafts, separateAudioStems, smartRemixAudio, stabilizeVideoFfmpeg, transcribeMedia, upscaleVideoFfmpeg, } from './ai.js';
+import { importCapCutTemplateFromUrl, scanAndSyncLocalCapCutVault } from './capcut-sync.js';
 import { createZipBuffer, unzipBufferToMap } from './zip.js';
 import { applyChatCutPlan, buildChatCutPlan } from './chatcut.js';
 import { ProjectDatabase } from './db.js';
@@ -231,7 +232,7 @@ export class TCapCutEngineServer {
     }
     writeRuntimeDiscoveryFile(port: number): void {
         const payload = JSON.stringify({
-            version: '7.0.0',
+            version: '8.0.0',
             port,
             url: `http://127.0.0.1:${port}`,
             mcpUrl: `http://127.0.0.1:${port}/mcp`,
@@ -499,7 +500,7 @@ export class TCapCutEngineServer {
             const authed = this.isAuthorized(req, reqUrl);
             sendJson(req, res, 200, {
                 ok: true,
-                version: '7.0.0',
+                version: '8.0.0',
                 port: this.activePort,
                 mcpUrl: `http://127.0.0.1:${this.activePort}/mcp`,
                 dataDir: authed ? this.paths.dataDir : '[redacted]',
@@ -526,7 +527,7 @@ export class TCapCutEngineServer {
             if (pathname === '/mcp/info' && req.method === 'GET') {
                 return sendJson(req, res, 200, {
                     name: 'tcapcut-mcp-server',
-                    version: '7.0.0',
+                    version: '8.0.0',
                     transport: 'streamable-http',
                     endpoint: `http://127.0.0.1:${this.activePort}/mcp`,
                     requireAuth: this.mcpRequireAuth,
@@ -547,7 +548,7 @@ export class TCapCutEngineServer {
             if (req.method === 'GET') {
                 return sendJson(req, res, 200, {
                     name: 'tcapcut-mcp-server',
-                    version: '7.0.0',
+                    version: '8.0.0',
                     protocol: 'MCP Streamable HTTP (JSON-RPC 2.0)',
                     toolCount: MCP_TOOLS_V2.length,
                 });
@@ -635,7 +636,7 @@ export class TCapCutEngineServer {
             const headersObj = this.mcpRequireAuth ? { Authorization: `Bearer ${this.mcpBearerToken}` } : undefined;
             return sendJson(req, res, 200, {
                 online: true,
-                version: '7.0.0',
+                version: '8.0.0',
                 port: this.activePort,
                 mcpUrl,
                 requireAuth: this.mcpRequireAuth,
@@ -937,7 +938,57 @@ export class TCapCutEngineServer {
                 data: Array.from(parsed.data),
             });
         }
-        // Embedded Offline Presets API (LUTs, Audio/SFX Stream + MediaAsset Registration, Pack Importer)
+        // Embedded Offline Presets API (LUTs, Fonts, Stickers, Audio/SFX Stream + MediaAsset Registration, Pack Importer)
+        const presetFontMatch = pathname.match(/^\/api\/presets\/font\/([^/]+)$/);
+        if (presetFontMatch && req.method === 'GET') {
+            const safeName = path.basename(decodeURIComponent(presetFontMatch[1])).replace(/[^a-zA-Z0-9._-]/g, '');
+            const fontPath = path.join(this.presetsAssetsDir, 'fonts', safeName);
+            if (!safeName || !fs.existsSync(fontPath))
+                return sendJson(req, res, 404, { error: 'Built-in CapCut font not found' });
+            const ext = path.extname(safeName).toLowerCase();
+            res.writeHead(200, {
+                ...corsHeadersFor(req),
+                'Content-Type': ext === '.otf' ? 'font/otf' : 'font/ttf',
+                'Cache-Control': 'public, max-age=31536000, immutable',
+            });
+            fs.createReadStream(fontPath).pipe(res);
+            return;
+        }
+        if (pathname === '/api/presets/fonts' && req.method === 'GET') {
+            return sendJson(req, res, 200, { items: CAPCUT_FONTS_CATALOG });
+        }
+        const presetStickerMatch = pathname.match(/^\/api\/presets\/sticker\/([^/]+)$/);
+        if (presetStickerMatch && req.method === 'GET') {
+            const safeName = path.basename(decodeURIComponent(presetStickerMatch[1])).replace(/[^a-zA-Z0-9._-]/g, '');
+            const stkPath = path.join(this.presetsAssetsDir, 'stickers', safeName);
+            if (!safeName || !fs.existsSync(stkPath))
+                return sendJson(req, res, 404, { error: 'Built-in CapCut sticker not found' });
+            const ext = path.extname(safeName).toLowerCase();
+            const mime = ext === '.gif' ? 'image/gif' : ext === '.webp' ? 'image/webp' : 'image/png';
+            res.writeHead(200, {
+                ...corsHeadersFor(req),
+                'Content-Type': mime,
+                'Cache-Control': 'public, max-age=31536000, immutable',
+            });
+            fs.createReadStream(stkPath).pipe(res);
+            return;
+        }
+        if (pathname === '/api/capcut/sync-local-vault' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            const result = scanAndSyncLocalCapCutVault({
+                dataDir: path.dirname(this.lutsDir),
+                customDir: typeof body.dir === 'string' && body.dir.trim() ? body.dir.trim() : undefined,
+            });
+            return sendJson(req, res, 200, result);
+        }
+        if (pathname === '/api/capcut/import-template-url' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            const url = String(body.url ?? '').trim();
+            if (!url)
+                return sendJson(req, res, 400, { error: 'url is required' });
+            const imported = await importCapCutTemplateFromUrl(url);
+            return sendJson(req, res, 200, imported);
+        }
         const presetLutMatch = pathname.match(/^\/api\/presets\/luts\/([^/]+)$/);
         if (presetLutMatch && req.method === 'GET') {
             const rawId = path.basename(decodeURIComponent(presetLutMatch[1])).replace(/[^a-zA-Z0-9._-]/g, '');

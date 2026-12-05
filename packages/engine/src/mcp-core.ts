@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ASPECT_RATIO_DIMENSIONS, US_PER_SEC, createDefaultAudioState, createDefaultChromaKey, createDefaultColorGrade, createDefaultMask, createDefaultSpeed, createDefaultTextStyle, createDefaultTransform, exportSubtitlesToASS, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, } from '@t-capcut/schema';
-import { AUDIO_BY_ID, AUDIO_MUSIC_CATALOG, AUDIO_SFX_CATALOG, BODY_EFFECTS_CATALOG, CLIP_ANIM_COMBO_CATALOG, CLIP_ANIM_IN_CATALOG, CLIP_ANIM_OUT_CATALOG, DEFAULT_BRAND_KITS, DEMO_SCENES_CATALOG, LUTS_CATALOG, LUT_BY_ID, STICKERS_CATALOG, STOCK_BY_ID, STOCK_MEDIA_CATALOG, SUB_TEMPLATES_CATALOG, TEMPLATE_BY_ID, TEXT_CATALOG, TEXT_TEMPLATES_CATALOG, TRANSITIONS_CATALOG, TRANSITION_BY_ID, VFX_BY_ID, VFX_CATALOG, VIDEO_TEMPLATES_CATALOG, applyBrandKitToProject, applyVideoTemplateToProject, buildAutoBeatMontageProject, buildComposedTextStyle, buildTextStyleFromPreset, insertSubTemplateAtPlayhead, } from '@t-capcut/presets';
+import { AUDIO_BY_ID, AUDIO_MUSIC_CATALOG, AUDIO_SFX_CATALOG, BODY_EFFECTS_CATALOG, CAPCUT_FONTS_CATALOG, CLIP_ANIM_COMBO_CATALOG, CLIP_ANIM_IN_CATALOG, CLIP_ANIM_OUT_CATALOG, DEFAULT_BRAND_KITS, DEMO_SCENES_CATALOG, LUTS_CATALOG, LUT_BY_ID, STICKERS_CATALOG, STOCK_BY_ID, STOCK_MEDIA_CATALOG, SUB_TEMPLATES_CATALOG, TEMPLATE_BY_ID, TEXT_CATALOG, TEXT_TEMPLATES_CATALOG, TRANSITIONS_CATALOG, TRANSITION_BY_ID, VFX_BY_ID, VFX_CATALOG, VIDEO_TEMPLATES_CATALOG, applyBrandKitToProject, applyVideoTemplateToProject, buildAutoBeatMontageProject, buildComposedTextStyle, buildTextStyleFromPreset, insertSubTemplateAtPlayhead, } from '@t-capcut/presets';
 import { detectBeats, detectScenes, detectSilence, detectViralHighlights, findFillerWordSpans, generateLocalTtsVoiceover, getAiCapabilities, runAppleVisionFaceTrack, runAppleVisionMatting, separateAudioStems, stabilizeVideoFfmpeg, transcribeMedia, upscaleVideoFfmpeg, } from './ai.js';
 import { applyChatCutPlan, buildChatCutPlan } from './chatcut.js';
+import { importCapCutTemplateFromUrl, scanAndSyncLocalCapCutVault } from './capcut-sync.js';
 import { exportAnimatedGifOrWebp, exportCoverFrame, exportProject } from './exporter.js';
 import { extractWaveformPeaks, generateThumbnailStrip, probeMedia } from './media.js';
 import { auditTimelineRetention } from './retention-audit.js';
@@ -143,13 +144,13 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
     },
     {
         name: 'tcapcut_search_presets',
-        description: 'Search T-CapCut offline built-in catalogs (80 VFX, 18 Body FX, 50 Transitions, 36 3D LUTs, 65 Text styles, 25 Composed Text Templates, 80 Stickers/Lottie, 45 Music, 100 SFX, 32 Stock MP4, 72 Templates, 24 Sub-Templates, 48 Animations) with pagination.',
+        description: `Search T-CapCut offline built-in catalogs including the cloned CapCut Vault (${VFX_CATALOG.length} VFX, ${BODY_EFFECTS_CATALOG.length} Body FX, ${TRANSITIONS_CATALOG.length} Transitions, ${LUTS_CATALOG.length} 3D LUTs, ${TEXT_CATALOG.length} Text/WordArt/Karaoke styles, ${TEXT_TEMPLATES_CATALOG.length} Text Templates, ${STICKERS_CATALOG.length} Stickers/GIFs/Lottie, ${CAPCUT_FONTS_CATALOG.length} Fonts, ${AUDIO_MUSIC_CATALOG.length} Music, ${AUDIO_SFX_CATALOG.length} SFX, ${STOCK_MEDIA_CATALOG.length} Stock MP4, ${VIDEO_TEMPLATES_CATALOG.length} Video Templates, ${SUB_TEMPLATES_CATALOG.length} Sub-Templates, 48+ Animations) with pagination.`,
         inputSchema: {
             type: 'object',
             properties: {
                 catalog: {
                     type: 'string',
-                    enum: ['vfx', 'body_fx', 'transitions', 'luts', 'text', 'text_templates', 'stickers', 'music', 'sfx', 'stock', 'templates', 'sub_templates', 'animations'],
+                    enum: ['vfx', 'body_fx', 'transitions', 'luts', 'text', 'text_templates', 'stickers', 'fonts', 'music', 'sfx', 'stock', 'templates', 'sub_templates', 'animations'],
                 },
                 query: { type: 'string', description: 'Optional keyword filter (matches id, name, category, desc)' },
                 category: { type: 'string', description: 'Optional category filter' },
@@ -668,6 +669,19 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
         },
         annotations: { title: 'Export Subtitles (SRT/VTT)', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
+    {
+        name: 'tcapcut_sync_capcut_vault',
+        description: 'Scan the local macOS CapCut Desktop cache (512x512 HALD LUT PNGs -> .cube 3D LUTs, fonts, WordArts, drafts) OR import a public https://www.capcut.com/... template URL into a ready-to-edit VideoTemplatePreset.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                mode: { type: 'string', enum: ['scan_local', 'import_url'], description: 'scan_local (default) or import_url' },
+                customDir: { type: 'string', description: 'Optional local CapCut cache folder to scan' },
+                templateUrl: { type: 'string', description: 'Public https://www.capcut.com/... template URL (required when mode="import_url")' },
+            },
+        },
+        annotations: { title: 'Sync Local CapCut Vault / Import URL', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
 ];
 // Legacy v1 tool name aliases kept for 100% backwards compatibility
 const LEGACY_TOOL_ALIASES: Record<string, string> = {
@@ -855,9 +869,9 @@ export class TCapCutMcpCore {
                 },
                 serverInfo: {
                     name: 'tcapcut-mcp-server',
-                    version: '7.0.0',
+                    version: '8.0.0',
                 },
-                instructions: 'You are connected to T-CapCut Studio v7.0 (36 MCP tools). Use tcapcut_quick_create_video or tcapcut_script_to_video for 1-call video creation, tcapcut_audit_timeline to score & auto-fix retention, tcapcut_manage_brand_kit for consistent styling, and tcapcut_replace_clip_media / tcapcut_batch_edit_texts for live edits.',
+                instructions: `You are connected to T-CapCut Studio v8.0 (${MCP_TOOLS_V2.length} MCP tools + CapCut Vault: ${LUTS_CATALOG.length} 3D LUTs, ${TEXT_CATALOG.length} Text/WordArt/Karaoke, ${STICKERS_CATALOG.length} Stickers, ${CAPCUT_FONTS_CATALOG.length} Fonts, ${VIDEO_TEMPLATES_CATALOG.length} Video Templates). Use tcapcut_quick_create_video, tcapcut_script_to_video, or tcapcut_sync_capcut_vault for 1-call video creation and CapCut sync, tcapcut_audit_timeline to score & auto-fix retention, tcapcut_manage_brand_kit for consistent styling, and tcapcut_replace_clip_media / tcapcut_batch_edit_texts for live edits.`,
             };
         }
         if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
@@ -944,6 +958,7 @@ export class TCapCutMcpCore {
                 textPresets: TEXT_CATALOG.length,
                 textTemplates: TEXT_TEMPLATES_CATALOG.length,
                 stickers: STICKERS_CATALOG.length,
+                fonts: CAPCUT_FONTS_CATALOG.length,
                 music: AUDIO_MUSIC_CATALOG.length,
                 sfx: AUDIO_SFX_CATALOG.length,
                 stockMedia: STOCK_MEDIA_CATALOG.length,
@@ -1187,6 +1202,8 @@ export class TCapCutMcpCore {
                 rows = TEXT_TEMPLATES_CATALOG.map((t) => ({ id: t.id, name: t.name, category: t.category, desc: t.desc, extra: { titleText: t.titleText, subtitleText: t.subtitleText } }));
             else if (catalog === 'stickers')
                 rows = STICKERS_CATALOG.map((s) => ({ id: s.id, name: s.name, category: s.category, desc: s.desc }));
+            else if (catalog === 'fonts')
+                rows = CAPCUT_FONTS_CATALOG.map((f) => ({ id: f.id, name: f.name, category: f.categoryLabel, desc: `Font ${f.family} (${f.filename})` }));
             else if (catalog === 'music')
                 rows = AUDIO_MUSIC_CATALOG.map((a) => ({ id: a.id, name: a.name, category: a.category, desc: a.desc, extra: { bpm: a.bpm, durationSec: a.durationSec } }));
             else if (catalog === 'sfx')
@@ -2333,6 +2350,20 @@ export class TCapCutMcpCore {
                 savedPath = args.outputPath.trim();
             }
             return { ok: true, format: fmt, savedPath, content };
+        }
+        if (name === 'tcapcut_sync_capcut_vault') {
+            const mode = args.mode === 'import_url' ? 'import_url' : 'scan_local';
+            if (mode === 'import_url') {
+                const url = String(args.templateUrl ?? '').trim();
+                if (!url) throw new Error('templateUrl is required when mode="import_url"');
+                const imported = await importCapCutTemplateFromUrl(url);
+                return { ok: true, mode, ...imported };
+            }
+            const res = scanAndSyncLocalCapCutVault({
+                dataDir: this.opts.dataDir,
+                customDir: typeof args.customDir === 'string' && args.customDir.trim() ? args.customDir.trim() : undefined,
+            });
+            return { ok: true, mode, ...res };
         }
         throw new Error(`Unknown MCP tool "${name}". Call tools/list to see all ${MCP_TOOLS_V2.length} available tools.`);
     }

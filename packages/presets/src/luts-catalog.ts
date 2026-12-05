@@ -1,5 +1,7 @@
 
 
+import { CAPCUT_CLONED_LUTS } from './capcut-cloned-luts.js';
+
 export type LutCategory = 'cinema' | 'log' | 'vlog' | 'moody' | 'vintage_anime';
 export interface BuiltinLutPreset {
     id: string;
@@ -12,14 +14,6 @@ export interface BuiltinLutPreset {
     filename: string;
 }
 
-export const LUT_CATEGORIES: Array<{ id: LutCategory | 'all'; label: string }> = [
-    { id: 'all', label: 'Tất cả (36)' },
-    { id: 'cinema', label: 'Điện ảnh' },
-    { id: 'log', label: 'Camera Log' },
-    { id: 'vlog', label: 'Vlog & Beauty' },
-    { id: 'moody', label: 'Moody & Neon' },
-    { id: 'vintage_anime', label: 'Vintage & Anime' },
-];
 export const LUTS_CATALOG: BuiltinLutPreset[] = [
     // Cinema (4)
     { id: 'lut_kodak_2383', title: 'Kodak 2383 Warm', category: 'cinema', categoryLabel: 'Điện ảnh', desc: 'Tương phản film rạp, highlight kem ấm & shadow xanh sâu', defaultIntensity: 0.85, previewGradient: 'linear-gradient(135deg, #164e63, #f59e0b)', filename: 'lut_kodak_2383.cube' },
@@ -62,5 +56,14 @@ export const LUTS_CATALOG: BuiltinLutPreset[] = [
     { id: 'lut_blade_runner', title: 'Cyber Blade 2049 Orange', category: 'cinema', categoryLabel: 'Điện ảnh', desc: 'Sương cam sa mạc kết hợp xanh cyan tương lai', defaultIntensity: 0.88, previewGradient: 'linear-gradient(135deg, #9a3412, #22d3ee)', filename: 'lut_blade_runner.cube' },
     { id: 'lut_polaroid_600', title: 'Polaroid 600 Fade', category: 'vintage_anime', categoryLabel: 'Vintage & Anime', desc: 'Nâng điểm đen nhẹ màu kem cho ảnh kỷ niệm', defaultIntensity: 0.82, previewGradient: 'linear-gradient(135deg, #57534e, #fed7aa)', filename: 'lut_polaroid_600.cube' },
     { id: 'lut_cobalt_drama', title: 'Cobalt Blue Documentary', category: 'moody', categoryLabel: 'Moody & Neon', desc: 'Xanh coban lạnh sâu sắc cho phóng sự công nghệ', defaultIntensity: 0.85, previewGradient: 'linear-gradient(135deg, #172554, #38bdf8)', filename: 'lut_cobalt_drama.cube' },
+    ...CAPCUT_CLONED_LUTS,
+];
+export const LUT_CATEGORIES: Array<{ id: LutCategory | 'all'; label: string }> = [
+    { id: 'all', label: `Tất cả (${LUTS_CATALOG.length})` },
+    { id: 'cinema', label: `Điện ảnh (${LUTS_CATALOG.filter((l) => l.category === 'cinema').length})` },
+    { id: 'vlog', label: `Vlog & Đời sống (${LUTS_CATALOG.filter((l) => l.category === 'vlog').length})` },
+    { id: 'vintage_anime', label: `Retro & CCD (${LUTS_CATALOG.filter((l) => l.category === 'vintage_anime').length})` },
+    { id: 'moody', label: `Moody & Đêm (${LUTS_CATALOG.filter((l) => l.category === 'moody').length})` },
+    { id: 'log', label: `Camera Log (${LUTS_CATALOG.filter((l) => l.category === 'log').length})` },
 ];
 export const LUT_BY_ID: Record<string, BuiltinLutPreset> = Object.fromEntries(LUTS_CATALOG.map((l) => [l.id, l]));

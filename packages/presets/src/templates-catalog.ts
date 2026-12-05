@@ -3,6 +3,7 @@ import { STICKERS_CATALOG } from './stickers-catalog.js';
 import { TEXT_CATALOG, buildTextStyleFromPreset } from './text-catalog.js';
 import { TRANSITION_BY_ID } from './transitions-catalog.js';
 import { VFX_BY_ID } from './vfx-catalog.js';
+import { CAPCUT_CLONED_TEMPLATES } from './capcut-cloned-templates.js';
 
 export type TemplateCategory = 'beatsync' | 'vlog' | 'talking_head' | 'commercial' | 'travel' | 'intro_outro' | 'gaming' | 'slideshow' | 'splitscreen' | 'collage' | 'ecommerce' | 'quotes';
 export interface TemplateSlotSpec {
@@ -63,21 +64,6 @@ export interface VideoTemplatePreset {
  * Instantiate a complete ready-to-edit Project timeline from a VideoTemplatePreset + matched slot MediaAssets + optional music MediaAsset.
  */
 
-export const TEMPLATE_CATEGORIES: Array<{ id: TemplateCategory | 'all'; label: string }> = [
-    { id: 'all', label: 'Tất cả (52)' },
-    { id: 'beatsync', label: 'Beat-Sync & Velocity' },
-    { id: 'splitscreen', label: 'Chia Màn Hình & So Sánh' },
-    { id: 'collage', label: 'PiP & Ghép Khung' },
-    { id: 'ecommerce', label: 'TikTok Shop & Chốt Đơn' },
-    { id: 'quotes', label: 'Quotes & Chữ Nghệ Thuật' },
-    { id: 'vlog', label: 'Vlog & Aesthetic' },
-    { id: 'talking_head', label: 'Talking Head & Podcast' },
-    { id: 'commercial', label: 'Bán hàng & Review' },
-    { id: 'travel', label: 'Du lịch & Cinematic' },
-    { id: 'intro_outro', label: 'Intro & Outro' },
-    { id: 'gaming', label: 'Gaming & Anime' },
-    { id: 'slideshow', label: 'Photo Dump & Lyrics' },
-];
 export const VIDEO_TEMPLATES_CATALOG: VideoTemplatePreset[] = [
     {
         id: 'tpl_tiktok_beatsync',
@@ -1918,6 +1904,22 @@ export const VIDEO_TEMPLATES_CATALOG: VideoTemplatePreset[] = [
         stickers: [{ presetId: 'stk_subscribe', startUs: 6_100_000, durationUs: 2_300_000, x: 0, y: 0.3, scale: 0.9 }],
         sfxEvents: [{ sfxId: 'sfx_fast_whoosh', startUs: 2_450_000, volume: 0.8 }, { sfxId: 'sfx_bell_ding', startUs: 6_100_000, volume: 0.85 }],
     },
+    ...CAPCUT_CLONED_TEMPLATES,
+];
+export const TEMPLATE_CATEGORIES: Array<{ id: TemplateCategory | 'all'; label: string }> = [
+    { id: 'all', label: `Tất cả (${VIDEO_TEMPLATES_CATALOG.length})` },
+    { id: 'beatsync', label: 'Beat-Sync & Velocity' },
+    { id: 'splitscreen', label: 'Chia Màn Hình & So Sánh' },
+    { id: 'collage', label: 'PiP & Ghép Khung' },
+    { id: 'ecommerce', label: 'TikTok Shop & Chốt Đơn' },
+    { id: 'quotes', label: 'Quotes & Chữ Nghệ Thuật' },
+    { id: 'vlog', label: 'Vlog & Aesthetic' },
+    { id: 'talking_head', label: 'Talking Head & Podcast' },
+    { id: 'commercial', label: 'Bán hàng & Review' },
+    { id: 'travel', label: 'Du lịch & Cinematic' },
+    { id: 'intro_outro', label: 'Intro & Outro' },
+    { id: 'gaming', label: 'Gaming & Anime' },
+    { id: 'slideshow', label: 'Photo Dump & Lyrics' },
 ];
 export const TEMPLATE_BY_ID: Record<string, VideoTemplatePreset> = Object.fromEntries(VIDEO_TEMPLATES_CATALOG.map((t) => [t.id, t]));
 /**
@@ -2116,6 +2118,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
                 secondaryColor: preset.secondaryColor,
                 particleType: preset.particleType ?? null,
                 iconType: preset.iconType,
+                imageFilename: preset.imageFilename,
                 lottieJson: preset.lottieJson ?? null,
                 lottieDurationSec: preset.lottieDurationSec,
             },

@@ -51,6 +51,18 @@ export function presetAudioStreamUrl(filename: string): string {
   return `${API_BASE}/api/presets/audio/${encodeURIComponent(filename)}${tokParam}`;
 }
 
+export function presetFontUrl(filename: string): string {
+  const token = getSessionToken();
+  const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${API_BASE}/api/presets/font/${encodeURIComponent(filename)}${tokParam}`;
+}
+
+export function presetStickerUrl(filename: string): string {
+  const token = getSessionToken();
+  const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${API_BASE}/api/presets/sticker/${encodeURIComponent(filename)}${tokParam}`;
+}
+
 async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${url}`, {
     ...init,
@@ -213,6 +225,27 @@ export const engineApi = {
     reqJson<{ drafts: Array<{ name: string; draftPath: string; modifiedAt: number; source?: string; clipCount?: number }> }>(
       customDir ? `/api/interop/scan-capcut-local?dir=${encodeURIComponent(customDir)}` : '/api/interop/scan-capcut-local'
     ),
+  syncLocalCapCutVault: (dir?: string) =>
+    reqJson<{
+      scannedDirs: string[];
+      syncedLuts: Array<{ id: string; title: string; filename: string; filePath: string; size: number; previewGradient: string }>;
+      skippedExistingLuts: number;
+      foundLocalFonts: number;
+      foundLocalWordArts: number;
+      foundLocalDrafts: number;
+    }>('/api/capcut/sync-local-vault', {
+      method: 'POST',
+      body: JSON.stringify({ dir }),
+    }),
+  importCapCutTemplateUrl: (url: string) =>
+    reqJson<{
+      template: import('@t-capcut/presets').VideoTemplatePreset;
+      sourceUrl: string;
+      useCount: number;
+    }>('/api/capcut/import-template-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
   importLocalCapCutDraftPath: (draftPath: string) =>
     reqJson<{ project: Project; report?: Record<string, unknown> }>('/api/interop/import-path-draft', {
       method: 'POST',

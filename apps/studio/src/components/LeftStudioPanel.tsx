@@ -170,9 +170,11 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
   const [ttsLang, setTtsLang] = useState<'vi' | 'en'>('vi');
   const [localCapCutDrafts, setLocalCapCutDrafts] = useState<Array<{ name: string; draftPath: string; modifiedAt: number }>>([]);
 
-  // Creative search + category filters + preview state
+  // Creative search + category filters + source filter + pagination state
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [vaultSource, setVaultSource] = useState<'all' | 'capcut' | 'studio'>('all');
+  const [visibleLimit, setVisibleLimit] = useState(48);
   const [audioSubTab, setAudioSubTab] = useState<'music' | 'sfx' | 'record' | 'extract' | 'tts'>('music');
   const [effectSubTab, setEffectSubTab] = useState<'video' | 'body'>('video');
   const [audioCat, setAudioCat] = useState<string>('all');
@@ -307,13 +309,19 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
     () => AUDIO_SFX_CATALOG.filter((s) => (audioCat === 'all' || s.category === audioCat) && matchesSearch(s.id, s.name, s.desc)),
     [audioCat, q, onlyFavorites, favoritePresetIds]
   );
+  const matchesSource = (id: string) => {
+    const isCc = id.includes('_cc_');
+    if (vaultSource === 'capcut') return isCc;
+    if (vaultSource === 'studio') return !isCc;
+    return true;
+  };
   const filteredText = useMemo(
-    () => TEXT_CATALOG.filter((t) => (textCat === 'all' || t.category === textCat) && matchesSearch(t.id, t.name, t.desc)),
-    [textCat, q, onlyFavorites, favoritePresetIds]
+    () => TEXT_CATALOG.filter((t) => matchesSource(t.id) && (textCat === 'all' || t.category === textCat) && matchesSearch(t.id, t.name, `${t.desc} ${t.categoryLabel}`)),
+    [textCat, q, onlyFavorites, favoritePresetIds, vaultSource]
   );
   const filteredStickers = useMemo(
-    () => STICKERS_CATALOG.filter((s) => (stickerCat === 'all' || s.category === stickerCat) && matchesSearch(s.id, s.name, s.desc)),
-    [stickerCat, q, onlyFavorites, favoritePresetIds]
+    () => STICKERS_CATALOG.filter((s) => matchesSource(s.id) && (stickerCat === 'all' || s.category === stickerCat) && matchesSearch(s.id, s.name, s.desc)),
+    [stickerCat, q, onlyFavorites, favoritePresetIds, vaultSource]
   );
   const filteredVfx = useMemo(
     () => VFX_CATALOG.filter((v) => (vfxCat === 'all' || v.category === vfxCat) && matchesSearch(v.id, v.name, v.desc)),
@@ -324,12 +332,12 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
     [transCat, q, onlyFavorites, favoritePresetIds]
   );
   const filteredLuts = useMemo(
-    () => LUTS_CATALOG.filter((l) => (lutCat === 'all' || l.category === lutCat) && matchesSearch(l.id, l.title, l.desc)),
-    [lutCat, q, onlyFavorites, favoritePresetIds]
+    () => LUTS_CATALOG.filter((l) => matchesSource(l.id) && (lutCat === 'all' || l.category === lutCat) && matchesSearch(l.id, l.title, `${l.desc} ${l.categoryLabel}`)),
+    [lutCat, q, onlyFavorites, favoritePresetIds, vaultSource]
   );
   const filteredTpls = useMemo(
-    () => VIDEO_TEMPLATES_CATALOG.filter((t) => (tplCat === 'all' || t.category === tplCat) && matchesSearch(t.id, t.name, t.desc)),
-    [tplCat, q, onlyFavorites, favoritePresetIds]
+    () => VIDEO_TEMPLATES_CATALOG.filter((t) => matchesSource(t.id) && (tplCat === 'all' || t.category === tplCat) && matchesSearch(t.id, t.name, `${t.desc} ${t.categoryLabel}`)),
+    [tplCat, q, onlyFavorites, favoritePresetIds, vaultSource]
   );
 
   return (
@@ -345,6 +353,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
             onClick={() => {
               setLeftTab(t.id);
               setSearchQuery('');
+              setVisibleLimit(48);
             }}
           >
             {t.icon}
@@ -362,6 +371,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
             onClick={() => {
               setLeftTab(t.id);
               setSearchQuery('');
+              setVisibleLimit(48);
             }}
           >
             {t.icon}
@@ -783,14 +793,34 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
             />
 
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {(
+                [
+                  ['all', 'Tất cả'],
+                  ['capcut', 'CapCut Vault'],
+                  ['studio', 'Studio'],
+                ] as const
+              ).map(([sid, lbl]) => (
+                <button
+                  key={sid}
+                  style={catPillStyle(vaultSource === sid)}
+                  onClick={() => {
+                    setVaultSource(sid);
+                    setVisibleLimit(48);
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {TEXT_CATEGORIES.map((c) => (
-                <button key={c.id} style={catPillStyle(textCat === c.id)} onClick={() => setTextCat(c.id)}>
+                <button key={c.id} style={catPillStyle(textCat === c.id)} onClick={() => { setTextCat(c.id); setVisibleLimit(48); }}>
                   {c.label}
                 </button>
               ))}
             </div>
 
-            {filteredText.map((preset) => (
+            {filteredText.slice(0, visibleLimit).map((preset) => (
               <div
                 key={preset.id}
                 draggable
@@ -909,6 +939,11 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 </div>
               </div>
             ))}
+            {filteredText.length > visibleLimit && (
+              <button className="glass-btn" style={{ justifyContent: 'center', fontSize: 11 }} onClick={() => setVisibleLimit((v) => v + 48)}>
+                Xem thêm kiểu chữ (+48 · còn {filteredText.length - visibleLimit})
+              </button>
+            )}
 
             {activeAsset?.transcript && activeAsset.transcript.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
@@ -975,15 +1010,35 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
               }}
             />
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {(
+                [
+                  ['all', 'Tất cả'],
+                  ['capcut', 'CapCut Vault'],
+                  ['studio', 'Studio'],
+                ] as const
+              ).map(([sid, lbl]) => (
+                <button
+                  key={sid}
+                  style={catPillStyle(vaultSource === sid)}
+                  onClick={() => {
+                    setVaultSource(sid);
+                    setVisibleLimit(48);
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {STICKER_CATEGORIES.map((c) => (
-                <button key={c.id} style={catPillStyle(stickerCat === c.id)} onClick={() => setStickerCat(c.id)}>
+                <button key={c.id} style={catPillStyle(stickerCat === c.id)} onClick={() => { setStickerCat(c.id); setVisibleLimit(48); }}>
                   {c.label}
                 </button>
               ))}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              {filteredStickers.map((stk) => (
+              {filteredStickers.slice(0, visibleLimit).map((stk) => (
                 <div
                   key={stk.id}
                   draggable
@@ -1015,6 +1070,11 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 </div>
               ))}
             </div>
+            {filteredStickers.length > visibleLimit && (
+              <button className="glass-btn" style={{ justifyContent: 'center', fontSize: 11 }} onClick={() => setVisibleLimit((v) => v + 48)}>
+                Xem thêm sticker (+48 · còn {filteredStickers.length - visibleLimit})
+              </button>
+            )}
           </>
         )}
 
@@ -1251,15 +1311,35 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
             />
 
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {(
+                [
+                  ['all', 'Tất cả'],
+                  ['capcut', 'CapCut Vault'],
+                  ['studio', 'Studio'],
+                ] as const
+              ).map(([sid, lbl]) => (
+                <button
+                  key={sid}
+                  style={catPillStyle(vaultSource === sid)}
+                  onClick={() => {
+                    setVaultSource(sid);
+                    setVisibleLimit(48);
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {LUT_CATEGORIES.map((c) => (
-                <button key={c.id} style={catPillStyle(lutCat === c.id)} onClick={() => setLutCat(c.id)}>
+                <button key={c.id} style={catPillStyle(lutCat === c.id)} onClick={() => { setLutCat(c.id); setVisibleLimit(48); }}>
                   {c.label}
                 </button>
               ))}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              {filteredLuts.map((lut) => {
+              {filteredLuts.slice(0, visibleLimit).map((lut) => {
                 const isActive = selectedClip?.colorGrade.lutId === lut.id;
                 return (
                   <div
@@ -1299,8 +1379,8 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                           alignItems: 'center',
                         }}
                       >
-                        <span className="mono" style={{ fontSize: 9, fontWeight: 700, background: 'rgba(0,0,0,0.64)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
-                          17³ CUBE
+                        <span className="mono" style={{ fontSize: 9, fontWeight: 700, background: lut.id.startsWith('lut_cc_') ? 'var(--accent)' : 'rgba(0,0,0,0.64)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
+                          {lut.id.startsWith('lut_cc_') ? 'CAPCUT LUT' : '17³ CUBE'}
                         </span>
                         {renderFavBtn(lut.id)}
                       </div>
@@ -1313,6 +1393,11 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 );
               })}
             </div>
+            {filteredLuts.length > visibleLimit && (
+              <button className="glass-btn" style={{ justifyContent: 'center', fontSize: 11 }} onClick={() => setVisibleLimit((v) => v + 48)}>
+                Xem thêm bộ lọc (+48 · còn {filteredLuts.length - visibleLimit})
+              </button>
+            )}
           </>
         )}
 
@@ -1454,13 +1539,13 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
 
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {TEMPLATE_CATEGORIES.map((c) => (
-                <button key={c.id} style={catPillStyle(tplCat === c.id)} onClick={() => setTplCat(c.id)}>
+                <button key={c.id} style={catPillStyle(tplCat === c.id)} onClick={() => { setTplCat(c.id); setVisibleLimit(48); }}>
                   {c.label}
                 </button>
               ))}
             </div>
 
-            {filteredTpls.map((tpl) => (
+            {filteredTpls.slice(0, visibleLimit).map((tpl) => (
               <div
                 key={tpl.id}
                 onClick={() => setTemplateModalPreset(tpl)}
@@ -1508,6 +1593,11 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                 </div>
               </div>
             ))}
+            {filteredTpls.length > visibleLimit && (
+              <button className="glass-btn" style={{ justifyContent: 'center', fontSize: 11 }} onClick={() => setVisibleLimit((v) => v + 48)}>
+                Xem thêm mẫu (+48 · còn {filteredTpls.length - visibleLimit})
+              </button>
+            )}
           </>
         )}
 

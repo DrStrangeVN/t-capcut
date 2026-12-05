@@ -1,4 +1,5 @@
 import { createDefaultTextStyle, type TextStyleState } from '@t-capcut/schema';
+import { CAPCUT_CLONED_KARAOKES, CAPCUT_CLONED_WORDARTS } from './capcut-cloned-texts.js';
 
 export type TextPresetCategory = 'karaoke' | 'word_art' | 'bubble' | 'title' | 'lower_third' | 'social';
 export interface TextPreset {
@@ -12,15 +13,6 @@ export interface TextPreset {
     style: Partial<TextStyleState>;
 }
 
-export const TEXT_CATEGORIES: Array<{ id: TextPresetCategory | 'all'; label: string }> = [
-    { id: 'all', label: 'Tất cả (65)' },
-    { id: 'word_art', label: 'Chữ Nghệ Thuật (15)' },
-    { id: 'bubble', label: 'Khung Thoại (12)' },
-    { id: 'karaoke', label: 'Karaoke (12)' },
-    { id: 'title', label: 'Tiêu Đề (10)' },
-    { id: 'lower_third', label: 'Lower Third (8)' },
-    { id: 'social', label: 'Review & Badge (8)' },
-];
 export const TEXT_CATALOG: TextPreset[] = [
     // 8 Viral Karaoke Styles
     {
@@ -320,6 +312,17 @@ export const TEXT_CATALOG: TextPreset[] = [
     { id: 'soc_shopee_cart', name: 'Giỏ Hàng Góc Trái Orange', category: 'social', categoryLabel: 'Review & Badge', desc: 'Nhãn kêu gọi bấm giỏ hàng cam TikTok / Shopee', sampleText: '🛒 BẤM GIỎ HÀNG GÓC TRÁI', defaultY: 0.28, style: { fontSize: 44, fontWeight: 900, color: '#FFFFFF', backgroundColor: 'rgba(234, 88, 12, 0.95)', strokeColor: '#000000', strokeWidth: 2, animationIn: 'pop', animationLoop: 'pulse' } },
     { id: 'soc_freeship_pill', name: 'Tem FREESHIP 0Đ Xanh', category: 'social', categoryLabel: 'Review & Badge', desc: 'Tem khuyến mãi Freeship nổi bật cho Livestream', sampleText: '🚚 FREESHIP EXTRA · CHỈ 99K', defaultY: 0.22, style: { fontSize: 42, fontWeight: 800, color: '#ECFDF5', backgroundColor: '#059669', strokeWidth: 0, animationIn: 'zoom-slam' } },
     { id: 'soc_part_next', name: 'Hẹn Tập Sau (Part 2)', category: 'social', categoryLabel: 'Review & Badge', desc: 'Thẻ giữ chân người xem sang phần 2', sampleText: 'FOLLOW ĐỂ XEM PHẦN 2 →', defaultY: 0.34, style: { fontSize: 44, fontWeight: 800, color: '#FFFFFF', bubbleStyle: 'neon_box', backgroundColor: 'rgba(79,70,229,0.9)', strokeWidth: 0, animationIn: 'pop' } },
+    ...CAPCUT_CLONED_WORDARTS,
+    ...CAPCUT_CLONED_KARAOKES,
+];
+export const TEXT_CATEGORIES: Array<{ id: TextPresetCategory | 'all'; label: string }> = [
+    { id: 'all', label: `Tất cả (${TEXT_CATALOG.length})` },
+    { id: 'word_art', label: `Chữ Nghệ Thuật (${TEXT_CATALOG.filter((t) => t.category === 'word_art').length})` },
+    { id: 'karaoke', label: `Karaoke (${TEXT_CATALOG.filter((t) => t.category === 'karaoke').length})` },
+    { id: 'bubble', label: `Khung Thoại (${TEXT_CATALOG.filter((t) => t.category === 'bubble').length})` },
+    { id: 'title', label: `Tiêu Đề (${TEXT_CATALOG.filter((t) => t.category === 'title').length})` },
+    { id: 'lower_third', label: `Lower Third (${TEXT_CATALOG.filter((t) => t.category === 'lower_third').length})` },
+    { id: 'social', label: `Review & Badge (${TEXT_CATALOG.filter((t) => t.category === 'social').length})` },
 ];
 export function buildTextStyleFromPreset(preset: TextPreset, textOverride?: string): TextStyleState {
     return {

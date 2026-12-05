@@ -10,3 +10,8 @@ export * from './animations-catalog.js';
 export * from './sub-templates-catalog.js';
 export * from './brand-kit.js';
 export * from './script-builder.js';
+export * from './capcut-cloned-fonts.js';
+export * from './capcut-cloned-luts.js';
+export * from './capcut-cloned-texts.js';
+export * from './capcut-cloned-stickers.js';
+export * from './capcut-cloned-templates.js';

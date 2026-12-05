@@ -151,7 +151,7 @@ export const McpConnectModal: React.FC = () => {
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                 Streamable HTTP (<span className="mono">{data?.mcpUrl ?? 'http://127.0.0.1:47890/mcp'}</span>) + Stdio Bridge ·{' '}
-                <strong>{data?.toolCount ?? 36} công cụ MCP</strong> · Đồng bộ trực tiếp vào GUI qua SSE
+                <strong>{data?.toolCount ?? 37} công cụ MCP</strong> · Đồng bộ trực tiếp vào GUI qua SSE
               </div>
             </div>
           </div>
@@ -280,7 +280,7 @@ export const McpConnectModal: React.FC = () => {
           {/* Right: Interactive Playground for all 36 MCP Tools */}
           <div className="glass-scroll" style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Wrench size={14} style={{ color: 'var(--accent)' }} /> Thử Nghiệm Trực Tiếp {data?.toolCount ?? 36} Công Cụ MCP
+              <Wrench size={14} style={{ color: 'var(--accent)' }} /> Thử Nghiệm Trực Tiếp {data?.toolCount ?? 37} Công Cụ MCP
             </div>
 
             <select

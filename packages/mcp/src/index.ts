@@ -143,7 +143,7 @@ if (isMainModule()) {
   };
 
   // Never log to stdout in stdio MCP servers (stderr only)
-  process.stderr.write(`[tcapcut-mcp] Ready (v7.0.0, dataDir=${defaultDataDir})\n`);
+  process.stderr.write(`[tcapcut-mcp] Ready (v8.0.0, dataDir=${defaultDataDir})\n`);
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', async (line) => {
     if (!line.trim()) return;

@@ -4,7 +4,9 @@ import {
   FileJson,
   FolderSearch,
   LayoutTemplate,
+  Link2,
   Music,
+  RefreshCw,
   Search,
   Sparkles,
   Star,
@@ -43,9 +45,21 @@ export const TemplateHubModal: React.FC = () => {
   const [hubTab, setHubTab] = useState<'builtin' | 'external'>('builtin');
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'capcut' | 'studio'>('all');
+  const [visibleLimit, setVisibleLimit] = useState(36);
   const [ratio, setRatio] = useState<(typeof RATIO_FILTERS)[number]>('all');
   const [customDir, setCustomDir] = useState('');
   const [directFilePath, setDirectFilePath] = useState('');
+  const [capcutUrlInput, setCapcutUrlInput] = useState('');
+  const [importingUrl, setImportingUrl] = useState(false);
+  const [syncingVault, setSyncingVault] = useState(false);
+  const [vaultSyncReport, setVaultSyncReport] = useState<{
+    syncedLutsCount: number;
+    skippedExistingLuts: number;
+    foundLocalFonts: number;
+    foundLocalWordArts: number;
+    foundLocalDrafts: number;
+  } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [localDrafts, setLocalDrafts] = useState<
@@ -55,6 +69,8 @@ export const TemplateHubModal: React.FC = () => {
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
     return VIDEO_TEMPLATES_CATALOG.filter((t) => {
+      if (sourceFilter === 'capcut' && !t.id.startsWith('tpl_cc_')) return false;
+      if (sourceFilter === 'studio' && t.id.startsWith('tpl_cc_')) return false;
       if (cat !== 'all' && t.category !== cat) return false;
       if (ratio !== 'all' && t.aspectRatio !== ratio) return false;
       if (q) {
@@ -63,7 +79,45 @@ export const TemplateHubModal: React.FC = () => {
       }
       return true;
     });
-  }, [search, cat, ratio]);
+  }, [search, cat, ratio, sourceFilter]);
+
+  const handleImportCapCutUrl = async () => {
+    const raw = capcutUrlInput.trim();
+    if (!raw) return;
+    setImportingUrl(true);
+    try {
+      const res = await engineApi.importCapCutTemplateUrl(raw);
+      setCapcutUrlInput('');
+      setTemplateHubOpen(false);
+      setTemplateModalPreset(res.template);
+      setStatusMessage(`Đã nhập mẫu CapCut "${res.template.name}" (${res.template.slots.length} cảnh) — chọn clip để dựng ngay!`);
+    } catch (err) {
+      setErrorMessage(`Không nhập được link CapCut: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setImportingUrl(false);
+    }
+  };
+
+  const handleSyncLocalVault = async () => {
+    setSyncingVault(true);
+    try {
+      const res = await engineApi.syncLocalCapCutVault(customDir || undefined);
+      setVaultSyncReport({
+        syncedLutsCount: res.syncedLuts.length,
+        skippedExistingLuts: res.skippedExistingLuts,
+        foundLocalFonts: res.foundLocalFonts,
+        foundLocalWordArts: res.foundLocalWordArts,
+        foundLocalDrafts: res.foundLocalDrafts,
+      });
+      setStatusMessage(
+        `Đã quét kho CapCut trên Mac: +${res.syncedLuts.length} LUT mới, ${res.foundLocalFonts} font, ${res.foundLocalWordArts} WordArt, ${res.foundLocalDrafts} dự án.`
+      );
+    } catch (err) {
+      setErrorMessage(`Lỗi đồng bộ kho CapCut: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSyncingVault(false);
+    }
+  };
 
   if (!templateHubOpen) return null;
 
@@ -200,10 +254,34 @@ export const TemplateHubModal: React.FC = () => {
                   <input
                     className="glass-input"
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setVisibleLimit(36);
+                    }}
                     placeholder="Tìm mẫu CapCut: Beat-Sync, Velocity, Vlog, Hormozi, Gaming, Polaroid..."
                     style={{ width: '100%', paddingLeft: 30 }}
                   />
+                </div>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                  {(
+                    [
+                      ['all', `Tất cả (${VIDEO_TEMPLATES_CATALOG.length})`],
+                      ['capcut', `CapCut Vault (${VIDEO_TEMPLATES_CATALOG.filter((t) => t.id.startsWith('tpl_cc_')).length})`],
+                      ['studio', `Studio (${VIDEO_TEMPLATES_CATALOG.filter((t) => !t.id.startsWith('tpl_cc_')).length})`],
+                    ] as const
+                  ).map(([sid, lbl]) => (
+                    <button
+                      key={sid}
+                      className={`glass-btn ${sourceFilter === sid ? 'glass-btn-active' : ''}`}
+                      style={{ padding: '4px 9px', fontSize: 11 }}
+                      onClick={() => {
+                        setSourceFilter(sid);
+                        setVisibleLimit(36);
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                 </div>
                 <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                   <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginRight: 2 }}>Tỉ lệ:</span>
@@ -212,7 +290,10 @@ export const TemplateHubModal: React.FC = () => {
                       key={r}
                       className={`glass-btn ${ratio === r ? 'glass-btn-active' : ''}`}
                       style={{ padding: '4px 9px', fontSize: 11 }}
-                      onClick={() => setRatio(r)}
+                      onClick={() => {
+                        setRatio(r);
+                        setVisibleLimit(36);
+                      }}
                     >
                       {r === 'all' ? 'Tất cả' : r}
                     </button>
@@ -226,7 +307,10 @@ export const TemplateHubModal: React.FC = () => {
                     key={c.id}
                     className={`glass-btn ${cat === c.id ? 'glass-btn-active' : ''}`}
                     style={{ padding: '4px 10px', fontSize: 11, borderRadius: 999 }}
-                    onClick={() => setCat(c.id)}
+                    onClick={() => {
+                      setCat(c.id);
+                      setVisibleLimit(36);
+                    }}
                   >
                     {c.label}
                   </button>
@@ -244,7 +328,7 @@ export const TemplateHubModal: React.FC = () => {
                   alignContent: 'start',
                 }}
               >
-              {filteredTemplates.map((tpl) => {
+              {filteredTemplates.slice(0, visibleLimit).map((tpl) => {
                 const totalSec = (tpl.slots.reduce((s, sl) => s + sl.durationUs, 0) / US_PER_SEC).toFixed(1);
                 const lutName = LUT_BY_ID[tpl.lutId]?.title ?? tpl.lutId;
                 const musicName = AUDIO_BY_ID[tpl.musicId]?.name ?? tpl.musicId;
@@ -308,6 +392,11 @@ export const TemplateHubModal: React.FC = () => {
                           <span style={{ fontSize: 9, background: 'rgba(0,0,0,0.66)', padding: '1px 5px', borderRadius: 4, color: '#fbbf24' }}>
                             {tpl.categoryLabel}
                           </span>
+                          {tpl.id.startsWith('tpl_cc_') && (
+                            <span style={{ fontSize: 9, fontWeight: 700, background: 'var(--accent)', padding: '1px 5px', borderRadius: 4, color: '#fff' }}>
+                              CapCut
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -337,10 +426,61 @@ export const TemplateHubModal: React.FC = () => {
                 );
               })}
               </div>
+              {filteredTemplates.length > visibleLimit && (
+                <div style={{ display: 'flex', justifyContent: 'center', marginTop: 16 }}>
+                  <button
+                    className="glass-btn"
+                    style={{ padding: '7px 18px', fontSize: 12, fontWeight: 600 }}
+                    onClick={() => setVisibleLimit((v) => v + 36)}
+                  >
+                    Xem thêm (+36 · còn {filteredTemplates.length - visibleLimit} mẫu)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
           <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* Import CapCut Web Template URL + Sync Local CapCut Desktop Cache */}
+            <div style={{ padding: 14, borderRadius: 14, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>Nhập Link Mẫu CapCut Web &amp; Đồng Bộ Kho CapCut Trên Mac</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                    Dán bất kỳ link mẫu công khai từ `capcut.com/template-detail/...` để dựng ngay, hoặc đồng bộ thêm bộ lọc LUT từ cache CapCut Desktop trên máy.
+                  </div>
+                </div>
+                <button className="glass-btn" disabled={syncingVault} onClick={() => void handleSyncLocalVault()}>
+                  <RefreshCw size={13} /> {syncingVault ? 'Đang đồng bộ...' : 'Đồng Bộ Kho CapCut Máy Mac'}
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <input
+                  className="glass-input"
+                  value={capcutUrlInput}
+                  onChange={(e) => setCapcutUrlInput(e.target.value)}
+                  placeholder="Dán link mẫu CapCut (https://www.capcut.com/vi-vn/template-detail/...)"
+                  style={{ flex: 1, minWidth: 260 }}
+                />
+                <button
+                  className="glass-btn glass-btn-primary"
+                  disabled={importingUrl || !capcutUrlInput.trim()}
+                  onClick={() => void handleImportCapCutUrl()}
+                >
+                  <Link2 size={13} /> {importingUrl ? 'Đang phân tích...' : 'Nhập Mẫu Từ Link'}
+                </button>
+              </div>
+              {vaultSyncReport && (
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  <span>LUT mới trích: <strong>{vaultSyncReport.syncedLutsCount}</strong></span>
+                  <span>LUT đã có: <strong>{vaultSyncReport.skippedExistingLuts}</strong></span>
+                  <span>Font cục bộ: <strong>{vaultSyncReport.foundLocalFonts}</strong></span>
+                  <span>WordArt cục bộ: <strong>{vaultSyncReport.foundLocalWordArts}</strong></span>
+                  <span>Dự án cục bộ: <strong>{vaultSyncReport.foundLocalDrafts}</strong></span>
+                </div>
+              )}
+            </div>
+
             {/* Dropzone for .capcut, .zip, draft_content.json, draft_info.json */}
             <div
               onDragOver={(e) => {

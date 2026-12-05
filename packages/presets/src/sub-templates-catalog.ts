@@ -2,6 +2,7 @@ import { ASPECT_RATIO_DIMENSIONS, US_PER_SEC, createDefaultAudioState, createDef
 import { STICKERS_CATALOG } from './stickers-catalog.js';
 import { TEXT_CATALOG, buildTextStyleFromPreset } from './text-catalog.js';
 import { TRANSITIONS_CATALOG } from './transitions-catalog.js';
+import { CAPCUT_CLONED_TEXT_TEMPLATES } from './capcut-cloned-texts.js';
 
 export type TextTemplateCategory = 'title_pack' | 'lower_third' | 'promo' | 'chapter' | 'social' | 'cinema';
 export interface ComposedTextTemplate {
@@ -48,15 +49,6 @@ export interface AutoBeatMontageOptions {
     lutId?: string | null;
 }
 
-export const TEXT_TEMPLATE_CATEGORIES: Array<{ id: TextTemplateCategory | 'all'; label: string }> = [
-    { id: 'all', label: 'Tất cả Mẫu Chữ (30)' },
-    { id: 'title_pack', label: 'Tiêu Đề Đôi' },
-    { id: 'lower_third', label: 'Giới Thiệu Nhân Vật' },
-    { id: 'promo', label: 'Bán Hàng & Sale' },
-    { id: 'chapter', label: 'Chương & Mục Lục' },
-    { id: 'social', label: 'Mạng Xã Hội' },
-    { id: 'cinema', label: 'Điện Ảnh & Trailer' },
-];
 export const TEXT_TEMPLATES_CATALOG: ComposedTextTemplate[] = [
     { id: 'ttpl_minimal_dual', name: 'Tiêu Đề Tối Giản Đôi', category: 'title_pack', categoryLabel: 'Tiêu Đề Đôi', desc: 'Chữ trắng sắc nét + phụ đề mảnh & thanh cyan', titleText: 'HÀNH TRÌNH ĐÀ LẠT', subtitleText: 'VLOG DU LỊCH · 4K 60FPS', accentBarColor: '#22d3ee', defaultY: 0, style: { fontSize: 64, fontWeight: 900, color: '#FFFFFF', strokeWidth: 0, glowColor: '#22d3ee', glowStrength: 10, animationIn: 'slide-up' } },
     { id: 'ttpl_editorial_serif', name: 'Tạp Chí Vogue Editorial', category: 'title_pack', categoryLabel: 'Tiêu Đề Đôi', desc: 'Font Serif thanh lịch + phụ đề giãn chữ rộng', titleText: 'AUTUMN LOOKBOOK', subtitleText: 'NEW COLLECTION · SAIGON 2026', accentBarColor: '#fde68a', defaultY: -0.05, style: { fontFamily: 'Georgia, serif', fontSize: 66, fontWeight: 700, italic: true, color: '#FEF3C7', letterSpacing: 4, strokeWidth: 0, animationIn: 'blur-in' } },
@@ -89,6 +81,16 @@ export const TEXT_TEMPLATES_CATALOG: ComposedTextTemplate[] = [
     { id: 'ttpl_v7_speaker_clean', name: 'Diễn Giả Tối Giản Studio', category: 'lower_third', categoryLabel: 'Giới Thiệu', desc: 'Thẻ tên mảnh gọn góc dưới trái chuẩn phỏng vấn/podcast', titleText: 'VŨ ĐÌNH TRÍ', subtitleText: 'PRODUCT ARCHITECT · STUDIO', accentBarColor: '#0A84FF', defaultY: 0.34, style: { fontSize: 40, fontWeight: 800, color: '#F8FAFC', backgroundColor: 'rgba(16, 18, 23, 0.88)', strokeWidth: 0, align: 'left', lineHeight: 1.35, animationIn: 'slide-left' } },
     { id: 'ttpl_v7_countdown_slate', name: 'Đếm Ngược 3 · 2 · 1 Sẵn Sàng', category: 'chapter', categoryLabel: 'Chương', desc: 'Mở màn nhanh gọn trước cảnh cao trào hoặc demo', titleText: '3 · 2 · 1 · BẮT ĐẦU', subtitleText: 'XEM KẾT QUẢ BẤT NGỜ NGAY SAU ĐÂY', accentBarColor: '#f59e0b', defaultY: 0, style: { fontSize: 66, fontWeight: 900, color: '#FFFFFF', strokeColor: '#090D16', strokeWidth: 5, lineHeight: 1.3, animationIn: 'zoom-slam' } },
     { id: 'ttpl_v7_quote_glass', name: 'Thẻ Trích Dẫn Chuyên Gia', category: 'cinema', categoryLabel: 'Điện Ảnh', desc: 'Trích dẫn tinh gọn cho video kiến thức & chia sẻ tư duy', titleText: '"Tốc độ tạo nên lợi thế cạnh tranh."', subtitleText: '— GHI CHÚ CHIẾN LƯỢC', accentBarColor: '#38bdf8', defaultY: 0.04, style: { fontSize: 46, fontWeight: 700, italic: true, color: '#F3F5F9', backgroundColor: 'rgba(16, 18, 23, 0.78)', backgroundRadius: 14, strokeWidth: 0, lineHeight: 1.4, animationIn: 'fade' } },
+    ...CAPCUT_CLONED_TEXT_TEMPLATES,
+];
+export const TEXT_TEMPLATE_CATEGORIES: Array<{ id: TextTemplateCategory | 'all'; label: string }> = [
+    { id: 'all', label: `Tất cả Mẫu Chữ (${TEXT_TEMPLATES_CATALOG.length})` },
+    { id: 'title_pack', label: `Tiêu Đề Đôi (${TEXT_TEMPLATES_CATALOG.filter((t) => t.category === 'title_pack').length})` },
+    { id: 'lower_third', label: `Giới Thiệu (${TEXT_TEMPLATES_CATALOG.filter((t) => t.category === 'lower_third').length})` },
+    { id: 'promo', label: `Bán Hàng & Sale (${TEXT_TEMPLATES_CATALOG.filter((t) => t.category === 'promo').length})` },
+    { id: 'chapter', label: `Chương (${TEXT_TEMPLATES_CATALOG.filter((t) => t.category === 'chapter').length})` },
+    { id: 'social', label: `Mạng Xã Hội (${TEXT_TEMPLATES_CATALOG.filter((t) => t.category === 'social').length})` },
+    { id: 'cinema', label: `Điện Ảnh (${TEXT_TEMPLATES_CATALOG.filter((t) => t.category === 'cinema').length})` },
 ];
 export function buildComposedTextStyle(tpl: ComposedTextTemplate, titleOverride?: string, subtitleOverride?: string): TextStyleState {
     return {

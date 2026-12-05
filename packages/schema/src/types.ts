@@ -270,6 +270,7 @@ export interface StickerState {
   secondaryColor: string;
   particleType?: 'snow' | 'rain' | 'dust' | 'hearts' | 'confetti' | 'bokeh' | null;
   iconType?: string;
+  imageFilename?: string;
   lottieJson?: string | null;
   lottieDurationSec?: number;
   animationIn?: 'none' | 'pop' | 'fade' | 'slide_up' | 'slide_down' | 'zoom_slam' | 'spin_in' | 'elastic_pop' | 'glitch_in';

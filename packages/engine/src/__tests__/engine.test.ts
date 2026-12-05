@@ -244,7 +244,7 @@ describe('@t-capcut/engine', () => {
       assert.equal(healthResp.status, 200);
       const healthJson = (await healthResp.json()) as { ok: boolean; version: string };
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, '7.0.0');
+      assert.equal(healthJson.version, '8.0.0');
 
       // Test SSE /api/export/start + /events progress stream
       const startRes = await fetch(`${url}/api/export/start`, {
@@ -582,7 +582,45 @@ describe('@t-capcut/engine', () => {
       });
       assert.equal(mcpListRes.status, 200);
       const mcpListJson = (await mcpListRes.json()) as { result: { tools: Array<{ name: string }> } };
-      assert.equal(mcpListJson.result.tools.length, 36);
+      assert.equal(mcpListJson.result.tools.length, 37);
+
+      // Verify v8.0.0 CapCut Vault endpoints (cloned CapCut 3D LUT, Font, Sticker + Local Vault Sync + MCP fonts/templates search)
+      const fontsListRes = await fetch(`${url}/api/presets/fonts`, { headers: authHeaders });
+      assert.equal(fontsListRes.status, 200);
+      const fontsListJson = (await fontsListRes.json()) as { items: Array<{ id: string; filename: string; family: string }> };
+      assert.ok(fontsListJson.items.length >= 40);
+      const fontBinRes = await fetch(`${url}/api/presets/font/${encodeURIComponent(fontsListJson.items[0]!.filename)}`, { headers: authHeaders });
+      assert.equal(fontBinRes.status, 200);
+      assert.ok((await fontBinRes.arrayBuffer()).byteLength > 2048);
+
+      const mcpFontsRes = await fetch(`${url}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 88,
+          method: 'tools/call',
+          params: { name: 'tcapcut_search_presets', arguments: { catalog: 'luts', query: 'CapCut', limit: 5 } },
+        }),
+      });
+      assert.equal(mcpFontsRes.status, 200);
+      const mcpFontsJson = (await mcpFontsRes.json()) as { result: { structuredContent: { total_count: number; items: Array<{ id: string }> } } };
+      assert.ok(mcpFontsJson.result.structuredContent.total_count >= 400);
+      const ccLutId = mcpFontsJson.result.structuredContent.items[0]!.id;
+      const ccLutRes = await fetch(`${url}/api/presets/luts/${encodeURIComponent(ccLutId)}`, { headers: authHeaders });
+      assert.equal(ccLutRes.status, 200);
+      const ccLutJson = (await ccLutRes.json()) as { size: number; data: number[] };
+      assert.equal(ccLutJson.size, 17);
+      assert.equal(ccLutJson.data.length, 17 * 17 * 17 * 3);
+
+      const vaultSyncRes = await fetch(`${url}/api/capcut/sync-local-vault`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dir: path.join(tmpDir, 'nonexistent_vault_dir') }),
+      });
+      assert.equal(vaultSyncRes.status, 200);
+      const vaultSyncJson = (await vaultSyncRes.json()) as { syncedLuts: unknown[]; scannedDirs: string[] };
+      assert.ok(Array.isArray(vaultSyncJson.syncedLuts));
 
       // Verify MCP mutations emit live 'project-updated' SSE event (matching api.ts subscribeStudioEvents)
       const studioSseController = new AbortController();

@@ -5,5 +5,6 @@ export * from './exporter.js';
 export * from './chatcut.js';
 export * from './retention-audit.js';
 export * from './script-director.js';
+export * from './capcut-sync.js';
 export * from './mcp-core.js';
 export * from './server.js';

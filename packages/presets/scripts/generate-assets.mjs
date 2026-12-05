@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 import {
   AUDIO_MUSIC_CATALOG,
   AUDIO_SFX_CATALOG,
+  CAPCUT_FONTS_CATALOG,
   DEMO_SCENES_CATALOG,
   LUTS_CATALOG,
+  STICKERS_CATALOG,
   STOCK_MEDIA_CATALOG,
 } from '../dist/index.js';
 
@@ -25,6 +27,8 @@ const limitArg = readArgValue('--limit');
 const LIMIT = limitArg ? Math.max(1, Number.parseInt(limitArg, 10) || 0) : null;
 const ASSETS_DIR = outDirArg ? path.resolve(outDirArg) : path.resolve(__dirname, '../assets');
 const LUTS_DIR = path.join(ASSETS_DIR, 'luts');
+const FONTS_DIR = path.join(ASSETS_DIR, 'fonts');
+const STICKERS_DIR = path.join(ASSETS_DIR, 'stickers');
 const AUDIO_DIR = path.join(ASSETS_DIR, 'audio');
 const STOCK_DIR = path.join(ASSETS_DIR, 'stock');
 const DEMO_DIR = path.join(ASSETS_DIR, 'demo');
@@ -274,6 +278,8 @@ async function generateLuts() {
   let generated = 0;
 
   for (const lut of items) {
+    // Preserve authentic CapCut HALD-converted 3D .cube LUTs verbatim
+    if (lut.id.startsWith('lut_cc_')) continue;
     const outPath = path.join(LUTS_DIR, lut.filename);
     if (!FORCE) {
       try {
@@ -884,6 +890,9 @@ async function checkAllAssets() {
     }
   };
   for (const l of LUTS_CATALOG) await verify(LUTS_DIR, l.filename, 1024);
+  for (const f of CAPCUT_FONTS_CATALOG) await verify(FONTS_DIR, f.filename, 2048);
+  const imageStickers = STICKERS_CATALOG.filter((s) => Boolean(s.imageFilename));
+  for (const st of imageStickers) await verify(STICKERS_DIR, st.imageFilename, 300);
   for (const m of AUDIO_MUSIC_CATALOG) await verify(AUDIO_DIR, m.filename, 4096);
   for (const s of AUDIO_SFX_CATALOG) await verify(AUDIO_DIR, s.filename, 1024);
   for (const stk of STOCK_MEDIA_CATALOG) await verify(STOCK_DIR, stk.filename, 2048);
@@ -894,7 +903,7 @@ async function checkAllAssets() {
     process.exit(1);
   }
   console.log(
-    `[assets] Verified v7.0.0 parity: ${LUTS_CATALOG.length} LUTs, ${AUDIO_MUSIC_CATALOG.length} music, ${AUDIO_SFX_CATALOG.length} SFX, ${STOCK_MEDIA_CATALOG.length} stock, ${DEMO_SCENES_CATALOG.length} demo clips OK.`
+    `[assets] Verified v8.0.0 CapCut Vault parity: ${LUTS_CATALOG.length} LUTs, ${CAPCUT_FONTS_CATALOG.length} fonts, ${imageStickers.length} image stickers, ${AUDIO_MUSIC_CATALOG.length} music, ${AUDIO_SFX_CATALOG.length} SFX, ${STOCK_MEDIA_CATALOG.length} stock, ${DEMO_SCENES_CATALOG.length} demo clips OK.`
   );
 }
 

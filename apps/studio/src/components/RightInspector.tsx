@@ -31,6 +31,7 @@ import {
   type TextStyleState,
 } from '@t-capcut/schema';
 import {
+  CAPCUT_FONTS_CATALOG,
   CLIP_ANIM_COMBO_CATALOG,
   CLIP_ANIM_IN_CATALOG,
   CLIP_ANIM_OUT_CATALOG,
@@ -449,7 +450,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                     </select>
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
-                    <label style={{ fontSize: 10, color: 'var(--text-secondary)' }}>Font Hệ Thống macOS</label>
+                    <label style={{ fontSize: 10, color: 'var(--text-secondary)' }}>Font CapCut Vault ({CAPCUT_FONTS_CATALOG.length}) &amp; macOS</label>
                     <select
                       className="glass-select"
                       style={{ fontSize: 10.5 }}
@@ -462,11 +463,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                       }}
                     >
                       <option value="Inter, -apple-system, BlinkMacSystemFont, sans-serif">SF Pro / Inter (Mặc định)</option>
-                      {systemFonts.slice(0, 80).map((f) => (
-                        <option key={f} value={`"${f}", sans-serif`}>
-                          {f}
-                        </option>
-                      ))}
+                      <optgroup label={`CapCut Vault Fonts (${CAPCUT_FONTS_CATALOG.length})`}>
+                        {CAPCUT_FONTS_CATALOG.map((f) => (
+                          <option key={f.id} value={`"${f.family}", sans-serif`}>
+                            {f.name} ({f.categoryLabel})
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Font Hệ Thống macOS">
+                        {systemFonts.slice(0, 80).map((f) => (
+                          <option key={f} value={`"${f}", sans-serif`}>
+                            {f}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </div>
                   <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 6, marginTop: 2 }}>

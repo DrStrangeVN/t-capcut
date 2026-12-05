@@ -7,6 +7,20 @@ import {
   type TextStyleState,
 } from '@t-capcut/schema';
 import { renderLottieFrameToCanvas } from './LottieCache';
+import { presetStickerUrl } from './api';
+
+const stickerImageCache = new Map<string, HTMLImageElement>();
+function getCachedStickerImage(filename: string): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  let img = stickerImageCache.get(filename);
+  if (!img) {
+    img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = presetStickerUrl(filename);
+    stickerImageCache.set(filename, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -552,6 +566,23 @@ export function drawStickerOverlay2D(
       ctx.fillStyle = s.primaryColor;
       ctx.beginPath();
       ctx.roundRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH, 16 * bs);
+      ctx.fill();
+    }
+  } else if (s.imageFilename) {
+    const img = getCachedStickerImage(s.imageFilename);
+    boxW = 280 * bs;
+    boxH = 280 * bs;
+    if (img) {
+      const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+      const drawW = ratio >= 1 ? boxW : boxH * ratio;
+      const drawH = ratio >= 1 ? boxW / ratio : boxH;
+      boxW = drawW;
+      boxH = drawH;
+      ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    } else {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.beginPath();
+      ctx.roundRect(-boxW * 0.4, -boxH * 0.25, boxW * 0.8, boxH * 0.5, 16 * bs);
       ctx.fill();
     }
   } else if (s.iconType === 'subscribe') {

@@ -21,6 +21,13 @@ import {
   DEMO_SCENES_CATALOG,
   VIDEO_TEMPLATES_CATALOG,
   SUB_TEMPLATES_CATALOG,
+  CAPCUT_FONTS_CATALOG,
+  CAPCUT_CLONED_LUTS,
+  CAPCUT_CLONED_WORDARTS,
+  CAPCUT_CLONED_KARAOKES,
+  CAPCUT_CLONED_TEXT_TEMPLATES,
+  CAPCUT_CLONED_STICKERS,
+  CAPCUT_CLONED_TEMPLATES,
   CLIP_ANIM_IN_CATALOG,
   CLIP_ANIM_OUT_CATALOG,
   CLIP_ANIM_COMBO_CATALOG,
@@ -41,18 +48,24 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.resolve(__dirname, '../../assets');
 
-test('all creative catalog counts, unique IDs, and cross-references match v7.0.0 specification', () => {
+test('all creative catalog counts, unique IDs, and cross-references match v8.0.0 CapCut Vault specification', () => {
   assert.equal(VFX_CATALOG.length, 80);
   assert.equal(BODY_EFFECTS_CATALOG.length, 18);
   assert.equal(TRANSITIONS_CATALOG.length, 50);
-  assert.equal(LUTS_CATALOG.length, 36);
-  assert.equal(TEXT_CATALOG.length, 65);
-  assert.equal(TEXT_TEMPLATES_CATALOG.length, 30);
-  assert.equal(STICKERS_CATALOG.length, 80);
+  assert.equal(LUTS_CATALOG.length, 36 + CAPCUT_CLONED_LUTS.length);
+  assert.ok(CAPCUT_CLONED_LUTS.length >= 400, `Expected >=400 cloned CapCut LUTs, got ${CAPCUT_CLONED_LUTS.length}`);
+  assert.equal(TEXT_CATALOG.length, 65 + CAPCUT_CLONED_WORDARTS.length + CAPCUT_CLONED_KARAOKES.length);
+  assert.ok(CAPCUT_CLONED_WORDARTS.length >= 100);
+  assert.ok(CAPCUT_CLONED_KARAOKES.length >= 80);
+  assert.equal(TEXT_TEMPLATES_CATALOG.length, 30 + CAPCUT_CLONED_TEXT_TEMPLATES.length);
+  assert.equal(STICKERS_CATALOG.length, 80 + CAPCUT_CLONED_STICKERS.length);
+  assert.ok(CAPCUT_CLONED_STICKERS.length >= 50);
+  assert.ok(CAPCUT_FONTS_CATALOG.length >= 40);
   assert.equal(AUDIO_MUSIC_CATALOG.length, 45);
   assert.equal(AUDIO_SFX_CATALOG.length, 100);
   assert.equal(STOCK_MEDIA_CATALOG.length, 32);
-  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 84);
+  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 84 + CAPCUT_CLONED_TEMPLATES.length);
+  assert.ok(CAPCUT_CLONED_TEMPLATES.length >= 200);
   assert.equal(SUB_TEMPLATES_CATALOG.length, 32);
   assert.ok(CLIP_ANIM_IN_CATALOG.length + CLIP_ANIM_OUT_CATALOG.length + CLIP_ANIM_COMBO_CATALOG.length >= 48);
 
@@ -223,11 +236,29 @@ test('parseScriptToScenes splits Vietnamese scripts cleanly and handles edge cas
   assert.equal(standaloneScenes[1]!.narration, 'Bấm lưu video ngay!');
 });
 
-test('all embedded offline .cube LUTs, .m4a Audio, and Stock MP4 files exist on disk and are non-empty', async () => {
+test('all embedded offline .cube LUTs, CapCut fonts/stickers, .m4a Audio, and Stock MP4 files exist on disk and are non-empty', async () => {
   for (const lut of LUTS_CATALOG) {
     const p = path.join(ASSETS_DIR, 'luts', lut.filename);
     const stat = await fs.stat(p);
     assert.ok(stat.size > 1000, `Missing or empty LUT: ${lut.filename}`);
+  }
+  // Verify authentic cloned CapCut .cube header & 17^3 entries on sampled LUTs
+  for (const sampleLut of CAPCUT_CLONED_LUTS.slice(0, 10)) {
+    const txt = await fs.readFile(path.join(ASSETS_DIR, 'luts', sampleLut.filename), 'utf8');
+    assert.match(txt, /LUT_3D_SIZE 17/);
+    const dataLines = txt.trim().split('\n').filter((l) => /^[0-9]/.test(l));
+    assert.equal(dataLines.length, 17 * 17 * 17, `Expected 4913 RGB lines in ${sampleLut.filename}`);
+  }
+  for (const font of CAPCUT_FONTS_CATALOG) {
+    const p = path.join(ASSETS_DIR, 'fonts', font.filename);
+    const stat = await fs.stat(p);
+    assert.ok(stat.size > 2048, `Missing or empty CapCut font: ${font.filename}`);
+  }
+  for (const stk of CAPCUT_CLONED_STICKERS) {
+    assert.ok(stk.imageFilename, `Missing imageFilename on ${stk.id}`);
+    const p = path.join(ASSETS_DIR, 'stickers', stk.imageFilename);
+    const stat = await fs.stat(p);
+    assert.ok(stat.size > 300, `Missing or empty CapCut sticker: ${stk.imageFilename}`);
   }
   for (const audio of ALL_AUDIO_CATALOG) {
     const p = path.join(ASSETS_DIR, 'audio', audio.filename);
@@ -244,9 +275,9 @@ test('all embedded offline .cube LUTs, .m4a Audio, and Stock MP4 files exist on 
     const stat = await fs.stat(p);
     assert.ok(stat.size > 1000, `Missing or empty demo clip: ${demo.filename}`);
   }
-  // Verify v7.0.0 asset generator parity script --check passes
+  // Verify v8.0.0 CapCut Vault asset parity script --check passes
   const execFileAsync = promisify(execFile);
   const genScript = path.resolve(__dirname, '../../scripts/generate-assets.mjs');
   const { stdout } = await execFileAsync(process.execPath, [genScript, '--check']);
-  assert.match(stdout, /Verified v7\.0\.0 parity/);
+  assert.match(stdout, /Verified v8\.0\.0 CapCut Vault parity/);
 });

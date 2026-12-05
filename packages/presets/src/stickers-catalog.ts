@@ -1,4 +1,5 @@
 import type { StickerState } from '@t-capcut/schema';
+import { CAPCUT_CLONED_STICKERS } from './capcut-cloned-stickers.js';
 
 export type StickerCategory = 'creator' | 'badge' | 'particle' | 'lottie' | 'annotation' | 'frame';
 export interface StickerPreset extends StickerState {
@@ -8,15 +9,6 @@ export interface StickerPreset extends StickerState {
     previewEmoji: string;
 }
 
-export const STICKER_CATEGORIES: Array<{ id: StickerCategory | 'all'; label: string }> = [
-    { id: 'all', label: 'Tất cả (80)' },
-    { id: 'lottie', label: 'Lottie Vector (16)' },
-    { id: 'creator', label: 'Creator UI (18)' },
-    { id: 'badge', label: 'Nhãn & Tem (16)' },
-    { id: 'annotation', label: 'Khoanh & Mũi tên (12)' },
-    { id: 'frame', label: 'Khung Hình & HUD (10)' },
-    { id: 'particle', label: 'Hạt Bay GPU (8)' },
-];
 function makeVectorLottie(opts: { name: string; color: [number, number, number, number]; accent: [number, number, number, number]; shape: string }): string {
     const ease = { i: { x: [0.22], y: [1] }, o: { x: [0.36], y: [0] } };
     const shapeLayers = [];
@@ -217,4 +209,14 @@ export const STICKERS_CATALOG: StickerPreset[] = [
     // +2 GPU Particles (Total 8)
     { id: 'ptc_embers', presetId: 'ptc_embers', category: 'particle', name: 'Tàn Lửa Bay Lên', desc: 'Hạt tàn lửa đỏ cam bay ngược cho cảnh hành động', primaryColor: '#F97316', secondaryColor: '#FACC15', particleType: 'dust', defaultDurationUs: 6_000_000, previewEmoji: '🔥' },
     { id: 'ptc_stars', presetId: 'ptc_stars', category: 'particle', name: 'Ngôi Sao Bạc Lấp Lánh', desc: 'Hạt ánh sao trắng xanh lấp lánh nền tối', primaryColor: '#E0F2FE', secondaryColor: '#38BDF8', particleType: 'bokeh', defaultDurationUs: 6_000_000, previewEmoji: '🌠' },
+    ...CAPCUT_CLONED_STICKERS,
+];
+export const STICKER_CATEGORIES: Array<{ id: StickerCategory | 'all'; label: string }> = [
+    { id: 'all', label: `Tất cả (${STICKERS_CATALOG.length})` },
+    { id: 'creator', label: `Creator & CapCut (${STICKERS_CATALOG.filter((s) => s.category === 'creator').length})` },
+    { id: 'badge', label: `Nhãn & Emoji (${STICKERS_CATALOG.filter((s) => s.category === 'badge').length})` },
+    { id: 'annotation', label: `Khoanh & Mũi tên (${STICKERS_CATALOG.filter((s) => s.category === 'annotation').length})` },
+    { id: 'lottie', label: `Lottie Vector (${STICKERS_CATALOG.filter((s) => s.category === 'lottie').length})` },
+    { id: 'frame', label: `Khung Hình & HUD (${STICKERS_CATALOG.filter((s) => s.category === 'frame').length})` },
+    { id: 'particle', label: `Hạt Bay GPU (${STICKERS_CATALOG.filter((s) => s.category === 'particle').length})` },
 ];

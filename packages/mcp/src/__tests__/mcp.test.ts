@@ -7,7 +7,7 @@ import { ProjectDatabase } from '@t-capcut/engine';
 import { MCP_TOOLS, TCapCutMcpHandler } from '../index.js';
 
 describe('@t-capcut/mcp', () => {
-  it('handles MCP v7.0 initialize, 36 tools/list, resources, prompts, legacy aliases, and v7 super-workflow tools', async () => {
+  it('handles MCP v8.0 initialize, 37 tools/list, CapCut Vault search, resources, prompts, legacy aliases, and super-workflow tools', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-mcp-'));
     const db = new ProjectDatabase(path.join(tmpDir, 'tcapcut.sqlite'));
     db.createProject('p_mcp', 'MCP Demo');
@@ -18,12 +18,22 @@ describe('@t-capcut/mcp', () => {
         serverInfo: { name: string; version: string };
       };
       assert.equal(init.serverInfo.name, 'tcapcut-mcp-server');
-      assert.equal(init.serverInfo.version, '7.0.0');
+      assert.equal(init.serverInfo.version, '8.0.0');
 
       const listed = (await handler.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as {
         tools: typeof MCP_TOOLS;
       };
-      assert.equal(listed.tools.length, 36);
+      assert.equal(listed.tools.length, 37);
+
+      // v8.0 CapCut Vault preset discovery via MCP (fonts & cloned 3D LUTs)
+      const ccFonts = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: { name: 'tcapcut_search_presets', arguments: { catalog: 'fonts', limit: 10 } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!ccFonts.isError);
+      assert.ok((JSON.parse(ccFonts.content[0].text) as { total_count: number }).total_count >= 40);
 
       // Legacy alias compatibility
       const added = (await handler.handleRpc({

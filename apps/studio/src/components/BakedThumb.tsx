@@ -7,6 +7,7 @@ import type {
   VfxPreset,
 } from '@t-capcut/presets';
 import { bakeLutThumbnail, getCachedLutThumb, getReferenceSwatchCanvas } from '../engine/PresetThumbnailBaker';
+import { presetStickerUrl } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
 
 interface BakedLutThumbProps {
@@ -440,8 +441,9 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
   }, [props.kind, lutId, isVisible, bakedUrl, loadedLuts]);
 
   // Procedural + hover-animated canvas preview for VFX, Transitions, Stickers, Composed Text Templates
+  const isImageSticker = props.kind === 'sticker' && Boolean(props.preset.imageFilename);
   useEffect(() => {
-    if (props.kind === 'lut' || !isVisible) return;
+    if (props.kind === 'lut' || isImageSticker || !isVisible) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const w = 136;
@@ -509,6 +511,41 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
             }}
           />
         )}
+      </div>
+    );
+  }
+
+  if (props.kind === 'sticker' && props.preset.imageFilename) {
+    return (
+      <div
+        ref={hostRef}
+        onMouseEnter={() => setLocalHover(true)}
+        onMouseLeave={() => setLocalHover(false)}
+        style={{
+          height,
+          width: '100%',
+          position: 'relative',
+          overflow: 'hidden',
+          background: 'rgba(13, 17, 26, 0.92)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 4,
+        }}
+      >
+        <img
+          src={presetStickerUrl(props.preset.imageFilename)}
+          alt={props.preset.name}
+          loading="lazy"
+          draggable={false}
+          style={{
+            maxWidth: '100%',
+            maxHeight: '100%',
+            objectFit: 'contain',
+            transform: activeHover ? 'scale(1.08)' : 'scale(1)',
+            transition: 'transform 0.16s ease',
+          }}
+        />
       </div>
     );
   }

@@ -121,7 +121,7 @@ export const ProjectHomeModal: React.FC = () => {
               }}
             >
               <Plug size={17} style={{ color: 'var(--green)' }} />
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginTop: 8 }}>Kết Nối MCP AI (36)</div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, marginTop: 8 }}>Kết Nối MCP AI (37)</div>
               <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 3 }}>Điều khiển trực tiếp từ Antigravity / Claude / Cursor</div>
             </div>
           </div>
