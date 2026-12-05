@@ -276,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
 
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "\(resourceDir)/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        env["TCAPCUT_PORT"] = "0"
+        env["TCAPCUT_PORT"] = "47890"
         env["TCAPCUT_SESSION_TOKEN"] = sessionToken
         env["TCAPCUT_DATA_DIR"] = dataDir
         env["TCAPCUT_STUDIO_DIST"] = studioDist
