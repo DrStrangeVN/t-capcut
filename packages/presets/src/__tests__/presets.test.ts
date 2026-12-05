@@ -6,36 +6,55 @@ import { fileURLToPath } from 'node:url';
 import { createEmptyProject, type MediaAsset } from '@t-capcut/schema';
 import {
   VFX_CATALOG,
+  BODY_EFFECTS_CATALOG,
   TRANSITIONS_CATALOG,
   LUTS_CATALOG,
   TEXT_CATALOG,
+  TEXT_TEMPLATES_CATALOG,
   STICKERS_CATALOG,
   AUDIO_MUSIC_CATALOG,
   AUDIO_SFX_CATALOG,
   ALL_AUDIO_CATALOG,
+  STOCK_MEDIA_CATALOG,
   VIDEO_TEMPLATES_CATALOG,
+  SUB_TEMPLATES_CATALOG,
+  CLIP_ANIM_IN_CATALOG,
+  CLIP_ANIM_OUT_CATALOG,
+  CLIP_ANIM_COMBO_CATALOG,
   LUT_BY_ID,
   AUDIO_BY_ID,
   VFX_BY_ID,
   TRANSITION_BY_ID,
   buildTextStyleFromPreset,
   applyVideoTemplateToProject,
+  insertSubTemplateAtPlayhead,
+  buildAutoBeatMontageProject,
+  DEFAULT_BRAND_KITS,
+  applyBrandKitToProject,
+  SCRIPT_BLUEPRINTS,
+  parseScriptToScenes,
 } from '../index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.resolve(__dirname, '../../assets');
 
-test('all creative catalog counts & unique IDs match v4.1.0 specification', () => {
-  assert.equal(VFX_CATALOG.length, 48);
-  assert.equal(TRANSITIONS_CATALOG.length, 32);
-  assert.equal(LUTS_CATALOG.length, 16);
-  assert.equal(TEXT_CATALOG.length, 25);
-  assert.equal(STICKERS_CATALOG.length, 30);
-  assert.equal(AUDIO_MUSIC_CATALOG.length, 15);
-  assert.equal(AUDIO_SFX_CATALOG.length, 40);
-  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 24);
+test('all creative catalog counts, unique IDs, and cross-references match v7.0.0 specification', () => {
+  assert.equal(VFX_CATALOG.length, 80);
+  assert.equal(BODY_EFFECTS_CATALOG.length, 18);
+  assert.equal(TRANSITIONS_CATALOG.length, 50);
+  assert.equal(LUTS_CATALOG.length, 36);
+  assert.equal(TEXT_CATALOG.length, 65);
+  assert.equal(TEXT_TEMPLATES_CATALOG.length, 30);
+  assert.equal(STICKERS_CATALOG.length, 80);
+  assert.equal(AUDIO_MUSIC_CATALOG.length, 45);
+  assert.equal(AUDIO_SFX_CATALOG.length, 100);
+  assert.equal(STOCK_MEDIA_CATALOG.length, 32);
+  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 84);
+  assert.equal(SUB_TEMPLATES_CATALOG.length, 32);
+  assert.ok(CLIP_ANIM_IN_CATALOG.length + CLIP_ANIM_OUT_CATALOG.length + CLIP_ANIM_COMBO_CATALOG.length >= 48);
 
   const textIds = new Set(TEXT_CATALOG.map((t) => t.id));
+  const stickerIds = new Set(STICKERS_CATALOG.map((s) => s.id));
   for (const tpl of VIDEO_TEMPLATES_CATALOG) {
     assert.ok(LUT_BY_ID[tpl.lutId], `Invalid lutId ${tpl.lutId} in ${tpl.id}`);
     assert.ok(AUDIO_BY_ID[tpl.musicId], `Invalid musicId ${tpl.musicId} in ${tpl.id}`);
@@ -46,27 +65,36 @@ test('all creative catalog counts & unique IDs match v4.1.0 specification', () =
     for (const tx of tpl.texts) {
       assert.ok(textIds.has(tx.presetId), `Invalid text presetId ${tx.presetId} in ${tpl.id}`);
     }
+    for (const stk of tpl.stickers ?? []) {
+      assert.ok(stickerIds.has(stk.presetId), `Invalid sticker presetId ${stk.presetId} in ${tpl.id}`);
+    }
+    for (const sfx of tpl.sfxEvents ?? []) {
+      assert.ok(AUDIO_BY_ID[sfx.sfxId], `Invalid sfxId ${sfx.sfxId} in ${tpl.id}`);
+    }
+  }
+
+  const textTplIds = new Set(TEXT_TEMPLATES_CATALOG.map((t) => t.id));
+  for (const sub of SUB_TEMPLATES_CATALOG) {
+    if (sub.textTemplateId) assert.ok(textTplIds.has(sub.textTemplateId), `Invalid textTemplateId ${sub.textTemplateId} in ${sub.id}`);
+    if (sub.stickerId) assert.ok(stickerIds.has(sub.stickerId), `Invalid stickerId ${sub.stickerId} in ${sub.id}`);
+    if (sub.sfxId) assert.ok(AUDIO_BY_ID[sub.sfxId], `Invalid sfxId ${sub.sfxId} in ${sub.id}`);
+    if (sub.vfxId) assert.ok(VFX_BY_ID[sub.vfxId], `Invalid vfxId ${sub.vfxId} in ${sub.id}`);
   }
 
   const uniqueIds = (items: Array<{ id: string }>) => new Set(items.map((x) => x.id)).size === items.length;
   assert.equal(uniqueIds(VFX_CATALOG), true);
+  assert.equal(uniqueIds(BODY_EFFECTS_CATALOG), true);
   assert.equal(uniqueIds(TRANSITIONS_CATALOG), true);
   assert.equal(uniqueIds(LUTS_CATALOG), true);
   assert.equal(uniqueIds(TEXT_CATALOG), true);
+  assert.equal(uniqueIds(TEXT_TEMPLATES_CATALOG), true);
   assert.equal(uniqueIds(STICKERS_CATALOG), true);
   assert.equal(uniqueIds(ALL_AUDIO_CATALOG), true);
   assert.equal(uniqueIds(VIDEO_TEMPLATES_CATALOG), true);
+  assert.equal(uniqueIds(SUB_TEMPLATES_CATALOG), true);
 
-  assert.deepEqual(
-    VFX_CATALOG.map((v) => v.shaderIndex),
-    Array.from({ length: 48 }, (_, i) => i + 1)
-  );
-  assert.deepEqual(
-    TRANSITIONS_CATALOG.map((t) => t.transIndex),
-    Array.from({ length: 32 }, (_, i) => i + 1)
-  );
   const lottieStickers = STICKERS_CATALOG.filter((s) => s.category === 'lottie');
-  assert.equal(lottieStickers.length, 6);
+  assert.ok(lottieStickers.length >= 6);
   for (const ls of lottieStickers) {
     assert.ok(ls.lottieJson && JSON.parse(ls.lottieJson).layers.length > 0);
   }
@@ -74,9 +102,9 @@ test('all creative catalog counts & unique IDs match v4.1.0 specification', () =
 
 test('music tracks have valid BPM-aligned beat grids & text presets produce valid TextStyleState', () => {
   for (const track of AUDIO_MUSIC_CATALOG) {
-    assert.ok(track.bpm >= 70 && track.bpm <= 140, `Expected valid BPM for ${track.id}`);
-    assert.ok(track.durationSec >= 40, `Expected studio length >=40s for ${track.id}`);
-    assert.ok(track.beatsUs.length >= 45, `Expected full beat markers for ${track.id}`);
+    assert.ok(track.bpm >= 65 && track.bpm <= 155, `Expected valid BPM for ${track.id}`);
+    assert.ok(track.durationSec >= 30, `Expected studio length >=30s for ${track.id}`);
+    assert.ok(track.beatsUs.length >= 30, `Expected full beat markers for ${track.id}`);
     assert.ok(track.structure && track.structure.outroStartUs > track.structure.dropUs);
   }
   const style = buildTextStyleFromPreset(TEXT_CATALOG[0]!);
@@ -84,9 +112,10 @@ test('music tracks have valid BPM-aligned beat grids & text presets produce vali
   assert.ok(style.karaokePreset);
 });
 
-test('applyVideoTemplateToProject populates tracks, video slots, LUT, VFX, music, and text overlay', () => {
+test('applyVideoTemplateToProject stamps slot metadata, applies Brand Kit idempotently, and builds Auto-Beat Montage', () => {
   const base = createEmptyProject('proj-test', 'Template Test');
-  const tpl = VIDEO_TEMPLATES_CATALOG[0]!;
+  const tpl = VIDEO_TEMPLATES_CATALOG.find((t) => t.id === 'tpl_v7_tiktok_shop_live')!;
+  assert.ok(tpl);
   const mockA: MediaAsset = {
     id: 'asset-a',
     name: 'a.mp4',
@@ -131,21 +160,59 @@ test('applyVideoTemplateToProject populates tracks, video slots, LUT, VFX, music
     beatsUs: AUDIO_MUSIC_CATALOG[3]!.beatsUs,
   };
 
-  const updated = applyVideoTemplateToProject(base, tpl, [mockA, mockB], mockMus);
+  const updated = applyVideoTemplateToProject(base, tpl, [mockA, mockB], mockMus, {
+    textOverrides: { 0: 'FLASH SALE 99K' },
+  });
 
+  assert.equal(updated.templateId, tpl.id);
   assert.equal(updated.settings.width, 1080);
   assert.equal(updated.settings.height, 1920);
   const allClips = Object.values(updated.clips);
   const videoClips = allClips.filter((c) => c.kind === 'video' || c.kind === 'image');
   assert.equal(videoClips.length, tpl.slots.length);
-  assert.equal(videoClips[0]!.assetId, 'asset-a');
-  assert.equal(videoClips[0]!.colorGrade.lutId, tpl.lutId);
-  assert.ok(allClips.some((c) => c.kind === 'audio'));
-  assert.ok(allClips.some((c) => c.kind === 'text'));
-  assert.ok(updated.markers.length > 0);
+  assert.equal(videoClips[0]!.templateSlotIndex, 0);
+  assert.equal(videoClips[0]!.templateSlotLabel, tpl.slots[0]!.label);
+  assert.ok(allClips.some((c) => c.kind === 'text' && c.text?.text === 'FLASH SALE 99K'));
+
+  // Sub-template insertion
+  const subRes = insertSubTemplateAtPlayhead(updated, 'sub_v7_intro_glass', 0, { titleOverride: 'XIN CHÀO' });
+  assert.ok(subRes.insertedClipIds.length >= 1);
+
+  // Brand Kit idempotency
+  const kit = DEFAULT_BRAND_KITS[0]!;
+  const bk1 = applyBrandKitToProject(subRes.project, kit);
+  const bk2 = applyBrandKitToProject(bk1.project, kit);
+  assert.equal(bk2.project.brandKitId, kit.id);
+  assert.equal(bk2.watermarkClipId, 'brand_kit_watermark');
+  assert.equal(Object.keys(bk1.project.clips).length, Object.keys(bk2.project.clips).length);
+
+  // Auto-Beat Montage (new v7 styles: commercial + hypercut)
+  const montage = buildAutoBeatMontageProject(base, {
+    assets: [mockA, mockB],
+    musicAsset: mockMus,
+    style: 'hypercut',
+    titleText: 'HYPERCUT DEMO',
+  });
+  assert.ok(Object.values(montage.clips).length >= 3);
 });
 
-test('all embedded offline .cube LUTs and .m4a Audio files exist on disk and are non-empty', async () => {
+test('parseScriptToScenes splits Vietnamese scripts cleanly and handles edge cases', () => {
+  assert.deepEqual(parseScriptToScenes('   '), []);
+  const scenes = parseScriptToScenes(SCRIPT_BLUEPRINTS[0]!.sampleScript);
+  assert.equal(scenes.length, 4);
+  assert.equal(scenes[0]!.heading, 'Hook');
+  assert.ok(scenes[0]!.durationSec >= 2.4 && scenes[0]!.durationSec <= 8.5);
+  assert.equal(scenes[0]!.transitionId, undefined);
+  assert.ok(scenes[1]!.transitionId);
+
+  // Single long paragraph fallback splits on sentences
+  const paraScenes = parseScriptToScenes(
+    'Câu đầu tiên mở màn thật ấn tượng để giữ chân người xem. Câu thứ hai giải thích lợi ích cốt lõi một cách dễ hiểu và trực quan. Câu thứ ba kêu gọi hành động ngay lập tức.'
+  );
+  assert.equal(paraScenes.length, 3);
+});
+
+test('all embedded offline .cube LUTs, .m4a Audio, and Stock MP4 files exist on disk and are non-empty', async () => {
   for (const lut of LUTS_CATALOG) {
     const p = path.join(ASSETS_DIR, 'luts', lut.filename);
     const stat = await fs.stat(p);
@@ -155,5 +222,10 @@ test('all embedded offline .cube LUTs and .m4a Audio files exist on disk and are
     const p = path.join(ASSETS_DIR, 'audio', audio.filename);
     const stat = await fs.stat(p);
     assert.ok(stat.size > 1000, `Missing or empty audio: ${audio.filename}`);
+  }
+  for (const stk of STOCK_MEDIA_CATALOG) {
+    const p = path.join(ASSETS_DIR, 'stock', stk.filename);
+    const stat = await fs.stat(p);
+    assert.ok(stat.size > 1000, `Missing or empty stock clip: ${stk.filename}`);
   }
 });

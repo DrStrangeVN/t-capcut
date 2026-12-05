@@ -12,6 +12,7 @@ import {
   getScopeTracksAndClips,
   type AnimatableProperty,
   type AspectRatioPreset,
+  type BrandKitRecord,
   type ChatCutPlan,
   type Clip,
   type ColorGradeState,
@@ -19,6 +20,7 @@ import {
   type MediaAsset,
   type Microseconds,
   type Project,
+  type RetentionAuditReport,
   type Track,
   type TrackType,
 } from '@t-capcut/schema';
@@ -27,9 +29,12 @@ import { playbackClock } from '../engine/PlaybackClock';
 import type { LoadedLutTexture } from '../engine/WebGLCompositor';
 import {
   applyVideoTemplateToProject,
+  buildAutoBeatMontageProject,
   buildTextStyleFromPreset,
+  insertSubTemplateAtPlayhead,
   TRANSITION_BY_ID,
   type AudioPreset,
+  type AutoMontageStyle,
   type BuiltinLutPreset,
   type StickerPreset,
   type TextPreset,
@@ -96,6 +101,22 @@ interface EditorState {
   objectSegmentMode: boolean;
   fullscreenPreview: boolean;
   commandPaletteOpen: boolean;
+  // v7.0 UI/UX, Quick Create, MCP Hub, Retention Audit, Brand Kits & Theme
+  themeMode: 'dark' | 'light';
+  glassLevel: 'clear' | 'balanced' | 'solid';
+  reduceTransparency: boolean;
+  safeZonePlatform: 'none' | 'tiktok' | 'reels' | 'shorts';
+  quickCreateOpen: boolean;
+  quickCreateTab: 'templates' | 'script' | 'montage';
+  mcpModalOpen: boolean;
+  mcpOnline: boolean;
+  mcpToolCount: number;
+  homeHubOpen: boolean;
+  retentionModalOpen: boolean;
+  retentionTab: 'audit' | 'brandkit' | 'slots';
+  shortcutsOpen: boolean;
+  brandKits: BrandKitRecord[];
+  retentionReport: RetentionAuditReport | null;
   importReport: {
     title: string;
     compatibilityPct: number;
@@ -225,8 +246,32 @@ interface EditorState {
   registerLut: (lut: LoadedLutTexture) => void;
 
   requestChatCutPlan: (prompt: string) => Promise<void>;
-  applyPendingPlan: () => Promise<void>;
+  applyPendingPlan: (selectedOpIndices?: number[]) => Promise<void>;
   discardPendingPlan: () => void;
+
+  // v7.0 Actions
+  setThemeMode: (mode: 'dark' | 'light') => void;
+  setGlassLevel: (level: 'clear' | 'balanced' | 'solid') => void;
+  setReduceTransparency: (v: boolean) => void;
+  setSafeZonePlatform: (p: 'none' | 'tiktok' | 'reels' | 'shorts') => void;
+  setQuickCreateOpen: (open: boolean, tab?: 'templates' | 'script' | 'montage') => void;
+  setMcpModalOpen: (open: boolean) => void;
+  setHomeHubOpen: (open: boolean) => void;
+  setRetentionModalOpen: (open: boolean, tab?: 'audit' | 'brandkit' | 'slots') => void;
+  setShortcutsOpen: (open: boolean) => void;
+  loadBrandKits: () => Promise<void>;
+  saveBrandKit: (kit: Partial<BrandKitRecord>) => Promise<void>;
+  deleteBrandKit: (id: string) => Promise<void>;
+  applyBrandKit: (brandKitId: string) => Promise<void>;
+  runRetentionAudit: (autoFix?: boolean) => Promise<void>;
+  runQuickCreateTemplate: (opts: { templateId: string; projectName?: string; assetIds?: string[]; textOverrides?: Record<number, string>; brandKitId?: string; createNew?: boolean }) => Promise<void>;
+  runScriptToVideo: (opts: { scriptText: string; projectName?: string; aspectRatio?: string; language?: 'vi' | 'en'; generateVoiceover?: boolean; lutId?: string; musicId?: string; brandKitId?: string; createNew?: boolean }) => Promise<void>;
+  runAutoBeatMontage: (opts: { style: AutoMontageStyle; musicPreset?: AudioPreset | null; titleText?: string; aspectRatio?: Exclude<AspectRatioPreset, 'custom'> }) => Promise<void>;
+  insertSubTemplate: (subId: string, titleOverride?: string, subtitleOverride?: string) => Promise<void>;
+  duplicateProject: (projectId: string) => Promise<void>;
+  deleteProjectById: (projectId: string) => Promise<void>;
+  batchEditTexts: (edits: Array<{ clipId: string; text?: string; subtitleText?: string }>) => Promise<void>;
+  downloadSubtitles: (format: 'srt' | 'vtt') => Promise<void>;
 }
 
 function clone<T>(obj: T): T {
@@ -293,6 +338,41 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   objectSegmentMode: false,
   fullscreenPreview: false,
   commandPaletteOpen: false,
+  themeMode: (() => {
+    try {
+      const v = typeof localStorage !== 'undefined' ? localStorage.getItem('tcapcut_theme_v7') : null;
+      return v === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  })(),
+  glassLevel: (() => {
+    try {
+      const v = typeof localStorage !== 'undefined' ? localStorage.getItem('tcapcut_glass_v7') : null;
+      return v === 'clear' || v === 'solid' ? v : 'balanced';
+    } catch {
+      return 'balanced';
+    }
+  })(),
+  reduceTransparency: (() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('tcapcut_reduce_trans_v7') === '1';
+    } catch {
+      return false;
+    }
+  })(),
+  safeZonePlatform: 'none',
+  quickCreateOpen: false,
+  quickCreateTab: 'templates',
+  mcpModalOpen: false,
+  mcpOnline: false,
+  mcpToolCount: 36,
+  homeHubOpen: false,
+  retentionModalOpen: false,
+  retentionTab: 'audit',
+  shortcutsOpen: false,
+  brandKits: [],
+  retentionReport: null,
   importReport: null,
 
   init: async () => {
@@ -302,6 +382,31 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       void engineApi.getSystemFonts().then((f) => {
         if (f.fonts?.length) set({ systemFonts: f.fonts });
       }).catch(() => {});
+      void engineApi.listBrandKits().then((r) => {
+        set({ brandKits: r.brandKits });
+      }).catch(() => {});
+      void engineApi.getMcpStatus().then((m) => {
+        set({ mcpOnline: m.online, mcpToolCount: m.toolCount });
+      }).catch(() => {});
+
+      // Subscribe to live Studio SSE events so external MCP AI edits stream live into GUI
+      if (typeof window !== 'undefined' && !(window as unknown as { __tcapcutSseBound?: boolean }).__tcapcutSseBound) {
+        (window as unknown as { __tcapcutSseBound?: boolean }).__tcapcutSseBound = true;
+        engineApi.subscribeStudioEvents({
+          onConnected: () => set({ mcpOnline: true }),
+          onProjectUpdated: (ev) => {
+            const cur = get().project;
+            void engineApi.listProjects().then((r) => set({ projectsList: r.projects })).catch(() => {});
+            if (cur && ev.projectId === cur.id && ev.project) {
+              set({
+                project: ev.project,
+                statusMessage: ev.source && ev.source !== 'studio' ? `MCP Live: ${ev.label}` : get().statusMessage,
+              });
+            }
+          },
+        });
+      }
+
       const firstId = list.projects[0]?.id;
       if (firstId) {
         await get().selectProject(firstId);
@@ -2593,10 +2698,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  applyPendingPlan: async () => {
+  applyPendingPlan: async (selectedOpIndices) => {
     const p = get().project;
-    const plan = get().pendingPlan;
-    if (!p || !plan) return;
+    const rawPlan = get().pendingPlan;
+    if (!p || !rawPlan) return;
+    const plan: ChatCutPlan =
+      selectedOpIndices && selectedOpIndices.length > 0
+        ? { ...rawPlan, ops: rawPlan.ops.filter((_, idx) => selectedOpIndices.includes(idx)) }
+        : rawPlan;
+    if (plan.ops.length === 0) return;
     try {
       const res = await engineApi.applyChatCut(p.id, plan);
       const neededLuts = new Set<string>();
@@ -2629,4 +2739,260 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   discardPendingPlan: () => set({ pendingPlan: null }),
+
+  // === v7.0 Actions ===
+  setThemeMode: (mode) => {
+    try {
+      localStorage.setItem('tcapcut_theme_v7', mode);
+    } catch {
+      // ignore
+    }
+    set({ themeMode: mode });
+  },
+  setGlassLevel: (level) => {
+    try {
+      localStorage.setItem('tcapcut_glass_v7', level);
+    } catch {
+      // ignore
+    }
+    set({ glassLevel: level });
+  },
+  setReduceTransparency: (v) => {
+    try {
+      localStorage.setItem('tcapcut_reduce_trans_v7', v ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ reduceTransparency: v });
+  },
+  setSafeZonePlatform: (p) => set({ safeZonePlatform: p }),
+  setQuickCreateOpen: (open, tab) => set((s) => ({ quickCreateOpen: open, quickCreateTab: tab ?? s.quickCreateTab })),
+  setMcpModalOpen: (open) => set({ mcpModalOpen: open }),
+  setHomeHubOpen: (open) => set({ homeHubOpen: open }),
+  setRetentionModalOpen: (open, tab) => set((s) => ({ retentionModalOpen: open, retentionTab: tab ?? s.retentionTab })),
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+
+  loadBrandKits: async () => {
+    try {
+      const res = await engineApi.listBrandKits();
+      set({ brandKits: res.brandKits });
+    } catch {
+      // non-fatal
+    }
+  },
+  saveBrandKit: async (kit) => {
+    try {
+      await engineApi.saveBrandKit(kit);
+      const res = await engineApi.listBrandKits();
+      set({ brandKits: res.brandKits, statusMessage: `Đã lưu Brand Kit "${kit.name ?? 'Mới'}"` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi lưu Brand Kit: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  deleteBrandKit: async (id) => {
+    try {
+      await engineApi.deleteBrandKit(id);
+      const res = await engineApi.listBrandKits();
+      set({ brandKits: res.brandKits, statusMessage: 'Đã xóa Brand Kit.' });
+    } catch (err) {
+      set({ errorMessage: `Lỗi xóa Brand Kit: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  applyBrandKit: async (brandKitId) => {
+    const p = get().project;
+    if (!p) return;
+    set({ busyTask: 'Đang áp dụng Brand Kit lên toàn bộ dự án...' });
+    try {
+      const res = await engineApi.applyBrandKit(p.id, brandKitId);
+      set({
+        project: res.project,
+        history: res.history,
+        statusMessage: `Đã đồng bộ Brand Kit (${res.updatedClips} clip được cập nhật)!`,
+      });
+    } catch (err) {
+      set({ errorMessage: `Lỗi áp dụng Brand Kit: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  runRetentionAudit: async (autoFix = false) => {
+    const p = get().project;
+    if (!p) return;
+    set({ busyTask: autoFix ? 'AI đang tự động tối ưu điểm giữ chân...' : 'AI đang kiểm toán nhịp cắt & giữ chân...' });
+    try {
+      const res = await engineApi.runRetentionAudit(p.id, autoFix);
+      set((s) => ({
+        retentionReport: res.report,
+        project: res.project ?? s.project,
+        history: res.history ?? s.history,
+        statusMessage: autoFix
+          ? `Đã tối ưu giữ chân: ${res.scoreBefore ?? '?'} → ${res.report.score}/100 (${res.report.grade})!`
+          : `Điểm giữ chân hiện tại: ${res.report.score}/100 (${res.report.grade})`,
+      }));
+    } catch (err) {
+      set({ errorMessage: `Lỗi AI Audit: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  runQuickCreateTemplate: async (opts) => {
+    set({ busyTask: 'Quick Create đang dựng timeline đa lớp từ mẫu...' });
+    try {
+      const targetId = opts.createNew ? undefined : get().project?.id;
+      const res = await engineApi.quickCreateTemplate({
+        projectId: targetId,
+        projectName: opts.projectName,
+        templateId: opts.templateId,
+        assetIds: opts.assetIds,
+        textOverrides: opts.textOverrides,
+        brandKitId: opts.brandKitId,
+      });
+      const list = await engineApi.listProjects();
+      playbackClock.setPlaying(false);
+      playbackClock.setTimeUs(0);
+      set({
+        project: res.project,
+        history: res.history,
+        projectsList: list.projects,
+        quickCreateOpen: false,
+        homeHubOpen: false,
+        playheadUs: 0,
+        isPlaying: false,
+        selectedClipId: null,
+        statusMessage: `Quick Create hoàn tất "${res.project.name}" (${Object.keys(res.project.clips).length} clips)!`,
+      });
+    } catch (err) {
+      set({ errorMessage: `Lỗi Quick Create: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  runScriptToVideo: async (opts) => {
+    set({
+      busyTask: opts.generateVoiceover
+        ? 'AI đang tạo giọng đọc offline & dựng đa lớp từ kịch bản...'
+        : 'AI đang phân cảnh, gắn B-Roll & phụ đề Karaoke...',
+    });
+    try {
+      const targetId = opts.createNew ? undefined : get().project?.id;
+      const res = await engineApi.buildScriptToVideo({
+        projectId: targetId,
+        projectName: opts.projectName,
+        scriptText: opts.scriptText,
+        aspectRatio: opts.aspectRatio,
+        language: opts.language,
+        generateVoiceover: opts.generateVoiceover,
+        lutId: opts.lutId,
+        musicId: opts.musicId,
+        brandKitId: opts.brandKitId,
+      });
+      const list = await engineApi.listProjects();
+      playbackClock.setPlaying(false);
+      playbackClock.setTimeUs(0);
+      set({
+        project: res.project,
+        history: res.history,
+        projectsList: list.projects,
+        quickCreateOpen: false,
+        homeHubOpen: false,
+        playheadUs: 0,
+        isPlaying: false,
+        statusMessage: `AI đã dựng ${res.scenes.length} phân cảnh${res.voiceoverCount > 0 ? ` + ${res.voiceoverCount} giọng đọc TTS` : ''} + phụ đề Karaoke!`,
+      });
+    } catch (err) {
+      set({ errorMessage: `Lỗi Script-to-Video: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  runAutoBeatMontage: async (opts) => {
+    const p = get().project;
+    if (!p) return;
+    const visuals = Object.values(p.assets).filter((a) => a.kind === 'video' || a.kind === 'image');
+    if (visuals.length === 0) {
+      set({ errorMessage: 'Hãy nhập ít nhất 1 video/ảnh vào dự án trước khi chạy Auto-Beat Montage (hoặc tạo Demo).' });
+      return;
+    }
+    set({ busyTask: 'Đang ghép Auto-Beat Montage theo nhịp nhạc...' });
+    try {
+      let musicAsset: MediaAsset | null = null;
+      if (opts.musicPreset) {
+        const added = await engineApi.addBuiltinAudio(opts.musicPreset.id);
+        musicAsset = added.asset;
+      }
+      const next = buildAutoBeatMontageProject(p, {
+        assets: visuals,
+        musicAsset,
+        style: opts.style,
+        titleText: opts.titleText,
+        aspectRatio: opts.aspectRatio,
+      });
+      await get().commitProject(`Auto-Beat Montage (${opts.style})`, next);
+      set({ quickCreateOpen: false, statusMessage: `Đã dựng Auto-Beat Montage phong cách ${opts.style}!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi Auto-Beat Montage: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      set({ busyTask: null });
+    }
+  },
+  insertSubTemplate: async (subId, titleOverride, subtitleOverride) => {
+    const p = get().project;
+    if (!p) return;
+    try {
+      const inserted = insertSubTemplateAtPlayhead(p, subId, get().playheadUs, { titleOverride, subtitleOverride });
+      await get().commitProject(`Chèn Sub-Template (${subId})`, inserted.project);
+      set({ statusMessage: `Đã chèn khối mẫu nhanh tại ${(get().playheadUs / US_PER_SEC).toFixed(1)}s!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi chèn khối mẫu: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  duplicateProject: async (projectId) => {
+    try {
+      const res = await engineApi.duplicateProject(projectId);
+      const list = await engineApi.listProjects();
+      set({ projectsList: list.projects, statusMessage: `Đã nhân bản thành "${res.project.name}"` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi nhân bản dự án: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  deleteProjectById: async (projectId) => {
+    try {
+      await engineApi.deleteProjectApi(projectId);
+      const list = await engineApi.listProjects();
+      set({ projectsList: list.projects, statusMessage: 'Đã xóa dự án.' });
+      if (get().project?.id === projectId) {
+        if (list.projects[0]) await get().selectProject(list.projects[0].id);
+        else await get().createProject('Dự án Mới');
+      }
+    } catch (err) {
+      set({ errorMessage: `Lỗi xóa dự án: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  batchEditTexts: async (edits) => {
+    const p = get().project;
+    if (!p || edits.length === 0) return;
+    try {
+      const res = await engineApi.batchEditTextsApi(p.id, edits);
+      set({ project: res.project, history: res.history, statusMessage: `Đã cập nhật nhanh ${res.updated} lớp chữ!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi cập nhật chữ: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
+  downloadSubtitles: async (format) => {
+    const p = get().project;
+    if (!p) return;
+    try {
+      const res = await engineApi.exportSubtitlesApi(p.id, format);
+      const blob = new Blob([res.content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${p.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      set({ statusMessage: `Đã xuất phụ đề .${format.toUpperCase()}!` });
+    } catch (err) {
+      set({ errorMessage: `Lỗi xuất phụ đề: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  },
 }));

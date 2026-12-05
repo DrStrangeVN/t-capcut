@@ -241,7 +241,7 @@ describe('@t-capcut/engine', () => {
       assert.equal(healthResp.status, 200);
       const healthJson = (await healthResp.json()) as { ok: boolean; version: string };
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, '4.0.0');
+      assert.equal(healthJson.version, '7.0.0');
 
       // Test SSE /api/export/start + /events progress stream
       const startRes = await fetch(`${url}/api/export/start`, {
@@ -410,6 +410,82 @@ describe('@t-capcut/engine', () => {
       assert.equal(remixRes.status, 200);
       const remixJson = (await remixRes.json()) as { asset: MediaAsset };
       assert.ok(remixJson.asset.durationUs > 4_000_000 && remixJson.asset.durationUs < 6_500_000);
+
+      // Verify v7.0.0 Brand Kits, Quick-Create Template, Script-to-Video, Retention Audit + Auto-Fix, Duplicate, Batch Texts, Subtitles & HTTP MCP v2.5 (36 tools)
+      const bkRes = await fetch(`${url}/api/brand-kits`, { headers: authHeaders });
+      assert.equal(bkRes.status, 200);
+      const bkJson = (await bkRes.json()) as { brandKits: Array<{ id: string; name: string }> };
+      assert.ok(bkJson.brandKits.length >= 4);
+
+      const qcRes = await fetch(`${url}/api/quick-create/template`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: 'V7 Quick Create E2E',
+          templateId: 'tpl_v7_tiktok_shop_live',
+          textOverrides: { 0: 'FLASH SALE V7' },
+          brandKitId: bkJson.brandKits[0]!.id,
+        }),
+      });
+      assert.equal(qcRes.status, 200);
+      const qcJson = (await qcRes.json()) as { project: { id: string; name: string; brandKitId?: string; clips: Record<string, { kind: string; text?: { text: string } }> } };
+      assert.equal(qcJson.project.brandKitId, bkJson.brandKits[0]!.id);
+      assert.ok(Object.values(qcJson.project.clips).some((c) => c.kind === 'text' && c.text?.text === 'FLASH SALE V7'));
+
+      const dupRes = await fetch(`${url}/api/projects/${encodeURIComponent(qcJson.project.id)}/duplicate`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'V7 Duplicated' }),
+      });
+      assert.equal(dupRes.status, 200);
+      const dupJson = (await dupRes.json()) as { project: { id: string; name: string } };
+      assert.equal(dupJson.project.name, 'V7 Duplicated');
+
+      const s2vRes = await fetch(`${url}/api/ai/script-to-video`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: 'V7 Script E2E',
+          scriptText: '[Hook] Chào mừng đến T-CapCut v7!\n[Body] Dựng video tự động cực nhanh không giới hạn.\n[CTA] Bắt đầu sáng tạo ngay hôm nay!',
+          aspectRatio: '9:16',
+          generateVoiceover: false,
+        }),
+      });
+      assert.equal(s2vRes.status, 200);
+      const s2vJson = (await s2vRes.json()) as { project: { id: string }; scenes: unknown[] };
+      assert.equal(s2vJson.scenes.length, 3);
+
+      const auditRes = await fetch(`${url}/api/ai/retention-audit`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: project.id, autoFix: true }),
+      });
+      assert.equal(auditRes.status, 200);
+      const auditJson = (await auditRes.json()) as { report: { score: number }; scoreBefore?: number };
+      assert.ok(auditJson.report.score >= (auditJson.scoreBefore ?? 0));
+
+      const subVttRes = await fetch(`${url}/api/projects/${encodeURIComponent(s2vJson.project.id)}/subtitles?format=vtt`, { headers: authHeaders });
+      assert.equal(subVttRes.status, 200);
+      const subVtt = (await subVttRes.json()) as { format: string; content: string };
+      assert.equal(subVtt.format, 'vtt');
+      assert.ok(subVtt.content.startsWith('WEBVTT'));
+
+      // HTTP Streamable MCP endpoint (DNS rebinding guard + 36 tools)
+      const badOriginRes = await fetch(`${url}/mcp`, {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example.com', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      assert.equal(badOriginRes.status, 403);
+
+      const mcpListRes = await fetch(`${url}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      assert.equal(mcpListRes.status, 200);
+      const mcpListJson = (await mcpListRes.json()) as { result: { tools: Array<{ name: string }> } };
+      assert.equal(mcpListJson.result.tools.length, 36);
     } finally {
       await server.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });

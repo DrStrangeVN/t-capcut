@@ -4,8 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "==> [1/5] Generating embedded offline assets & building workspace packages..."
-pnpm --filter @t-capcut/presets generate-assets
+echo "==> [1/5] Building workspace packages..."
 pnpm -r build
 
 echo "==> [2/5] Compiling native Apple Vision / Speech / CoreText / Metal helper..."
@@ -17,7 +16,7 @@ swiftc -O \
 echo "==> [3/5] Compiling native macOS Liquid Glass Shell..."
 APP_DIR="$ROOT_DIR/dist/T-CapCut.app"
 rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/engine/dist" "$APP_DIR/Contents/Resources/studio-dist" "$APP_DIR/Contents/Resources/native/bin" "$APP_DIR/Contents/Resources/bin"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/engine/dist" "$APP_DIR/Contents/Resources/mcp/dist" "$APP_DIR/Contents/Resources/studio-dist" "$APP_DIR/Contents/Resources/native/bin" "$APP_DIR/Contents/Resources/bin"
 
 swiftc -O apps/macos-shell/main.swift -o "$APP_DIR/Contents/MacOS/T-CapCut"
 
@@ -39,15 +38,17 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>4.1.0</string>
+  <string>7.0.0</string>
   <key>CFBundleVersion</key>
-  <string>410</string>
+  <string>700</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>T-CapCut uses on-device Apple Speech Recognition for offline subtitles and captions.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>T-CapCut uses your microphone to record studio voiceovers directly onto the timeline.</string>
 </dict>
 </plist>
 EOF
@@ -76,6 +77,18 @@ cp -R packages/presets/dist "$APP_DIR/Contents/Resources/engine/node_modules/@t-
 cp packages/presets/package.json "$APP_DIR/Contents/Resources/engine/node_modules/@t-capcut/presets/"
 mkdir -p "$APP_DIR/Contents/Resources/presets-assets"
 cp -R packages/presets/assets/* "$APP_DIR/Contents/Resources/presets-assets/"
+# Bundle @t-capcut/mcp stdio bridge + its workspace deps so external AI apps can invoke it directly from T-CapCut.app
+cp -R packages/mcp/dist/* "$APP_DIR/Contents/Resources/mcp/dist/"
+cp packages/mcp/package.json "$APP_DIR/Contents/Resources/mcp/"
+mkdir -p "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/engine"
+cp -R packages/engine/dist "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/engine/"
+cp packages/engine/package.json "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/engine/"
+mkdir -p "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/schema"
+cp -R packages/schema/dist "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/schema/"
+cp packages/schema/package.json "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/schema/"
+mkdir -p "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/presets"
+cp -R packages/presets/dist "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/presets/"
+cp packages/presets/package.json "$APP_DIR/Contents/Resources/mcp/node_modules/@t-capcut/presets/"
 cp -R apps/studio/dist/* "$APP_DIR/Contents/Resources/studio-dist/"
 cp native/bin/tcapcut-vision "$APP_DIR/Contents/Resources/native/bin/tcapcut-vision"
 
@@ -83,12 +96,12 @@ codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
 
 echo "==> [5/5] Creating macOS DMG Installer..."
 DMG_STAGE="$ROOT_DIR/dist/dmg-stage"
-DMG_OUT="$ROOT_DIR/dist/T-CapCut-4.1.0-arm64.dmg"
+DMG_OUT="$ROOT_DIR/dist/T-CapCut-7.0.0-arm64.dmg"
 rm -rf "$DMG_STAGE" "$DMG_OUT"
 mkdir -p "$DMG_STAGE"
 cp -R "$APP_DIR" "$DMG_STAGE/T-CapCut.app"
 ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create -volname "T-CapCut 4.1.0" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
+hdiutil create -volname "T-CapCut 7.0.0" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
 rm -rf "$DMG_STAGE"
 
 shasum -a 256 "$DMG_OUT" > "${DMG_OUT}.sha256"

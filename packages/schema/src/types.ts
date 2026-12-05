@@ -99,7 +99,9 @@ export type AnimatableProperty =
   | 'brightness'
   | 'contrast'
   | 'saturation'
-  | 'maskScale';
+  | 'maskScale'
+  | 'maskRoundness'
+  | 'effectIntensity';
 
 export type KeyframeMap = Partial<Record<AnimatableProperty, KeyframePoint[]>>;
 
@@ -243,11 +245,25 @@ export interface TextStyleState {
   behindSubject?: boolean;
   highlightKeywords?: string[];
   highlightColor?: string;
+  gradientColors?: [string, string];
+  gradientAngle?: number;
+  outerStrokeColor?: string;
+  outerStrokeWidth?: number;
+  extrudeDepth?: number;
+  extrudeColor?: string;
+  bubbleStyle?: 'none' | 'imessage_blue' | 'chat_white' | 'comic_burst' | 'neon_box' | 'glass_tag' | 'ribbon_banner' | 'sticky_note';
+  curveAngle?: number;
+  subtitleText?: string;
+  accentBarColor?: string;
+  glowColor?: string;
+  glowStrength?: number;
+  pinToClipId?: string | null;
+  templateId?: string;
 }
 
 export interface StickerState {
   presetId: string;
-  category: 'creator' | 'particle' | 'badge' | 'lottie';
+  category: 'creator' | 'particle' | 'badge' | 'lottie' | 'annotation' | 'frame';
   name: string;
   label?: string;
   primaryColor: string;
@@ -256,6 +272,10 @@ export interface StickerState {
   iconType?: string;
   lottieJson?: string | null;
   lottieDurationSec?: number;
+  animationIn?: 'none' | 'pop' | 'fade' | 'slide_up' | 'slide_down' | 'zoom_slam' | 'spin_in' | 'elastic_pop' | 'glitch_in';
+  animationOut?: 'none' | 'fade' | 'pop' | 'slide_down' | 'zoom_out' | 'spin_out';
+  animationLoop?: 'none' | 'float' | 'pulse' | 'wobble' | 'spin' | 'shake' | 'heartbeat';
+  pinToClipId?: string | null;
 }
 
 export interface TransitionConfig {
@@ -275,6 +295,8 @@ export interface ShaderEffectInstance {
   speed: number; // 0..3
   scale?: number; // 0.2..3
   enabled?: boolean;
+  scope?: 'clip' | 'main' | 'all';
+  colorHex?: string;
   customFragmentGlsl?: string;
 }
 
@@ -302,12 +324,70 @@ export interface MotionTrackPoint {
   scale?: number;
 }
 
+export type ClipAnimInId =
+  | 'none'
+  | 'fade_in'
+  | 'zoom_in'
+  | 'zoom_slam'
+  | 'blur_zoom_in'
+  | 'whip_left_in'
+  | 'whip_right_in'
+  | 'slide_left'
+  | 'slide_right'
+  | 'slide_up'
+  | 'slide_down'
+  | 'shake_in'
+  | 'bounce_in'
+  | 'elastic_pop'
+  | 'spin_in'
+  | 'flip_3d_x'
+  | 'flip_3d_y'
+  | 'swing_in'
+  | 'glitch_in';
+
+export type ClipAnimOutId =
+  | 'none'
+  | 'fade_out'
+  | 'zoom_out'
+  | 'zoom_out_bounce'
+  | 'blur_zoom_out'
+  | 'slide_left'
+  | 'slide_right'
+  | 'slide_up'
+  | 'slide_down'
+  | 'spin_out'
+  | 'flip_3d_out'
+  | 'whip_out'
+  | 'shrink_drop'
+  | 'glitch_out'
+  | 'shake_out';
+
+export type ClipAnimComboId =
+  | 'none'
+  | 'pendulum'
+  | 'wobble'
+  | 'beat_pulse'
+  | 'zoom_bounce'
+  | 'distort_swing'
+  | 'rock_vertical'
+  | 'rock_horizontal'
+  | 'handheld_float'
+  | 'bounce_3d'
+  | 'whip_zoom_loop'
+  | 'distort_left'
+  | 'distort_right'
+  | 'film_jitter'
+  | 'ken_burns_in'
+  | 'ken_burns_out'
+  | 'spin_pendulum';
+
 export interface ClipAnimationState {
-  in?: 'none' | 'fade_in' | 'zoom_in' | 'slide_left' | 'slide_right' | 'slide_up' | 'slide_down' | 'shake_in' | 'bounce_in' | 'spin_in';
-  out?: 'none' | 'fade_out' | 'zoom_out' | 'slide_left' | 'slide_right' | 'slide_down' | 'spin_out';
-  combo?: 'none' | 'pendulum' | 'wobble' | 'beat_pulse' | 'zoom_bounce' | 'distort_swing';
+  in?: ClipAnimInId;
+  out?: ClipAnimOutId;
+  combo?: ClipAnimComboId;
   inDurationUs?: Microseconds;
   outDurationUs?: Microseconds;
+  motionBlur?: number;
 }
 
 export interface Clip {
@@ -340,6 +420,8 @@ export interface Clip {
   motionTrackPoints?: MotionTrackPoint[];
   animation?: ClipAnimationState;
   retouch?: { smoothSkin: number; brighten: number; glow: number };
+  templateSlotIndex?: number;
+  templateSlotLabel?: string;
 }
 
 export interface Track {
@@ -364,6 +446,13 @@ export interface TimelineMarker {
   kind: 'user' | 'beat' | 'scene' | 'silence';
 }
 
+export interface CanvasBackgroundConfig {
+  mode: 'black' | 'blur' | 'color' | 'gradient';
+  blurAmount?: number;
+  color?: string;
+  gradient?: [string, string];
+}
+
 export interface ProjectSettings {
   width: number;
   height: number;
@@ -376,6 +465,76 @@ export interface ProjectSettings {
   prerenderEnabled: boolean;
   loudnessTargetLufs: number;
   previewScale?: 1 | 0.5 | 0.25;
+  canvasBackground?: CanvasBackgroundConfig;
+}
+
+export interface CustomTemplateRecord {
+  id: string;
+  name: string;
+  categoryLabel: string;
+  aspectRatio: AspectRatioPreset;
+  durationUs: Microseconds;
+  clipCount: number;
+  previewGradient: string;
+  project: Project;
+  createdAt: number;
+}
+
+export interface BrandKitRecord {
+  id: string;
+  name: string;
+  handleText?: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  fontFamily: string;
+  captionPreset: TextStyleState['karaokePreset'];
+  defaultLutId?: string | null;
+  introSubTemplateId?: string | null;
+  outroSubTemplateId?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RetentionAuditIssue {
+  id: string;
+  severity: 'high' | 'medium' | 'low';
+  category: 'hook' | 'pacing' | 'dead_air' | 'captions' | 'audio' | 'visual_variety';
+  title: string;
+  detail: string;
+  timeUs?: Microseconds;
+  durationUs?: Microseconds;
+  targetClipId?: string;
+  autoFixable: boolean;
+}
+
+export interface RetentionAuditReport {
+  projectId: string;
+  score: number; // 0..100
+  grade: 'S' | 'A' | 'B' | 'C' | 'D';
+  metrics: {
+    totalDurationSec: number;
+    videoClipCount: number;
+    avgShotLengthSec: number;
+    deadAirGapCount: number;
+    deadAirTotalSec: number;
+    captionCoveragePct: number;
+    transitionCount: number;
+    hasHookInFirst3s: boolean;
+    hasMusicBed: boolean;
+  };
+  issues: RetentionAuditIssue[];
+  recommendedPlan: ChatCutPlan;
+}
+
+export interface ScriptSceneSpec {
+  index: number;
+  heading: string;
+  narration: string;
+  onScreenText: string;
+  durationSec: number;
+  visualCue?: string;
+  transitionId?: string;
 }
 
 export interface SavedLutAsset {
@@ -400,6 +559,8 @@ export interface Project {
   nestedTimelines?: Record<string, { id: string; name: string; tracks: Track[]; clips: Record<string, Clip> }>;
   inPointUs?: Microseconds | null;
   outPointUs?: Microseconds | null;
+  templateId?: string | null;
+  brandKitId?: string | null;
 }
 
 export interface CommandEntry {
@@ -434,7 +595,17 @@ export interface ChatCutDiffOp {
     | 'reframe_face'
     | 'text_behind_subject'
     | 'voiceover_tts'
-    | 'remove_fillers';
+    | 'remove_fillers'
+    | 'apply_animation'
+    | 'insert_sub_template'
+    | 'auto_beat_montage'
+    | 'add_text_template'
+    | 'apply_brand_kit'
+    | 'close_gaps'
+    | 'add_hook_title'
+    | 'batch_restyle_captions'
+    | 'auto_duck_music'
+    | 'script_to_video';
   description: string;
   targetClipId?: string;
   timeUs?: Microseconds;

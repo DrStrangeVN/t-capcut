@@ -983,18 +983,25 @@ export const PlayerViewport: React.FC = () => {
             </div>
           )}
 
-          {/* TikTok / Reels / Broadcast Safe Zone Guides */}
+          {/* TikTok / Reels / Shorts Safe Zone Guides (Visualizes mobile UI obstructions) */}
           {showSafeZones && (
             <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-              <div style={{ position: 'absolute', inset: '10% 8% 22% 8%', border: '1px dashed rgba(251, 191, 36, 0.65)', borderRadius: 8 }} />
-              <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, background: 'rgba(34,211,238,0.28)' }} />
-              <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, background: 'rgba(34,211,238,0.28)' }} />
+              <div style={{ position: 'absolute', inset: '10% 15% 24% 6%', border: '1px dashed rgba(251, 191, 36, 0.72)', borderRadius: 8 }} />
+              <div style={{ position: 'absolute', right: 0, top: '42%', bottom: '18%', width: '14%', background: 'rgba(244, 63, 94, 0.14)', borderLeft: '1px dashed rgba(244, 63, 94, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: 'rgba(255,255,255,0.75)', writingMode: 'vertical-rl' }}>
+                UI Nút Like / Share
+              </div>
+              <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '22%', background: 'rgba(244, 63, 94, 0.12)', borderTop: '1px dashed rgba(244, 63, 94, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'rgba(255,255,255,0.75)' }}>
+                Vùng Caption / Mô tả TikTok & Reels (Tránh đặt chữ)
+              </div>
+              <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, background: 'rgba(56,189,248,0.28)' }} />
+              <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, background: 'rgba(56,189,248,0.28)' }} />
             </div>
           )}
 
-          {/* Empty State */}
+          {/* Empty State with 1-Click Quick Start Actions */}
           {project && Object.keys(project.clips).length === 0 && (
             <div
+              onPointerDown={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
                 inset: 0,
@@ -1002,13 +1009,32 @@ export const PlayerViewport: React.FC = () => {
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 10,
-                color: 'var(--text-secondary)',
+                gap: 12,
+                color: 'var(--muted)',
                 fontSize: 13,
+                padding: 20,
+                textAlign: 'center',
               }}
             >
-              <Sparkles size={26} color="#22d3ee" />
-              <div>Nhập video/ảnh ở cột Media hoặc bấm <strong>Video Mẫu</strong></div>
+              <Sparkles size={24} style={{ color: 'var(--accent)' }} />
+              <div style={{ fontWeight: 600, color: 'var(--text)' }}>Bắt đầu nhanh trong 1 click</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', maxWidth: 280 }}>
+                Chọn từ 84 mẫu làm nhanh, dán kịch bản để AI dựng tự động hoặc kéo thả video vào cột Media.
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  className="glass-btn glass-btn-primary"
+                  onClick={() => useEditorStore.getState().setQuickCreateOpen(true, 'templates')}
+                >
+                  Mẫu Làm Nhanh (84)
+                </button>
+                <button
+                  className="glass-btn"
+                  onClick={() => useEditorStore.getState().setQuickCreateOpen(true, 'script')}
+                >
+                  AI Kịch Bản → Video
+                </button>
+              </div>
             </div>
           )}
         </div>

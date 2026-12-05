@@ -5,10 +5,13 @@ import {
   applyJsonPatch,
   createEmptyProject,
   createJsonPatch,
+  type BrandKitRecord,
+  type CustomTemplateRecord,
   type JsonPatchOp,
   type MediaAsset,
   type Project,
 } from '@t-capcut/schema';
+import { DEFAULT_BRAND_KITS } from '@t-capcut/presets';
 
 export interface StoredCommandRow {
   id: string;
@@ -79,7 +82,33 @@ export class ProjectDatabase {
         bytes INTEGER NOT NULL,
         last_accessed INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS custom_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        category_label TEXT NOT NULL,
+        aspect_ratio TEXT NOT NULL,
+        duration_us INTEGER NOT NULL,
+        clip_count INTEGER NOT NULL,
+        preview_gradient TEXT NOT NULL,
+        json_data TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS brand_kits (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        json_data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
+
+    const bkCount = (this.db.prepare('SELECT COUNT(*) as cnt FROM brand_kits').get() as { cnt: number }).cnt;
+    if (bkCount === 0) {
+      for (const kit of DEFAULT_BRAND_KITS) {
+        this.saveBrandKit(kit);
+      }
+    }
 
     const cols = this.db.prepare('PRAGMA table_info(commands)').all() as Array<{ name: string }>;
     const colNames = new Set(cols.map((c) => c.name));
@@ -355,5 +384,86 @@ export class ProjectDatabase {
          ON CONFLICT(hash) DO UPDATE SET file_path = excluded.file_path, bytes = excluded.bytes, last_accessed = excluded.last_accessed`
       )
       .run(hash, kind, filePath, bytes, Date.now());
+  }
+
+  duplicateProject(sourceId: string, newId: string, newName?: string): Project {
+    const src = this.getProject(sourceId);
+    if (!src) throw new Error(`Project not found: ${sourceId}`);
+    const now = Date.now();
+    const copy: Project = JSON.parse(JSON.stringify(src));
+    copy.id = newId;
+    copy.name = newName?.trim() ? newName.trim() : `${src.name} (Bản sao)`;
+    copy.createdAt = now;
+    copy.updatedAt = now;
+    return this.saveImportedProject(copy);
+  }
+
+  listCustomTemplates(): CustomTemplateRecord[] {
+    const rows = this.db
+      .prepare('SELECT json_data FROM custom_templates ORDER BY created_at DESC')
+      .all() as Array<{ json_data: string }>;
+    return rows.map((r) => JSON.parse(r.json_data) as CustomTemplateRecord);
+  }
+
+  saveCustomTemplate(record: CustomTemplateRecord): CustomTemplateRecord {
+    this.db
+      .prepare(
+        `INSERT INTO custom_templates (id, name, category_label, aspect_ratio, duration_us, clip_count, preview_gradient, json_data, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, category_label = excluded.category_label, json_data = excluded.json_data`
+      )
+      .run(
+        record.id,
+        record.name,
+        record.categoryLabel,
+        record.aspectRatio,
+        record.durationUs,
+        record.clipCount,
+        record.previewGradient,
+        JSON.stringify(record),
+        record.createdAt
+      );
+    return record;
+  }
+
+  deleteCustomTemplate(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM custom_templates WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  listBrandKits(): BrandKitRecord[] {
+    const rows = this.db
+      .prepare('SELECT json_data FROM brand_kits ORDER BY updated_at DESC')
+      .all() as Array<{ json_data: string }>;
+    return rows.map((r) => JSON.parse(r.json_data) as BrandKitRecord);
+  }
+
+  getBrandKit(id: string): BrandKitRecord | null {
+    const row = this.db
+      .prepare('SELECT json_data FROM brand_kits WHERE id = ?')
+      .get(id) as { json_data: string } | undefined;
+    return row ? (JSON.parse(row.json_data) as BrandKitRecord) : null;
+  }
+
+  saveBrandKit(record: BrandKitRecord): BrandKitRecord {
+    const now = Date.now();
+    const normalized: BrandKitRecord = {
+      ...record,
+      createdAt: record.createdAt || now,
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO brand_kits (id, name, json_data, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, json_data = excluded.json_data, updated_at = excluded.updated_at`
+      )
+      .run(normalized.id, normalized.name, JSON.stringify(normalized), normalized.updatedAt);
+    return normalized;
+  }
+
+  deleteBrandKit(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM brand_kits WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
   }
 }

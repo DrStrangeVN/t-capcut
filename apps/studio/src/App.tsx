@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Bot,
   Command,
@@ -7,11 +8,18 @@ import {
   Download,
   FolderPlus,
   History,
+  Home,
+  Keyboard,
+  Layers,
   LayoutTemplate,
+  Moon,
   PanelLeftClose,
   PanelRightClose,
+  Plug,
   Redo2,
+  Sun,
   Undo2,
+  Zap,
 } from 'lucide-react';
 import type { AspectRatioPreset } from '@t-capcut/schema';
 import { ChatCutModal } from './components/ChatCutModal';
@@ -19,8 +27,13 @@ import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ExportModal } from './components/ExportModal';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { LeftStudioPanel } from './components/LeftStudioPanel';
+import { McpConnectModal } from './components/McpConnectModal';
 import { PlayerViewport } from './components/PlayerViewport';
+import { ProjectHomeModal } from './components/ProjectHomeModal';
+import { QuickCreateModal } from './components/QuickCreateModal';
+import { RetentionAuditModal } from './components/RetentionAuditModal';
 import { RightInspector } from './components/RightInspector';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { TemplateHubModal } from './components/TemplateHubModal';
 import { TemplateModal } from './components/TemplateModal';
 import { TimelineCanvas } from './components/TimelineCanvas';
@@ -64,6 +77,25 @@ export const App: React.FC = () => {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
   const setErrorMessage = useEditorStore((s) => s.setErrorMessage);
 
+  // v7.0 Minimal Specular Liquid Glass + Quick Create + MCP + Retention Audit + Home Hub
+  const themeMode = useEditorStore((s) => s.themeMode);
+  const glassLevel = useEditorStore((s) => s.glassLevel);
+  const reduceTransparency = useEditorStore((s) => s.reduceTransparency);
+  const setThemeMode = useEditorStore((s) => s.setThemeMode);
+  const setGlassLevel = useEditorStore((s) => s.setGlassLevel);
+  const setReduceTransparency = useEditorStore((s) => s.setReduceTransparency);
+  const quickCreateOpen = useEditorStore((s) => s.quickCreateOpen);
+  const setQuickCreateOpen = useEditorStore((s) => s.setQuickCreateOpen);
+  const mcpModalOpen = useEditorStore((s) => s.mcpModalOpen);
+  const mcpOnline = useEditorStore((s) => s.mcpOnline);
+  const mcpToolCount = useEditorStore((s) => s.mcpToolCount);
+  const setMcpModalOpen = useEditorStore((s) => s.setMcpModalOpen);
+  const setHomeHubOpen = useEditorStore((s) => s.setHomeHubOpen);
+  const retentionModalOpen = useEditorStore((s) => s.retentionModalOpen);
+  const retentionReport = useEditorStore((s) => s.retentionReport);
+  const setRetentionModalOpen = useEditorStore((s) => s.setRetentionModalOpen);
+  const setShortcutsOpen = useEditorStore((s) => s.setShortcutsOpen);
+
   const headerRef = useRef<HTMLElement | null>(null);
   const headerRectRef = useRef<DOMRect | null>(null);
 
@@ -81,6 +113,31 @@ export const App: React.FC = () => {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // Sync Minimal Specular Liquid Glass theme, glass density, and macOS Reduce Transparency
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    html.classList.toggle('light', themeMode === 'light');
+    body.classList.toggle('light', themeMode === 'light');
+    body.classList.toggle('glass-clear', glassLevel === 'clear');
+    body.classList.toggle('glass-solid', glassLevel === 'solid');
+    body.classList.toggle('reduce-transparency', reduceTransparency);
+    body.classList.toggle('native-host', nativeInsetLeft > 0);
+    const nativeApi = (window as unknown as { tcapcutNative?: { setAppearance?: (m: 'dark' | 'light') => void } }).tcapcutNative;
+    nativeApi?.setAppearance?.(themeMode);
+  }, [themeMode, glassLevel, reduceTransparency, nativeInsetLeft]);
+
+  useEffect(() => {
+    const onNativeReduce = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === 'boolean') {
+        setReduceTransparency(detail.enabled);
+      }
+    };
+    window.addEventListener('tcapcut-reduce-transparency', onNativeReduce);
+    return () => window.removeEventListener('tcapcut-reduce-transparency', onNativeReduce);
+  }, [setReduceTransparency]);
 
   // Cache header rect via ResizeObserver so hover specular rim causes ZERO reflow on mousemove
   useEffect(() => {
@@ -148,6 +205,21 @@ export const App: React.FC = () => {
       } else if (mod && key === 'p') {
         e.preventDefault();
         st.setCommandPaletteOpen(!st.commandPaletteOpen);
+      } else if (mod && e.shiftKey && key === 'n') {
+        e.preventDefault();
+        st.setQuickCreateOpen(!st.quickCreateOpen, 'templates');
+      } else if (mod && e.shiftKey && key === 'a') {
+        e.preventDefault();
+        st.setRetentionModalOpen(!st.retentionModalOpen, 'audit');
+      } else if (mod && e.shiftKey && key === 'm') {
+        e.preventDefault();
+        st.setMcpModalOpen(!st.mcpModalOpen);
+      } else if (mod && key === 'd') {
+        e.preventDefault();
+        void st.duplicateSelectedClip();
+      } else if (e.key === '?') {
+        e.preventDefault();
+        st.setShortcutsOpen(!st.shortcutsOpen);
       } else if (mod && e.shiftKey && key === 'f') {
         e.preventDefault();
         st.setFullscreenPreview(!st.fullscreenPreview);
@@ -237,36 +309,46 @@ export const App: React.FC = () => {
           flexShrink: 0,
         }}
       >
-        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <button
+            className="glass-btn"
+            style={{ padding: '4px 7px' }}
+            onClick={() => setHomeHubOpen(true)}
+            title="Không gian Dự Án & Khởi tạo nhanh"
+          >
+            <Home size={13} />
+          </button>
+
           <img
             src="/logo.png"
             alt="T-CapCut Logo"
             style={{
-              width: 30,
-              height: 30,
-              borderRadius: 8,
-              boxShadow: '0 4px 14px rgba(34,211,238,0.35)',
+              width: 26,
+              height: 26,
+              borderRadius: 7,
+              border: '1px solid var(--line2)',
             }}
           />
-          <div>
-            <div style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</div>
-            <div style={{ fontSize: 9.5, color: '#67e8f9', letterSpacing: '0.06em' }}>LIQUID GLASS STUDIO</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#F43F5E', display: 'inline-block' }} />
+            <span style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
+            <span className="v7-badge mono" style={{ fontSize: 10, padding: '1px 6px' }}>v7.0</span>
           </div>
 
-          <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.12)', margin: '0 2px' }} />
+          <div style={{ width: 1, height: 20, background: 'var(--line2)', margin: '0 2px' }} />
 
           <select
             id="tcapcut-project-select"
             name="project_select"
             aria-label="Chọn dự án hiện tại"
             className="glass-select"
-            style={{ width: 175, padding: '5px 8px' }}
+            style={{ width: 162, padding: '4px 8px', fontSize: 12 }}
             value={project?.id ?? ''}
             onChange={(e) => void selectProject(e.target.value)}
           >
             {projectsList.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} ({p.clipCount} clips)
+                {p.name} ({p.clipCount})
               </option>
             ))}
           </select>
@@ -290,7 +372,7 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <div className="titlebar-nodrag" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button className={`glass-btn ${leftCollapsed ? 'glass-btn-active' : ''}`} onClick={() => setLeftCollapsed(!leftCollapsed)} title="Ẩn/hiện thư viện trái">
             <PanelLeftClose size={13} />
           </button>
@@ -298,21 +380,13 @@ export const App: React.FC = () => {
             <PanelRightClose size={13} />
           </button>
 
-          <div style={{ display: 'flex', background: 'rgba(0,0,0,0.35)', padding: 3, borderRadius: 10, border: '1px solid rgba(255,255,255,0.08)', gap: 2 }}>
+          <div className="v7-seg" style={{ padding: 2 }}>
             {RATIOS.map((r) => (
               <button
                 key={r}
+                className={`v7-seg-btn ${project?.settings.aspectRatio === r ? 'active' : ''}`}
+                style={{ padding: '3px 7px', fontSize: 11 }}
                 onClick={() => void setAspectRatio(r)}
-                style={{
-                  padding: '4px 8px',
-                  fontSize: 11,
-                  borderRadius: 7,
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  background: project?.settings.aspectRatio === r ? 'rgba(34,211,238,0.22)' : 'transparent',
-                  color: project?.settings.aspectRatio === r ? '#67e8f9' : '#94a3b8',
-                }}
               >
                 {r}
               </button>
@@ -328,29 +402,76 @@ export const App: React.FC = () => {
           </button>
 
           <button
-            className={`glass-btn ${templateHubOpen ? 'glass-btn-active' : ''}`}
-            style={{
-              background: 'linear-gradient(135deg, rgba(168,85,247,0.28), rgba(34,211,238,0.28))',
-              borderColor: 'rgba(192,132,252,0.45)',
-              color: '#f5f3ff',
-              fontWeight: 700,
-            }}
-            onClick={() => setTemplateHubOpen(true)}
-            title="Mở Kho Mẫu CapCut (24+ Mẫu & Nhập draft_content.json / .capcut)"
+            className={`glass-btn ${quickCreateOpen ? 'glass-btn-active' : ''}`}
+            onClick={() => setQuickCreateOpen(true, 'templates')}
+            title="Quick Create Studio: 84 Mẫu Làm Nhanh + AI Kịch Bản → Video (Cmd+Shift+N)"
           >
-            <LayoutTemplate size={13} color="#c084fc" /> Kho Mẫu 24+
+            <Zap size={13} style={{ color: 'var(--accent)' }} /> Làm Nhanh 84+
           </button>
 
-          <button className="glass-btn" onClick={() => setCommandPaletteOpen(true)} title="Command Palette Tìm Nhanh (Cmd+P)">
-            <Command size={13} color="#a78bfa" /> <span className="mono" style={{ fontSize: 10 }}>⌘P</span>
+          <button
+            className={`glass-btn ${templateHubOpen ? 'glass-btn-active' : ''}`}
+            onClick={() => setTemplateHubOpen(true)}
+            title="Kho Mẫu & Nhập Draft CapCut / .capcut"
+          >
+            <LayoutTemplate size={13} /> Kho Mẫu
+          </button>
+
+          <button
+            className={`glass-btn ${retentionModalOpen ? 'glass-btn-active' : ''}`}
+            onClick={() => setRetentionModalOpen(true, 'audit')}
+            title="AI Kiểm Toán Giữ Chân, Brand Kit & Đổi Chữ Nhanh (Cmd+Shift+A)"
+          >
+            <Activity size={13} style={{ color: 'var(--accent)' }} />
+            AI Audit {retentionReport ? <span className="mono">{retentionReport.score}</span> : ''}
+          </button>
+
+          <button
+            className={`glass-btn ${mcpModalOpen ? 'glass-btn-active' : ''}`}
+            onClick={() => setMcpModalOpen(true)}
+            title="Kết nối MCP AI Bridge (Antigravity, Claude, Cursor, Codex — Cmd+Shift+M)"
+          >
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                backgroundColor: mcpOnline ? 'var(--green)' : 'var(--dim)',
+              }}
+            />
+            <Plug size={12} /> MCP <span className="mono" style={{ fontSize: 10.5 }}>{mcpToolCount}</span>
           </button>
 
           <button className="glass-btn" onClick={() => setChatCutOpen(true)} title="Mở T-ChatCut Copilot (Cmd+K)">
-            <Bot size={14} color="#22d3ee" /> T-ChatCut <span className="mono" style={{ opacity: 0.65, fontSize: 10 }}>⌘K</span>
+            <Bot size={13} style={{ color: 'var(--accent)' }} /> AI <span className="mono" style={{ opacity: 0.65, fontSize: 10 }}>⌘K</span>
+          </button>
+
+          <button className="glass-btn" onClick={() => setCommandPaletteOpen(true)} title="Command Palette Tìm Nhanh (Cmd+P)">
+            <Command size={12} />
+          </button>
+
+          <button
+            className="glass-btn"
+            onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')}
+            title={`Chuyển giao diện Sáng / Tối (hiện tại: ${themeMode === 'dark' ? 'Tối' : 'Sáng'})`}
+          >
+            {themeMode === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
+
+          <button
+            className="glass-btn"
+            onClick={() => setGlassLevel(glassLevel === 'balanced' ? 'clear' : glassLevel === 'clear' ? 'solid' : 'balanced')}
+            title={`Độ mờ kính Liquid Glass: ${glassLevel}`}
+          >
+            <Layers size={12} />
+          </button>
+
+          <button className="glass-btn" onClick={() => setShortcutsOpen(true)} title="Bảng phím tắt (?)">
+            <Keyboard size={12} />
           </button>
 
           <button className="glass-btn glass-btn-primary" onClick={() => setExportModalOpen(true)}>
-            <Download size={14} /> Xuất Video
+            <Download size={13} /> Xuất Video
           </button>
         </div>
       </header>
@@ -426,6 +547,11 @@ export const App: React.FC = () => {
       )}
 
       <HistoryDrawer />
+      <ProjectHomeModal />
+      <QuickCreateModal />
+      <RetentionAuditModal />
+      <McpConnectModal />
+      <ShortcutsModal />
       <TemplateHubModal />
       <TemplateModal />
       <CommandPaletteModal />

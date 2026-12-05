@@ -28,19 +28,39 @@ export const CommandPaletteModal: React.FC = () => {
   const autoColorMatchToPreviousClip = useEditorStore((s) => s.autoColorMatchToPreviousClip);
   const smartRemixSelectedMusic = useEditorStore((s) => s.smartRemixSelectedMusic);
   const exportCurrentAsTemplatePack = useEditorStore((s) => s.exportCurrentAsTemplatePack);
+  const setQuickCreateOpen = useEditorStore((s) => s.setQuickCreateOpen);
+  const setMcpModalOpen = useEditorStore((s) => s.setMcpModalOpen);
+  const setRetentionModalOpen = useEditorStore((s) => s.setRetentionModalOpen);
+  const setHomeHubOpen = useEditorStore((s) => s.setHomeHubOpen);
+  const setShortcutsOpen = useEditorStore((s) => s.setShortcutsOpen);
+  const themeMode = useEditorStore((s) => s.themeMode);
+  const setThemeMode = useEditorStore((s) => s.setThemeMode);
+  const downloadSubtitles = useEditorStore((s) => s.downloadSubtitles);
 
   const [query, setQuery] = useState('');
 
   const actions = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
-      { id: 'cmd_export', group: 'Studio', label: 'Mở Hộp Thoại Xuất Video WYSIWYG', hint: 'Export', run: () => setExportModalOpen(true) },
-      { id: 'cmd_chatcut', group: 'AI', label: 'Mở T-ChatCut v3 Agentic Director', hint: '⌘K', run: () => setChatCutOpen(true) },
+      { id: 'cmd_qc_tpl', group: 'Quick Create', label: `Mở Quick Create Studio (${VIDEO_TEMPLATES_CATALOG.length} Mẫu Làm Nhanh)`, hint: '⌘⇧N', run: () => setQuickCreateOpen(true, 'templates') },
+      { id: 'cmd_qc_script', group: 'AI Director', label: 'AI Kịch Bản → Video (Giọng Đọc + Karaoke Tự Động)', hint: 'Script', run: () => setQuickCreateOpen(true, 'script') },
+      { id: 'cmd_qc_montage', group: 'Quick Create', label: 'Auto-Beat Montage (6 Phong Cách Cắt Theo Nhịp)', hint: 'Beat', run: () => setQuickCreateOpen(true, 'montage') },
+      { id: 'cmd_audit', group: 'AI Director', label: 'AI Kiểm Toán Điểm Giữ Chân & Tối Ưu 1-Click', hint: '⌘⇧A', run: () => setRetentionModalOpen(true, 'audit') },
+      { id: 'cmd_brandkit', group: 'Brand Kit', label: 'Quản Lý & Áp Dụng Brand Kit Thương Hiệu', hint: 'Brand', run: () => setRetentionModalOpen(true, 'brandkit') },
+      { id: 'cmd_slots', group: 'Template', label: 'Sửa Hàng Loạt Chữ & Đổi Slot Video Nhanh', hint: 'Slots', run: () => setRetentionModalOpen(true, 'slots') },
+      { id: 'cmd_mcp', group: 'MCP AI', label: 'Mở MCP AI Bridge Hub (36 Công Cụ · Antigravity / Claude / Cursor)', hint: '⌘⇧M', run: () => setMcpModalOpen(true) },
+      { id: 'cmd_home', group: 'Studio', label: 'Mở Không Gian Dự Án (Project Home Hub)', hint: 'Home', run: () => setHomeHubOpen(true) },
+      { id: 'cmd_theme', group: 'UI/UX', label: `Chuyển Giao Diện Sáng / Tối (Đang là ${themeMode === 'dark' ? 'Tối' : 'Sáng'})`, hint: 'Theme', run: () => setThemeMode(themeMode === 'dark' ? 'light' : 'dark') },
+      { id: 'cmd_export', group: 'Studio', label: 'Mở Hộp Thoại Xuất Video WYSIWYG / 4K / GIF', hint: 'Export', run: () => setExportModalOpen(true) },
+      { id: 'cmd_sub_srt', group: 'Subtitles', label: 'Xuất Phụ Đề Tiếng Việt (.SRT)', hint: 'SRT', run: () => void downloadSubtitles('srt') },
+      { id: 'cmd_sub_vtt', group: 'Subtitles', label: 'Xuất Phụ Đề WebVTT (.VTT)', hint: 'VTT', run: () => void downloadSubtitles('vtt') },
+      { id: 'cmd_chatcut', group: 'AI', label: 'Mở T-ChatCut v7 Agentic Director', hint: '⌘K', run: () => setChatCutOpen(true) },
+      { id: 'cmd_shortcuts', group: 'UI/UX', label: 'Xem Bảng Phím Tắt Chuyên Nghiệp', hint: '?', run: () => setShortcutsOpen(true) },
       { id: 'cmd_full', group: 'View', label: 'Bật/Tắt Toàn Màn Hình Preview', hint: '⌘⇧F', run: () => setFullscreenPreview(!fullscreenPreview) },
-      { id: 'cmd_beatcut', group: 'Timeline', label: '⚡ Beat-Cut: Tự cắt clip khớp Beat Markers', run: () => void autoCutSelectedClipToBeats() },
-      { id: 'cmd_autosfx', group: 'Audio', label: '🔊 Auto-SFX: Tự chèn Whoosh vào vết cắt', run: () => void autoSyncSfxAtCuts() },
-      { id: 'cmd_remix', group: 'Audio', label: '🎵 Smart Music Remix (Tự khớp độ dài + Outro)', run: () => void smartRemixSelectedMusic() },
-      { id: 'cmd_colormatch', group: 'Color', label: '🎨 Auto Color Match (Khớp màu clip liền trước)', run: () => void autoColorMatchToPreviousClip() },
-      { id: 'cmd_tpl_pack', group: 'Template', label: '📦 Lưu Dự Án Thành Gói Mẫu (.tcapcut-tpl)', run: () => void exportCurrentAsTemplatePack() },
+      { id: 'cmd_beatcut', group: 'Timeline', label: 'Beat-Cut: Tự cắt clip khớp Beat Markers', run: () => void autoCutSelectedClipToBeats() },
+      { id: 'cmd_autosfx', group: 'Audio', label: 'Auto-SFX: Tự chèn Whoosh vào vết cắt', run: () => void autoSyncSfxAtCuts() },
+      { id: 'cmd_remix', group: 'Audio', label: 'Smart Music Remix (Tự khớp độ dài + Outro)', run: () => void smartRemixSelectedMusic() },
+      { id: 'cmd_colormatch', group: 'Color', label: 'Auto Color Match (Khớp màu clip liền trước)', run: () => void autoColorMatchToPreviousClip() },
+      { id: 'cmd_tpl_pack', group: 'Template', label: 'Lưu Dự Án Thành Gói Mẫu (.tcapcut-tpl)', run: () => void exportCurrentAsTemplatePack() },
     ];
 
     VIDEO_TEMPLATES_CATALOG.forEach((tpl) => {
@@ -58,7 +78,7 @@ export const CommandPaletteModal: React.FC = () => {
       });
     }
     return base;
-  }, [selectedClipId, fullscreenPreview, setExportModalOpen, setChatCutOpen, setFullscreenPreview, autoCutSelectedClipToBeats, autoSyncSfxAtCuts, smartRemixSelectedMusic, autoColorMatchToPreviousClip, exportCurrentAsTemplatePack, setTemplateModalPreset, applyBuiltinLut, addVfxPreset, setClipTransition]);
+  }, [selectedClipId, fullscreenPreview, themeMode, setQuickCreateOpen, setMcpModalOpen, setRetentionModalOpen, setHomeHubOpen, setShortcutsOpen, setThemeMode, downloadSubtitles, setExportModalOpen, setChatCutOpen, setFullscreenPreview, autoCutSelectedClipToBeats, autoSyncSfxAtCuts, smartRemixSelectedMusic, autoColorMatchToPreviousClip, exportCurrentAsTemplatePack, setTemplateModalPreset, applyBuiltinLut, addVfxPreset, setClipTransition]);
 
   if (!open) return null;
 

@@ -70,6 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
           },
           revealInFinder: function(path) {
             window.webkit.messageHandlers.tcapcutNative.postMessage({ action: 'revealInFinder', path: path });
+          },
+          setAppearance: function(mode) {
+            window.webkit.messageHandlers.tcapcutNative.postMessage({ action: 'setAppearance', mode: mode });
           }
         };
         """
@@ -84,6 +87,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
         window.contentView = backdropView
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(accessibilityDisplayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
 
         if devMode {
             loadUrl("http://127.0.0.1:5173")
@@ -173,6 +183,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
             }
         } else if action == "revealInFinder", let path = body["path"] as? String {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        } else if action == "setAppearance", let mode = body["mode"] as? String {
+            DispatchQueue.main.async { [weak self] in
+                self?.window.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            }
+        }
+    }
+
+    @objc private func accessibilityDisplayOptionsChanged() {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let js = "window.dispatchEvent(new CustomEvent('tcapcut-reduce-transparency',{detail:{enabled:\(reduced ? "true" : "false")}}));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 

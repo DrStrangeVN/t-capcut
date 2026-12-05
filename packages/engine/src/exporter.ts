@@ -616,7 +616,15 @@ export async function exportProject(
     .filter((c) => (c.kind === 'audio' || (c.kind === 'video' && project.assets[c.assetId ?? '']?.hasAudio)) && c.assetId && isClipAudioAudible(c, project))
     .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
 
-  const inputs: string[] = ['-f', 'lavfi', '-i', `color=c=black:s=${outW}x${outH}:r=${outFps}:d=${totalSec}`];
+  const bgCfg = project.settings.canvasBackground;
+  const bgHex = (hex?: string) => (hex || '#0b101b').replace('#', '').slice(0, 6);
+  const bgLavfi =
+    bgCfg?.mode === 'color'
+      ? `color=c=0x${bgHex(bgCfg.color)}:s=${outW}x${outH}:r=${outFps}:d=${totalSec}`
+      : bgCfg?.mode === 'gradient'
+        ? `gradients=s=${outW}x${outH}:r=${outFps}:d=${totalSec}:c0=0x${bgHex(bgCfg.gradient?.[0])}:c1=0x${bgHex(bgCfg.gradient?.[1])}:nb_colors=2:x0=0:y0=0:x1=${outW}:y1=${outH}`
+        : `color=c=black:s=${outW}x${outH}:r=${outFps}:d=${totalSec}`;
+  const inputs: string[] = ['-f', 'lavfi', '-i', bgLavfi];
   const filterChains: string[] = [];
   let lastVideoLabel = '[0:v]';
   let inputIdx = 1;
@@ -942,4 +950,134 @@ export async function prerenderSegment(
 
   db.putCacheEntry(hash, 'prerender', outPath);
   return { hash, filePath: outPath, cacheHit: false };
+}
+
+/**
+ * Convert an exported MP4 (or direct project timeline) to high-quality Animated GIF or Animated WebP.
+ */
+export async function exportAnimatedGifOrWebp(
+  project: Project,
+  opts: {
+    format: 'gif' | 'webp';
+    outputPath: string;
+    width?: number;
+    fps?: number;
+    maxDurationSec?: number;
+    lutsDir?: string;
+    presetsAssetsDir?: string;
+    modelsDir?: string;
+  },
+  tempDir: string,
+  db?: ProjectDatabase
+): Promise<ExportResult> {
+  const t0 = Date.now();
+  fs.mkdirSync(path.dirname(opts.outputPath), { recursive: true });
+  const tmpMp4 = path.join(tempDir, `anim_src_${Date.now()}.mp4`);
+  const width = Math.min(720, Math.max(240, opts.width ?? 480));
+  const fps = Math.min(24, Math.max(8, opts.fps ?? 15));
+  const maxDur = opts.maxDurationSec ?? 12;
+
+  try {
+    await exportProject(
+      project,
+      {
+        mode: 'hardware',
+        outputPath: tmpMp4,
+        width,
+        height: Math.max(240, Math.round((width * project.settings.height) / Math.max(1, project.settings.width)) & ~1),
+        fps,
+        bitrateKbps: 4500,
+        rangeStartUs: 0,
+        rangeEndUs: Math.round(maxDur * US_PER_SEC),
+        lutsDir: opts.lutsDir,
+        presetsAssetsDir: opts.presetsAssetsDir,
+        modelsDir: opts.modelsDir,
+      },
+      tempDir,
+      db
+    );
+
+    if (opts.format === 'gif') {
+      const palette = path.join(tempDir, `pal_${Date.now()}.png`);
+      try {
+        await execFileAsync('ffmpeg', [
+          '-y',
+          '-i', tmpMp4,
+          '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos,palettegen=stats_mode=diff`,
+          palette,
+        ]);
+        await execFileAsync('ffmpeg', [
+          '-y',
+          '-i', tmpMp4,
+          '-i', palette,
+          '-lavfi', `fps=${fps},scale=${width}:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3`,
+          '-loop', '0',
+          opts.outputPath,
+        ]);
+      } finally {
+        if (fs.existsSync(palette)) fs.unlinkSync(palette);
+      }
+    } else {
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-i', tmpMp4,
+        '-vcodec', 'libwebp',
+        '-filter:v', `fps=${fps},scale=${width}:-1:flags=lanczos`,
+        '-lossless', '0',
+        '-compression_level', '4',
+        '-q:v', '75',
+        '-loop', '0',
+        '-an',
+        opts.outputPath,
+      ]);
+    }
+  } finally {
+    if (fs.existsSync(tmpMp4)) fs.unlinkSync(tmpMp4);
+  }
+
+  return {
+    outputPath: opts.outputPath,
+    modeUsed: opts.format === 'gif' ? 'animated-gif' : 'animated-webp',
+    durationMs: Date.now() - t0,
+    fileSizeBytes: fs.statSync(opts.outputPath).size,
+  };
+}
+
+/**
+ * Extract a crisp Cover Thumbnail PNG/JPG from the timeline at a specific timestamp.
+ */
+export async function exportCoverFrame(
+  project: Project,
+  timeUs: number,
+  outputPath: string,
+  tempDir: string
+): Promise<ExportResult> {
+  const t0 = Date.now();
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const clips = resolveEffectiveClips(project).filter(
+    (c) => (c.kind === 'video' || c.kind === 'image') && c.assetId && project.assets[c.assetId]
+  );
+  const hit =
+    clips.find((c) => timeUs >= c.timelineStartUs && timeUs <= c.timelineStartUs + c.durationUs) ??
+    clips[0];
+  if (!hit || !hit.assetId) {
+    throw new Error('Không tìm thấy clip video/ảnh nào trên timeline để trích xuất ảnh bìa.');
+  }
+  const asset = project.assets[hit.assetId];
+  const localSec = Math.max(0, (timeUs - hit.timelineStartUs + hit.sourceStartUs) / US_PER_SEC);
+  await execFileAsync('ffmpeg', [
+    '-y',
+    ...(asset.kind === 'video' ? ['-ss', localSec.toFixed(3)] : []),
+    '-i', asset.sourcePath,
+    '-frames:v', '1',
+    '-vf', `scale=${project.settings.width}:${project.settings.height}:force_original_aspect_ratio=decrease,pad=${project.settings.width}:${project.settings.height}:(ow-iw)/2:(oh-ih)/2`,
+    outputPath,
+  ]);
+  void tempDir;
+  return {
+    outputPath,
+    modeUsed: 'cover-frame',
+    durationMs: Date.now() - t0,
+    fileSizeBytes: fs.statSync(outputPath).size,
+  };
 }

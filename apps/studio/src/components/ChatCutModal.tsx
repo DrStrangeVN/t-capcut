@@ -3,9 +3,10 @@ import { Bot, Check, Settings2, Sparkles, X } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
 const QUICK_PROMPTS = [
+  'Tối ưu giữ chân, xóa khoảng trống, thêm hook 3 giây và tự động giảm nhạc nền',
   'Cắt hết khoảng lặng và thêm phụ đề karaoke màu vàng',
-  'Chuyển khung hình 9:16 cho TikTok và chỉnh màu cinematic ấm',
-  'Tách cảnh tự động, gắn beat markers và Beat-Cut khớp nhịp',
+  'Chuyển khung hình 9:16 cho TikTok và áp dụng Brand Kit T-Studio',
+  'Dựng Auto-Beat Montage phong cách hypercut khớp nhịp nhạc',
   'Khử ồn giọng nói Podcast Studio và đưa chữ ra sau chủ thể',
   'Kịch bản: 3 bí quyết quay vlog đẹp. Ánh sáng tự nhiên luôn thắng. Dùng LUT Kodak 2383 ngay hôm nay.',
 ];
@@ -24,6 +25,7 @@ export const ChatCutModal: React.FC = () => {
 
   const [prompt, setPrompt] = useState('');
   const [showLlmSettings, setShowLlmSettings] = useState(false);
+  const [skippedOps, setSkippedOps] = useState<number[]>([]);
 
   if (!open) return null;
 
@@ -48,8 +50,8 @@ export const ChatCutModal: React.FC = () => {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
-            <Bot size={18} color="#22d3ee" />
-            <span>T-ChatCut v3 Agentic Director ({llmConfig ? llmConfig.provider.toUpperCase() : 'Offline Smart Planner'})</span>
+            <Bot size={18} style={{ color: 'var(--accent)' }} />
+            <span>T-ChatCut v7 Agentic Director ({llmConfig ? llmConfig.provider.toUpperCase() : 'Offline Smart Planner'})</span>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
@@ -147,28 +149,59 @@ export const ChatCutModal: React.FC = () => {
         </div>
 
         {pendingPlan && (
-          <div style={{ padding: 12, borderRadius: 14, background: 'rgba(34,211,238,0.08)', border: '1px solid rgba(34,211,238,0.35)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: '#67e8f9' }}>{pendingPlan.summary}</div>
-            <div style={{ maxHeight: 180, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {pendingPlan.ops.map((op, i) => (
-                <div key={i} style={{ fontSize: 11.5, padding: '5px 8px', borderRadius: 8, background: 'rgba(0,0,0,0.3)' }}>
-                  <span className="mono" style={{ color: '#fbbf24', marginRight: 8 }}>[{op.op}]</span>
-                  <span>{op.description}</span>
-                </div>
-              ))}
+          <div className="v7-card" style={{ padding: 12, borderColor: 'var(--accent)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 650, color: 'var(--accent)' }}>{pendingPlan.summary}</div>
+            <div className="glass-scroll" style={{ maxHeight: 190, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {pendingPlan.ops.map((op, i) => {
+                const checked = !skippedOps.includes(i);
+                return (
+                  <label
+                    key={i}
+                    style={{
+                      fontSize: 12,
+                      padding: '6px 9px',
+                      borderRadius: 8,
+                      background: 'var(--raised)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      cursor: 'pointer',
+                      opacity: checked ? 1 : 0.45,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSkippedOps((prev) => (prev.includes(i) ? prev.filter((x) => x !== i) : [...prev, i]))
+                      }
+                    />
+                    <span className="mono" style={{ color: 'var(--amber)', fontSize: 11 }}>[{op.op}]</span>
+                    <span>{op.description}</span>
+                  </label>
+                );
+              })}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-              <button className="glass-btn" onClick={() => discardPendingPlan()}>
-                Hủy (Revert Ghost)
+              <button
+                className="glass-btn"
+                onClick={() => {
+                  setSkippedOps([]);
+                  discardPendingPlan();
+                }}
+              >
+                Hủy (Revert)
               </button>
               <button
                 className="glass-btn glass-btn-primary"
                 onClick={async () => {
-                  await applyPendingPlan();
+                  const kept = pendingPlan.ops.map((_, idx) => idx).filter((idx) => !skippedOps.includes(idx));
+                  await applyPendingPlan(kept);
+                  setSkippedOps([]);
                   setChatCutOpen(false);
                 }}
               >
-                <Check size={14} /> Áp Dụng Lên Timeline
+                <Check size={14} /> Áp Dụng ({pendingPlan.ops.length - skippedOps.length}/{pendingPlan.ops.length})
               </button>
             </div>
           </div>

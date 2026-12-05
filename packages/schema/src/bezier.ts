@@ -93,6 +93,8 @@ export function getClipPropertyAtTime(
     contrast: clip.colorGrade.contrast,
     saturation: clip.colorGrade.saturation,
     maskScale: 1,
+    maskRoundness: clip.mask.roundness ?? 0.05,
+    effectIntensity: clip.effects[0]?.intensity ?? 0.7,
   };
   return interpolateKeyframes(clip.keyframes[prop], localTimeUs, baseMap[prop]);
 }

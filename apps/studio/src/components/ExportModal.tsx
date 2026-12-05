@@ -278,8 +278,8 @@ export const ExportModal: React.FC = () => {
               <span>Đang render phần cứng...</span>
               <span className="mono" style={{ color: '#22d3ee' }}>{progressPct}% {progressSpeed ? `· ${progressSpeed}` : ''}</span>
             </div>
-            <div style={{ height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
-              <div style={{ width: `${progressPct}%`, height: '100%', background: 'linear-gradient(90deg, #22d3ee, #6366f1)', transition: 'width 120ms linear' }} />
+            <div style={{ height: 6, borderRadius: 99, background: 'var(--track)', overflow: 'hidden' }}>
+              <div style={{ width: `${progressPct}%`, height: '100%', background: 'var(--accent)', transition: 'width 120ms linear' }} />
             </div>
           </div>
         )}
@@ -310,6 +310,46 @@ export const ExportModal: React.FC = () => {
             }}
           >
             <Image size={14} color="#67e8f9" /> Ảnh Bìa PNG
+          </button>
+          <button
+            className="glass-btn"
+            disabled={exporting}
+            title="Xuất Animated GIF lặp vô hạn"
+            onClick={async () => {
+              setExporting(true);
+              try {
+                const res = await engineApi.exportGifOrWebp(project.id, 'gif');
+                setLastOutputPath(res.result.outputPath);
+                setResultInfo(`Đã xuất GIF (${Math.round(res.result.fileSizeBytes / 1024)} KB) → ${res.result.outputPath}`);
+                setStatusMessage('Đã xuất Animated GIF thành công!');
+              } catch (err) {
+                setResultInfo(`Lỗi xuất GIF: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            GIF
+          </button>
+          <button
+            className="glass-btn"
+            disabled={exporting}
+            title="Xuất Animated WebP siêu nhẹ"
+            onClick={async () => {
+              setExporting(true);
+              try {
+                const res = await engineApi.exportGifOrWebp(project.id, 'webp');
+                setLastOutputPath(res.result.outputPath);
+                setResultInfo(`Đã xuất WebP (${Math.round(res.result.fileSizeBytes / 1024)} KB) → ${res.result.outputPath}`);
+                setStatusMessage('Đã xuất Animated WebP thành công!');
+              } catch (err) {
+                setResultInfo(`Lỗi xuất WebP: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            WebP
           </button>
           <button
             className="glass-btn"

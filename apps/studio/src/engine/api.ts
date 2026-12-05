@@ -1,7 +1,11 @@
 import type {
+  BrandKitRecord,
   ChatCutPlan,
+  CustomTemplateRecord,
   MediaAsset,
   Project,
+  RetentionAuditReport,
+  ScriptSceneSpec,
   TranscriptSegment,
 } from '@t-capcut/schema';
 
@@ -427,5 +431,148 @@ export const engineApi = {
     reqJson<{ project: Project; history: HistoryItem[] }>('/api/chatcut/apply', {
       method: 'POST',
       body: JSON.stringify({ projectId, plan }),
+    }),
+  // === v6.0 + v7.0 Studio SSE, MCP Hub, Brand Kits, Quick Create, Script-to-Video & Retention Audit ===
+  subscribeStudioEvents: (handlers: {
+    onProjectUpdated?: (payload: { projectId: string; label: string; source: string; project: Project }) => void;
+    onMcpActivity?: (payload: { logs: Array<{ id: string; timestamp: number; client: string; method: string; toolName?: string; ok: boolean; durationMs: number; summary: string }> }) => void;
+    onConnected?: (payload: { port: number; mcpUrl: string }) => void;
+  }): (() => void) => {
+    const token = getSessionToken();
+    const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+    const es = new EventSource(`${API_BASE}/api/events${tokParam}`);
+    es.addEventListener('connected', (e) => {
+      try {
+        handlers.onConnected?.(JSON.parse((e as MessageEvent).data));
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('project-updated', (e) => {
+      try {
+        handlers.onProjectUpdated?.(JSON.parse((e as MessageEvent).data));
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('mcp_activity', (e) => {
+      try {
+        handlers.onMcpActivity?.(JSON.parse((e as MessageEvent).data));
+      } catch {
+        // ignore
+      }
+    });
+    return () => es.close();
+  },
+  getMcpStatus: () =>
+    reqJson<{
+      online: boolean;
+      version: string;
+      port: number;
+      mcpUrl: string;
+      requireAuth: boolean;
+      mcpToken: string;
+      toolCount: number;
+      tools: Array<{ name: string; title: string; description: string; readOnly: boolean; inputSchema?: Record<string, unknown> }>;
+      logs: Array<{ id: string; timestamp: number; client: string; method: string; toolName?: string; ok: boolean; durationMs: number; summary: string }>;
+      configs: {
+        claudeDesktop: unknown;
+        cursorHttp: unknown;
+        antigravity: unknown;
+        codexToml?: string;
+        claudeCodeCli: string;
+      };
+    }>('/api/mcp/status'),
+  updateMcpSettings: (body: { requireAuth?: boolean; rotateToken?: boolean }) =>
+    reqJson<{ requireAuth: boolean; mcpToken: string }>('/api/mcp/settings', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  testMcpCall: (toolName: string, args: Record<string, unknown>) =>
+    reqJson<{ result: unknown; logs: Array<{ id: string; timestamp: number; client: string; method: string; toolName?: string; ok: boolean; durationMs: number; summary: string }> }>(
+      '/api/mcp/test-call',
+      { method: 'POST', body: JSON.stringify({ toolName, args }) }
+    ),
+  listBrandKits: () => reqJson<{ brandKits: BrandKitRecord[] }>('/api/brand-kits'),
+  saveBrandKit: (kit: Partial<BrandKitRecord>) =>
+    reqJson<{ brandKit: BrandKitRecord }>('/api/brand-kits', {
+      method: 'POST',
+      body: JSON.stringify(kit),
+    }),
+  deleteBrandKit: (id: string) =>
+    reqJson<{ deleted: boolean }>(`/api/brand-kits/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  applyBrandKit: (projectId: string, brandKitId: string, opts?: { applyLut?: boolean; includeWatermark?: boolean }) =>
+    reqJson<{ project: Project; history: HistoryItem[]; updatedClips: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}/apply-brand-kit`,
+      { method: 'POST', body: JSON.stringify({ brandKitId, ...opts }) }
+    ),
+  runRetentionAudit: (projectId: string, autoFix = false) =>
+    reqJson<{ report: RetentionAuditReport; project?: Project; history?: HistoryItem[]; scoreBefore?: number }>(
+      '/api/ai/retention-audit',
+      { method: 'POST', body: JSON.stringify({ projectId, autoFix }) }
+    ),
+  buildScriptToVideo: (body: {
+    projectId?: string;
+    projectName?: string;
+    scriptText: string;
+    aspectRatio?: string;
+    language?: 'vi' | 'en';
+    generateVoiceover?: boolean;
+    lutId?: string;
+    musicId?: string;
+    captionPresetId?: string;
+    brandKitId?: string;
+    mediaAssetIds?: string[];
+  }) =>
+    reqJson<{ project: Project; history: HistoryItem[]; scenes: ScriptSceneSpec[]; voiceoverCount: number; usedFallbackStock: boolean }>(
+      '/api/ai/script-to-video',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  quickCreateTemplate: (body: {
+    projectId?: string;
+    projectName?: string;
+    templateId: string;
+    assetIds?: string[];
+    musicId?: string;
+    textOverrides?: Record<number, string>;
+    brandKitId?: string;
+  }) =>
+    reqJson<{ project: Project; history: HistoryItem[] }>('/api/quick-create/template', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  duplicateProject: (projectId: string, name?: string) =>
+    reqJson<{ project: Project }>(`/api/projects/${encodeURIComponent(projectId)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  deleteProjectApi: (projectId: string) =>
+    reqJson<{ deleted: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' }),
+  replaceClipMediaApi: (projectId: string, body: { clipId: string; assetId?: string; filePath?: string; sourceStartUs?: number }) =>
+    reqJson<{ project: Project; history: HistoryItem[] }>(`/api/projects/${encodeURIComponent(projectId)}/replace-clip-media`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  batchEditTextsApi: (projectId: string, edits: Array<{ clipId: string; text?: string; subtitleText?: string }>) =>
+    reqJson<{ project: Project; history: HistoryItem[]; updated: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}/batch-texts`,
+      { method: 'POST', body: JSON.stringify({ edits }) }
+    ),
+  exportSubtitlesApi: (projectId: string, format: 'srt' | 'vtt') =>
+    reqJson<{ format: 'srt' | 'vtt'; content: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/subtitles?format=${format}`
+    ),
+  listCustomTemplates: () => reqJson<{ templates: CustomTemplateRecord[] }>('/api/templates/custom'),
+  saveCustomTemplate: (projectId: string, name: string, categoryLabel?: string) =>
+    reqJson<{ template: CustomTemplateRecord }>('/api/templates/custom', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, name, categoryLabel }),
+    }),
+  deleteCustomTemplate: (id: string) =>
+    reqJson<{ deleted: boolean }>(`/api/templates/custom/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportGifOrWebp: (projectId: string, format: 'gif' | 'webp', width = 480, fps = 15, maxDurationSec = 10) =>
+    reqJson<{ result: { outputPath: string; modeUsed: string; durationMs: number; fileSizeBytes: number } }>('/api/export/gif-webp', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, format, width, fps, maxDurationSec }),
     }),
 };

@@ -17,16 +17,27 @@ import {
 import { detectBeats, detectScenes, detectSilence, findFillerWordSpans, transcribeMedia } from './ai.js';
 import {
   AUDIO_MUSIC_CATALOG,
+  DEFAULT_BRAND_KITS,
   LUTS_CATALOG,
   STICKERS_CATALOG,
+  SUB_TEMPLATES_CATALOG,
+  TEXT_CATALOG,
+  TEXT_TEMPLATES_CATALOG,
   TRANSITIONS_CATALOG,
   VFX_CATALOG,
   VIDEO_TEMPLATES_CATALOG,
+  applyBrandKitToProject,
   applyVideoTemplateToProject,
+  buildAutoBeatMontageProject,
+  buildComposedTextStyle,
+  buildTextStyleFromPreset,
+  insertSubTemplateAtPlayhead,
+  type AutoMontageStyle,
 } from '@t-capcut/presets';
+import { auditTimelineRetention } from './retention-audit.js';
 
 export interface ChatCutLlmConfig {
-  provider: 'ollama' | 'openai' | 'gemini';
+  provider: 'ollama' | 'openai' | 'gemini' | 'claude';
   endpoint?: string;
   model?: string;
   apiKey?: string;
@@ -531,6 +542,60 @@ export async function buildChatCutPlan(
     });
   }
 
+  // 17. v7.0 Retention & Pacing Quick Commands (Vietnamese + English)
+  if (/tối ưu giữ chân|retention|audit|chấm điểm|tối ưu pacing|tăng giữ chân/.test(q)) {
+    const report = auditTimelineRetention(project);
+    ops.push(...report.recommendedPlan.ops);
+  }
+  if (/xóa khoảng trống|ghép kín|close gap|dồn clip/.test(q)) {
+    ops.push({
+      op: 'close_gaps',
+      description: 'Tự động ghép kín toàn bộ khoảng trống đen trên Main Track',
+    });
+  }
+  if (/thêm hook|hook 3 giây|tiêu đề mở đầu|opening hook/.test(q)) {
+    ops.push({
+      op: 'add_hook_title',
+      description: 'Chèn tiêu đề Hook 3 giây nổi bật ngay đầu video',
+      timeUs: 150_000,
+      durationUs: 2_600_000,
+      payload: { text: project.name.toUpperCase() || 'BÍ KÍP KHÔNG THỂ BỎ LỠ', presetId: 'krk_hormozi' },
+    });
+  }
+  if (/giảm nhạc nền|auto.?duck|nhạc nhỏ|cân bằng tiếng/.test(q)) {
+    ops.push({
+      op: 'auto_duck_music',
+      description: 'Tự động giảm nhạc nền xuống 28% và bật Auto-Ducking (-14dB)',
+      payload: { volume: 0.28, duckAmountDb: -14 },
+    });
+  }
+  if (/brand kit|bộ nhận diện|đồng bộ thương hiệu/.test(q)) {
+    const matchedKit = DEFAULT_BRAND_KITS.find((k) => q.includes(k.name.toLowerCase()) || q.includes(k.id)) ?? DEFAULT_BRAND_KITS[0]!;
+    ops.push({
+      op: 'apply_brand_kit',
+      description: `Áp dụng Brand Kit "${matchedKit.name}" cho toàn bộ timeline`,
+      payload: { brandKitId: matchedKit.id },
+    });
+  }
+  if (/auto.?beat|montage|ghép theo nhịp|tự động ghép/.test(q)) {
+    const style: AutoMontageStyle = /hypercut|nhanh/.test(q)
+      ? 'hypercut'
+      : /commercial|bán hàng|quảng cáo/.test(q)
+        ? 'commercial'
+        : /cinema|điện ảnh/.test(q)
+          ? 'cinematic'
+          : /vlog/.test(q)
+            ? 'vlog'
+            : /polaroid/.test(q)
+              ? 'polaroid'
+              : 'velocity';
+    ops.push({
+      op: 'auto_beat_montage',
+      description: `Tự động dựng Auto-Beat Montage phong cách ${style}`,
+      payload: { style },
+    });
+  }
+
   if (ops.length === 0) {
     ops.push({
       op: 'apply_color',
@@ -543,9 +608,9 @@ export async function buildChatCutPlan(
   return {
     id: `plan_${Date.now()}`,
     prompt,
-    summary: `T-ChatCut v3 đã lập kế hoạch ${ops.length} thao tác chỉnh sửa trên ${targetClips.length} clip.`,
+    summary: `T-ChatCut v7 đã lập kế hoạch ${ops.length} thao tác chỉnh sửa trên ${targetClips.length} clip.`,
     ops,
-    estimatedTimeSavedSec: ops.length * 12,
+    estimatedTimeSavedSec: ops.length * 14,
   };
 }
 
@@ -794,6 +859,138 @@ export function applyChatCutPlan(project: Project, plan: ChatCutPlan): Project {
         current.sourceDurationUs = leftDur;
         next.clips[rightPiece.id] = rightPiece;
         current = rightPiece;
+      }
+    } else if (op.op === 'apply_animation' && op.targetClipId && next.clips[op.targetClipId]) {
+      const c = next.clips[op.targetClipId];
+      c.animation = { ...(c.animation ?? {}), ...(op.payload ?? {}) };
+    } else if (op.op === 'insert_sub_template' && op.payload?.subTemplateId) {
+      const subId = String(op.payload.subTemplateId);
+      if (SUB_TEMPLATES_CATALOG.some((s) => s.id === subId)) {
+        const inserted = insertSubTemplateAtPlayhead(next, subId, op.timeUs ?? 0, {
+          titleOverride: op.payload.titleText ? String(op.payload.titleText) : undefined,
+          subtitleOverride: op.payload.subtitleText ? String(op.payload.subtitleText) : undefined,
+        });
+        Object.assign(next, inserted.project);
+      }
+    } else if (op.op === 'add_text_template' && textTrack) {
+      const tplId = String(op.payload?.templateId ?? TEXT_TEMPLATES_CATALOG[0]!.id);
+      const ttpl = TEXT_TEMPLATES_CATALOG.find((t) => t.id === tplId) ?? TEXT_TEMPLATES_CATALOG[0]!;
+      const id = `ttpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const dur = op.durationUs ?? 3_200_000;
+      next.clips[id] = {
+        id,
+        trackId: textTrack.id,
+        assetId: null,
+        kind: 'text',
+        name: ttpl.name,
+        timelineStartUs: op.timeUs ?? 0,
+        durationUs: dur,
+        sourceStartUs: 0,
+        sourceDurationUs: dur,
+        locked: false,
+        disabled: false,
+        transform: { ...createDefaultTransform(), y: ttpl.defaultY },
+        colorGrade: createDefaultColorGrade(),
+        chromaKey: createDefaultChromaKey(),
+        mask: createDefaultMask(),
+        speed: createDefaultSpeed(),
+        audio: createDefaultAudioState(),
+        keyframes: {},
+        text: buildComposedTextStyle(
+          ttpl,
+          op.payload?.titleText ? String(op.payload.titleText) : undefined,
+          op.payload?.subtitleText ? String(op.payload.subtitleText) : undefined
+        ),
+        effects: [],
+        aiMattingEnabled: false,
+        autoReframeEnabled: false,
+      };
+    } else if (op.op === 'auto_beat_montage') {
+      const visualAssets = Object.values(next.assets).filter((a) => a.kind === 'video' || a.kind === 'image');
+      if (visualAssets.length > 0) {
+        const style = (op.payload?.style as AutoMontageStyle) || 'velocity';
+        return buildAutoBeatMontageProject(next, {
+          assets: visualAssets,
+          style,
+          titleText: op.payload?.titleText ? String(op.payload.titleText) : undefined,
+        });
+      }
+    } else if (op.op === 'close_gaps') {
+      const targetTrackId =
+        (op.payload?.trackId ? String(op.payload.trackId) : null) ??
+        next.tracks.find((t) => t.isMain)?.id ??
+        next.tracks.find((t) => t.type === 'video')?.id;
+      if (targetTrackId) {
+        const trackClips = Object.values(next.clips)
+          .filter((c) => c.trackId === targetTrackId && !c.locked)
+          .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
+        let cursor = 0;
+        for (const c of trackClips) {
+          c.timelineStartUs = cursor;
+          cursor += c.durationUs;
+        }
+      }
+    } else if (op.op === 'add_hook_title' && textTrack) {
+      const presetId = String(op.payload?.presetId ?? 'krk_hormozi');
+      const preset = TEXT_CATALOG.find((t) => t.id === presetId) ?? TEXT_CATALOG[0]!;
+      const hookText = String(op.payload?.text ?? next.name.toUpperCase());
+      const style = buildTextStyleFromPreset(preset, hookText);
+      const dur = op.durationUs ?? 2_600_000;
+      const rawWords = hookText.trim().split(/\s+/).filter(Boolean);
+      const step = Math.floor(dur / Math.max(1, rawWords.length));
+      style.karaokeEnabled = true;
+      style.words = rawWords.map((w, wi) => ({ text: w, startUs: wi * step, endUs: (wi + 1) * step }));
+      const hid = `hook_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      next.clips[hid] = {
+        id: hid,
+        trackId: textTrack.id,
+        assetId: null,
+        kind: 'text',
+        name: `Hook: ${hookText.slice(0, 22)}`,
+        timelineStartUs: op.timeUs ?? 150_000,
+        durationUs: dur,
+        sourceStartUs: 0,
+        sourceDurationUs: dur,
+        locked: false,
+        disabled: false,
+        transform: { ...createDefaultTransform(), y: -0.14 },
+        colorGrade: createDefaultColorGrade(),
+        chromaKey: createDefaultChromaKey(),
+        mask: createDefaultMask(),
+        speed: createDefaultSpeed(),
+        audio: createDefaultAudioState(),
+        keyframes: {},
+        text: style,
+        effects: [],
+        aiMattingEnabled: false,
+        autoReframeEnabled: false,
+      };
+    } else if (op.op === 'batch_restyle_captions') {
+      const preset = op.payload?.karaokePreset as NonNullable<Clip['text']>['karaokePreset'] | undefined;
+      for (const c of Object.values(next.clips)) {
+        if (c.kind === 'text' && c.text) {
+          if (preset) c.text.karaokePreset = preset;
+          if (op.payload?.karaokeEnabled !== undefined) c.text.karaokeEnabled = Boolean(op.payload.karaokeEnabled);
+          if (op.payload?.color) c.text.color = String(op.payload.color);
+          if (op.payload?.fontFamily) c.text.fontFamily = String(op.payload.fontFamily);
+          c.text.strokeWidth = Math.max(3, c.text.strokeWidth || 3);
+        }
+      }
+    } else if (op.op === 'auto_duck_music') {
+      const vol = Number(op.payload?.volume ?? 0.28);
+      const duckDb = Number(op.payload?.duckAmountDb ?? -14);
+      for (const c of Object.values(next.clips)) {
+        if (c.kind === 'audio') {
+          c.audio.volume = Math.min(c.audio.volume, vol);
+          c.audio.autoDucking = true;
+          c.audio.duckAmountDb = duckDb;
+        }
+      }
+    } else if (op.op === 'apply_brand_kit' && op.payload?.brandKitId) {
+      const kit = DEFAULT_BRAND_KITS.find((k) => k.id === op.payload?.brandKitId);
+      if (kit) {
+        const applied = applyBrandKitToProject(next, kit);
+        Object.assign(next, applied.project);
       }
     } else if (op.op === 'apply_template' && op.payload?.templateId) {
       const tpl = VIDEO_TEMPLATES_CATALOG.find((t) => t.id === op.payload?.templateId);
