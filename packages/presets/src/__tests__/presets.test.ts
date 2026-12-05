@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createEmptyProject, type MediaAsset } from '@t-capcut/schema';
 import {
@@ -16,6 +18,7 @@ import {
   AUDIO_SFX_CATALOG,
   ALL_AUDIO_CATALOG,
   STOCK_MEDIA_CATALOG,
+  DEMO_SCENES_CATALOG,
   VIDEO_TEMPLATES_CATALOG,
   SUB_TEMPLATES_CATALOG,
   CLIP_ANIM_IN_CATALOG,
@@ -236,4 +239,14 @@ test('all embedded offline .cube LUTs, .m4a Audio, and Stock MP4 files exist on 
     const stat = await fs.stat(p);
     assert.ok(stat.size > 1000, `Missing or empty stock clip: ${stk.filename}`);
   }
+  for (const demo of DEMO_SCENES_CATALOG) {
+    const p = path.join(ASSETS_DIR, 'demo', demo.filename);
+    const stat = await fs.stat(p);
+    assert.ok(stat.size > 1000, `Missing or empty demo clip: ${demo.filename}`);
+  }
+  // Verify v7.0.0 asset generator parity script --check passes
+  const execFileAsync = promisify(execFile);
+  const genScript = path.resolve(__dirname, '../../scripts/generate-assets.mjs');
+  const { stdout } = await execFileAsync(process.execPath, [genScript, '--check']);
+  assert.match(stdout, /Verified v7\.0\.0 parity/);
 });

@@ -57,7 +57,7 @@ export const ChatCutModal: React.FC = () => {
             <button
               className={`glass-btn ${showLlmSettings ? 'glass-btn-active' : ''}`}
               onClick={() => setShowLlmSettings(!showLlmSettings)}
-              title="Cấu hình AI (Local Ollama / OpenAI / Gemini)"
+              title="Cấu hình AI (Local Ollama / OpenAI / Gemini / Claude)"
             >
               <Settings2 size={14} /> AI Model
             </button>
@@ -72,7 +72,7 @@ export const ChatCutModal: React.FC = () => {
         </div>
 
         {showLlmSettings && (
-          <div style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <div>
               <label style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>Provider</label>
               <select
@@ -80,14 +80,30 @@ export const ChatCutModal: React.FC = () => {
                 value={llmConfig?.provider ?? 'offline'}
                 onChange={(e) => {
                   const v = e.target.value;
-                  if (v === 'offline') setLlmConfig(null);
-                  else setLlmConfig({ provider: v as 'ollama' | 'openai' | 'gemini', model: v === 'ollama' ? 'qwen2.5:7b' : '' });
+                  if (v === 'offline') {
+                    setLlmConfig(null);
+                  } else {
+                    const provider = v as 'ollama' | 'openai' | 'gemini' | 'claude';
+                    const defaultModels: Record<'ollama' | 'openai' | 'gemini' | 'claude', string> = {
+                      ollama: 'qwen2.5:7b',
+                      openai: 'gpt-4o-mini',
+                      gemini: 'gemini-2.5-flash',
+                      claude: 'claude-3-5-sonnet-latest',
+                    };
+                    setLlmConfig({
+                      provider,
+                      model: defaultModels[provider],
+                      apiKey: llmConfig?.provider === provider ? llmConfig.apiKey : '',
+                      endpoint: llmConfig?.provider === provider ? llmConfig.endpoint : '',
+                    });
+                  }
                 }}
               >
                 <option value="offline">Offline Deterministic (Không cần API)</option>
                 <option value="ollama">Local Ollama (127.0.0.1:11434)</option>
                 <option value="openai">OpenAI Compatible</option>
                 <option value="gemini">Google Gemini API</option>
+                <option value="claude">Anthropic Claude API</option>
               </select>
             </div>
             {llmConfig && (
@@ -97,21 +113,49 @@ export const ChatCutModal: React.FC = () => {
                   <input
                     className="glass-input"
                     value={llmConfig.model ?? ''}
-                    placeholder={llmConfig.provider === 'ollama' ? 'qwen2.5:7b' : 'gemini-2.5-flash'}
+                    placeholder={
+                      llmConfig.provider === 'ollama'
+                        ? 'qwen2.5:7b'
+                        : llmConfig.provider === 'openai'
+                          ? 'gpt-4o-mini'
+                          : llmConfig.provider === 'claude'
+                            ? 'claude-3-5-sonnet-latest'
+                            : 'gemini-2.5-flash'
+                    }
                     onChange={(e) => setLlmConfig({ ...llmConfig, model: e.target.value })}
                   />
                 </div>
                 {llmConfig.provider !== 'ollama' && (
                   <div style={{ gridColumn: '1 / -1' }}>
-                    <label style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>API Key (Lưu cục bộ trên trình duyệt)</label>
+                    <label style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                      API Key ({llmConfig.provider === 'claude' ? 'Anthropic x-api-key' : llmConfig.provider.toUpperCase()} — lưu cục bộ trên trình duyệt)
+                    </label>
                     <input
                       type="password"
                       className="glass-input"
+                      placeholder={llmConfig.provider === 'claude' ? 'sk-ant-...' : llmConfig.provider === 'openai' ? 'sk-...' : 'AIza...'}
                       value={llmConfig.apiKey ?? ''}
                       onChange={(e) => setLlmConfig({ ...llmConfig, apiKey: e.target.value })}
                     />
                   </div>
                 )}
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>Custom Endpoint (tùy chọn — để trống dùng mặc định)</label>
+                  <input
+                    className="glass-input"
+                    placeholder={
+                      llmConfig.provider === 'ollama'
+                        ? 'http://127.0.0.1:11434'
+                        : llmConfig.provider === 'claude'
+                          ? 'https://api.anthropic.com'
+                          : llmConfig.provider === 'openai'
+                            ? 'https://api.openai.com/v1'
+                            : 'https://generativelanguage.googleapis.com/v1beta'
+                    }
+                    value={llmConfig.endpoint ?? ''}
+                    onChange={(e) => setLlmConfig({ ...llmConfig, endpoint: e.target.value })}
+                  />
+                </div>
               </>
             )}
           </div>

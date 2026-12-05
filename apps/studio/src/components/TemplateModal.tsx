@@ -3,6 +3,7 @@ import { Film, Sparkles, Type, Upload, Wand2, X } from 'lucide-react';
 import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
 import { AUDIO_BY_ID, LUT_BY_ID } from '@t-capcut/presets';
 import { useEditorStore } from '../store/useEditorStore';
+import { TemplateLivePreview } from './TemplateLivePreview';
 
 export const TemplateModal: React.FC = () => {
   const project = useEditorStore((s) => s.project);
@@ -51,10 +52,23 @@ export const TemplateModal: React.FC = () => {
           onClick={(e) => e.stopPropagation()}
           style={{ width: 'min(640px, 95vw)', maxHeight: '86vh', display: 'flex', flexDirection: 'column', borderRadius: 20, overflow: 'hidden', border: '1px solid var(--line2)' }}
         >
-          <div style={{ padding: '14px 18px', background: 'linear-gradient(135deg, #0ea5e9, #6366f1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div
+            style={{
+              padding: '14px 18px',
+              backgroundColor: 'var(--side-bg)',
+              borderBottom: '1px solid var(--line)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
             <div>
-              <div style={{ fontSize: 15, fontWeight: 800, color: '#fff' }}>Báo Cáo Tương Thích Mẫu Ngoài: {importReport.title}</div>
-              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.9)' }}>Độ tương thích ánh xạ hiệu ứng/chuyển cảnh: {importReport.compatibilityPct}%</div>
+              <div style={{ fontSize: 15, fontWeight: 750, color: 'var(--text)' }}>
+                Báo Cáo Tương Thích Mẫu Ngoài: {importReport.title}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                Độ tương thích ánh xạ hiệu ứng/chuyển cảnh: <strong className="mono" style={{ color: 'var(--accent)' }}>{importReport.compatibilityPct}%</strong>
+              </div>
             </div>
             <button className="glass-btn" onClick={() => setImportReport(null)}>
               <X size={15} />
@@ -175,23 +189,40 @@ export const TemplateModal: React.FC = () => {
       >
         <div
           style={{
-            padding: '16px 20px',
-            background: template.previewGradient,
+            padding: '14px 20px',
+            backgroundColor: 'var(--side-bg)',
+            borderBottom: '1px solid var(--line)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: 12,
           }}
         >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 800, color: '#fff' }}>
-              <Wand2 size={18} />
-              <span>{template.name}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                backgroundColor: 'var(--accent-s)',
+                border: '1px solid var(--accent)',
+                color: 'var(--accent)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Wand2 size={17} />
             </div>
-            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.88)', marginTop: 2 }}>{template.desc}</div>
+            <div>
+              <div style={{ fontSize: 15.5, fontWeight: 750, color: 'var(--text)' }}>{template.name}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{template.desc}</div>
+            </div>
           </div>
           <button
             className="glass-btn"
-            style={{ background: 'rgba(0,0,0,0.45)', padding: '6px 8px' }}
+            style={{ padding: '6px 8px' }}
             onClick={() => setTemplateModalPreset(null)}
           >
             <X size={16} />
@@ -199,6 +230,9 @@ export const TemplateModal: React.FC = () => {
         </div>
 
         <div className="glass-scroll" style={{ padding: 18, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }}>
+            <TemplateLivePreview template={template} height={140} autoPlay />
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5 }}>
             <span className="liquid-glass-pill" style={{ padding: '4px 10px' }}>
               Khung: <strong>{template.aspectRatio}</strong>

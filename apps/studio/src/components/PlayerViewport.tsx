@@ -1,14 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Circle,
+  Copy,
   Crop,
   Eye,
   Film,
+  FlipHorizontal2,
   Maximize,
   Maximize2,
   Pause,
   Pipette,
   Play,
+  RotateCcw,
   RotateCw,
   Scissors,
   SkipBack,
@@ -16,19 +20,21 @@ import {
   Sparkles,
   SplitSquareHorizontal,
   Trash2,
+  Type,
 } from 'lucide-react';
 import {
   US_PER_SEC,
-  getClipPropertyAtTime,
   isClipAudioAudible,
   mapLocalTimelineToSourceUs,
   resolveEffectiveClips,
-  type Clip,
+  type MaskState,
 } from '@t-capcut/schema';
+import type { ComposedTextTemplate, StickerPreset, StockMediaPreset, TextPreset, VfxPreset } from '@t-capcut/presets';
 import { assetMediaUrl } from '../engine/api';
 import { AudioGraphEngine } from '../engine/AudioGraphEngine';
 import { renderAllOverlays2D } from '../engine/OverlayRenderer';
 import { playbackClock } from '../engine/PlaybackClock';
+import { applyMaskGizmoDrag, clientToNormalizedCanvas } from '../engine/proControlsHelpers';
 import { WebGLCompositor } from '../engine/WebGLCompositor';
 import { useEditorStore } from '../store/useEditorStore';
 import { VideoScopesPanel } from './VideoScopesPanel';
@@ -70,6 +76,30 @@ type GizmoDragState =
     }
   | {
       kind: 'compare';
+    }
+  | {
+      kind: 'mask-move';
+      clipId: string;
+      startX: number;
+      startY: number;
+      origMask: MaskState;
+    }
+  | {
+      kind: 'mask-resize';
+      clipId: string;
+      startX: number;
+      startY: number;
+      signX: 1 | -1;
+      signY: 1 | -1;
+      origMask: MaskState;
+    }
+  | {
+      kind: 'mask-rotate';
+      clipId: string;
+      centerClientX: number;
+      centerClientY: number;
+      startAngle: number;
+      origMask: MaskState;
     };
 
 export const PlayerViewport: React.FC = () => {
@@ -112,10 +142,18 @@ export const PlayerViewport: React.FC = () => {
   const setEyedropperActive = useEditorStore((s) => s.setEyedropperActive);
   const setAmbientGlowColor = useEditorStore((s) => s.setAmbientGlowColor);
   const splitClipAtPlayhead = useEditorStore((s) => s.splitClipAtPlayhead);
+  const duplicateSelectedClip = useEditorStore((s) => s.duplicateSelectedClip);
   const deleteSelectedClip = useEditorStore((s) => s.deleteSelectedClip);
   const previewSelectedClip = useEditorStore((s) => s.previewSelectedClip);
   const commitCurrentProject = useEditorStore((s) => s.commitCurrentProject);
   const updateSelectedClip = useEditorStore((s) => s.updateSelectedClip);
+  const addTextPresetClip = useEditorStore((s) => s.addTextPresetClip);
+  const addTextTemplateClip = useEditorStore((s) => s.addTextTemplateClip);
+  const addStickerClip = useEditorStore((s) => s.addStickerClip);
+  const addStockMediaPreset = useEditorStore((s) => s.addStockMediaPreset);
+  const addVfxPreset = useEditorStore((s) => s.addVfxPreset);
+  const addAssetToTimeline = useEditorStore((s) => s.addAssetToTimeline);
+  const uploadMediaFile = useEditorStore((s) => s.uploadMediaFile);
   const toggleColoristMode = useEditorStore((s) => s.toggleColoristMode);
   const setPreviewScale = useEditorStore((s) => s.setPreviewScale);
   const objectSegmentMode = useEditorStore((s) => s.objectSegmentMode);
@@ -130,6 +168,7 @@ export const PlayerViewport: React.FC = () => {
   const [compareSplitX, setCompareSplitX] = useState(0.5);
   const compareStateRef = useRef<{ active: boolean; splitX: number }>({ active: false, splitX: 0.5 });
   const [inlineTextEdit, setInlineTextEdit] = useState<{ clipId: string; value: string } | null>(null);
+  const [canvasDragOver, setCanvasDragOver] = useState(false);
 
   useEffect(() => {
     compareStateRef.current = { active: compareMode, splitX: compareSplitX };
@@ -614,6 +653,88 @@ export const PlayerViewport: React.FC = () => {
       const nx = Math.min(0.95, Math.max(0.05, (e.clientX - rect.left) / Math.max(1, rect.width)));
       setCompareSplitX(nx);
       compareStateRef.current.splitX = nx;
+    } else if (drag.kind === 'mask-move') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dx = (e.clientX - drag.startX) / Math.max(1, rect.width);
+      const dy = (e.clientY - drag.startY) / Math.max(1, rect.height);
+      const nextMask = applyMaskGizmoDrag(drag.origMask, 'move', dx, dy);
+      previewSelectedClip((c) => {
+        c.mask.centerX = nextMask.centerX;
+        c.mask.centerY = nextMask.centerY;
+      });
+    } else if (drag.kind === 'mask-resize') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dx = ((e.clientX - drag.startX) / Math.max(1, rect.width)) * drag.signX;
+      const dy = ((e.clientY - drag.startY) / Math.max(1, rect.height)) * drag.signY;
+      const nextMask = applyMaskGizmoDrag(drag.origMask, 'resize', dx, dy);
+      previewSelectedClip((c) => {
+        c.mask.width = nextMask.width;
+        c.mask.height = nextMask.height;
+      });
+    } else if (drag.kind === 'mask-rotate') {
+      const curAng = Math.atan2(e.clientY - drag.centerClientY, e.clientX - drag.centerClientX);
+      const deg = ((curAng - drag.startAngle) * 180) / Math.PI;
+      const nextMask = applyMaskGizmoDrag(drag.origMask, 'rotate', 0, 0, deg);
+      previewSelectedClip((c) => {
+        c.mask.rotation = nextMask.rotation;
+      });
+    }
+  };
+
+  const handleStageDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!canvasDragOver) setCanvasDragOver(true);
+  };
+
+  const handleStageDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setCanvasDragOver(false);
+    if (!project || !stageRef.current) return;
+    const pos = clientToNormalizedCanvas(e.clientX, e.clientY, stageRef.current.getBoundingClientRect());
+
+    const presetJson = e.dataTransfer.getData('application/x-tcapcut-preset');
+    if (presetJson) {
+      try {
+        const parsed = JSON.parse(presetJson) as { kind: string; preset: unknown };
+        if (parsed.kind === 'text') {
+          void addTextPresetClip(parsed.preset as TextPreset, undefined, pos);
+        } else if (parsed.kind === 'textTemplate') {
+          void addTextTemplateClip(parsed.preset as ComposedTextTemplate, pos);
+        } else if (parsed.kind === 'sticker') {
+          void addStickerClip(parsed.preset as StickerPreset, playbackClock.getTimeUs(), pos);
+        } else if (parsed.kind === 'stock') {
+          void addStockMediaPreset((parsed.preset as StockMediaPreset).id, pos);
+        } else if (parsed.kind === 'vfx') {
+          void addVfxPreset(parsed.preset as VfxPreset);
+        }
+        setStatusMessage(`Đã thả ${parsed.kind} trực tiếp lên khung hình (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)})!`);
+      } catch {
+        // ignore invalid drop payload
+      }
+      return;
+    }
+
+    const assetJson = e.dataTransfer.getData('application/x-tcapcut-asset');
+    if (assetJson) {
+      try {
+        const asset = JSON.parse(assetJson) as NonNullable<typeof project.assets[string]>;
+        void addAssetToTimeline(asset, undefined, playbackClock.getTimeUs(), pos);
+        setStatusMessage(`Đã thả "${asset.name}" lên khung hình!`);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void (async () => {
+        const uploaded = await uploadMediaFile(file);
+        if (uploaded) {
+          await addAssetToTimeline(uploaded, undefined, playbackClock.getTimeUs(), pos);
+        }
+      })();
     }
   };
 
@@ -798,6 +919,9 @@ export const PlayerViewport: React.FC = () => {
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onDoubleClick={handleStageDoubleClick}
+          onDragOver={handleStageDragOver}
+          onDragLeave={() => setCanvasDragOver(false)}
+          onDrop={handleStageDrop}
           style={{
             position: 'relative',
             aspectRatio: aspectRatioCss,
@@ -806,7 +930,11 @@ export const PlayerViewport: React.FC = () => {
             height: '100%',
             borderRadius: 12,
             overflow: 'hidden',
-            border: eyedropperActive ? '2px solid #34d399' : '1px solid rgba(255,255,255,0.18)',
+            border: canvasDragOver
+              ? '2px dashed var(--accent)'
+              : eyedropperActive
+                ? '2px solid #34d399'
+                : '1px solid rgba(255,255,255,0.18)',
             boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
             background: '#05070b',
             cursor: eyedropperActive || objectSegmentMode ? 'crosshair' : 'grab',
@@ -879,6 +1007,262 @@ export const PlayerViewport: React.FC = () => {
                   }}
                 />
               ))}
+            </div>
+          )}
+
+          {/* Interactive On-Canvas Mask Gizmo (active whenever selectedClip has mask.shape !== 'none') */}
+          {showGizmo && selectedClip && selectedClip.mask.shape !== 'none' && (
+            <div
+              data-testid="mask-gizmo"
+              style={{
+                position: 'absolute',
+                left: `${selectedClip.mask.centerX * 100}%`,
+                top: `${selectedClip.mask.centerY * 100}%`,
+                width: `${Math.max(8, selectedClip.mask.width * 100)}%`,
+                height: `${Math.max(8, selectedClip.mask.height * 100)}%`,
+                transform: `translate(-50%, -50%) rotate(${selectedClip.mask.rotation}deg)`,
+                border: '1.5px dashed #fbbf24',
+                borderRadius: selectedClip.mask.shape === 'circle' ? '50%' : `${Math.round((selectedClip.mask.roundness ?? 0.05) * 40)}px`,
+                boxShadow: '0 0 0 1px rgba(0,0,0,0.55)',
+                pointerEvents: 'none',
+                zIndex: 6,
+              }}
+            >
+              {/* Mask Center Move Handle */}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  stageRef.current?.setPointerCapture(e.pointerId);
+                  dragRef.current = {
+                    kind: 'mask-move',
+                    clipId: selectedClip.id,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origMask: { ...selectedClip.mask },
+                  };
+                }}
+                title="Kéo tâm Mask trực tiếp trên Preview"
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: 18,
+                  height: 18,
+                  borderRadius: '50%',
+                  background: 'rgba(251, 191, 36, 0.25)',
+                  border: '2px solid #fbbf24',
+                  cursor: 'move',
+                  pointerEvents: 'auto',
+                }}
+              />
+              {/* Mask Rotate Handle */}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (!stageRef.current) return;
+                  stageRef.current.setPointerCapture(e.pointerId);
+                  const rect = stageRef.current.getBoundingClientRect();
+                  const cx = rect.left + selectedClip.mask.centerX * rect.width;
+                  const cy = rect.top + selectedClip.mask.centerY * rect.height;
+                  dragRef.current = {
+                    kind: 'mask-rotate',
+                    clipId: selectedClip.id,
+                    centerClientX: cx,
+                    centerClientY: cy,
+                    startAngle: Math.atan2(e.clientY - cy, e.clientX - cx),
+                    origMask: { ...selectedClip.mask },
+                  };
+                }}
+                title="Xoay góc Mask"
+                style={{
+                  position: 'absolute',
+                  top: -22,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  width: 16,
+                  height: 16,
+                  borderRadius: '50%',
+                  background: '#18181b',
+                  border: '1.5px solid #fbbf24',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'grab',
+                  pointerEvents: 'auto',
+                }}
+              >
+                <RotateCw size={9} color="#fbbf24" />
+              </div>
+              {/* 4 Corner Resize Handles for Mask */}
+              {(
+                [
+                  { top: -5, left: -5, signX: -1, signY: -1, cursor: 'nwse-resize' },
+                  { top: -5, right: -5, signX: 1, signY: -1, cursor: 'nesw-resize' },
+                  { bottom: -5, left: -5, signX: -1, signY: 1, cursor: 'nesw-resize' },
+                  { bottom: -5, right: -5, signX: 1, signY: 1, cursor: 'nwse-resize' },
+                ] as Array<{
+                  top?: number;
+                  bottom?: number;
+                  left?: number;
+                  right?: number;
+                  signX: 1 | -1;
+                  signY: 1 | -1;
+                  cursor: string;
+                }>
+              ).map((h, i) => (
+                <div
+                  key={i}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    stageRef.current?.setPointerCapture(e.pointerId);
+                    dragRef.current = {
+                      kind: 'mask-resize',
+                      clipId: selectedClip.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      signX: h.signX,
+                      signY: h.signY,
+                      origMask: { ...selectedClip.mask },
+                    };
+                  }}
+                  title="Kéo thay đổi kích thước Mask"
+                  style={{
+                    position: 'absolute',
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    background: '#fbbf24',
+                    border: '1.5px solid #18181b',
+                    cursor: h.cursor,
+                    pointerEvents: 'auto',
+                    ...(h.top !== undefined ? { top: h.top } : {}),
+                    ...(h.bottom !== undefined ? { bottom: h.bottom } : {}),
+                    ...(h.left !== undefined ? { left: h.left } : {}),
+                    ...(h.right !== undefined ? { right: h.right } : {}),
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Drop-to-Canvas Visual Indicator */}
+          {canvasDragOver && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'rgba(10, 132, 255, 0.16)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+                zIndex: 14,
+              }}
+            >
+              <div className="liquid-glass-pill" style={{ padding: '7px 14px', fontSize: 12, fontWeight: 700, color: '#fff' }}>
+                Thả vào đây để đặt trực tiếp lên Canvas
+              </div>
+            </div>
+          )}
+
+          {/* Floating Quick-Action Mini Bar for Selected Active Clip */}
+          {showGizmo && selectedClip && !inlineTextEdit && (
+            <div
+              data-testid="floating-quick-bar"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="liquid-glass-pill"
+              style={{
+                position: 'absolute',
+                bottom: 10,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                padding: '4px 8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                zIndex: 11,
+              }}
+            >
+              <button
+                className="glass-btn"
+                style={{ padding: '3px 6px', fontSize: 10.5 }}
+                onClick={() => void splitClipAtPlayhead(selectedClip.id)}
+                title="Cắt đôi tại Playhead"
+              >
+                <Scissors size={11} />
+              </button>
+              <button
+                className="glass-btn"
+                style={{ padding: '3px 6px', fontSize: 10.5 }}
+                onClick={() => void duplicateSelectedClip()}
+                title="Nhân bản clip"
+              >
+                <Copy size={11} />
+              </button>
+              <button
+                className={`glass-btn ${selectedClip.transform.flipH ? 'glass-btn-active' : ''}`}
+                style={{ padding: '3px 6px', fontSize: 10.5 }}
+                onClick={() =>
+                  void updateSelectedClip('Lật ngang (Flip H)', (c) => {
+                    c.transform.flipH = !c.transform.flipH;
+                  })
+                }
+                title="Lật ngang"
+              >
+                <FlipHorizontal2 size={11} />
+              </button>
+              {(selectedClip.kind === 'video' || selectedClip.kind === 'image') && (
+                <button
+                  className={`glass-btn ${selectedClip.mask.shape !== 'none' ? 'glass-btn-active' : ''}`}
+                  style={{ padding: '3px 6px', fontSize: 10.5 }}
+                  onClick={() =>
+                    void updateSelectedClip(
+                      selectedClip.mask.shape === 'none' ? 'Bật Mask Tròn' : 'Tắt Mask',
+                      (c) => {
+                        c.mask.shape = c.mask.shape === 'none' ? 'circle' : 'none';
+                      }
+                    )
+                  }
+                  title="Bật/Tắt Mask nhanh trên Canvas"
+                >
+                  <Circle size={11} />
+                </button>
+              )}
+              {selectedClip.kind === 'text' && selectedClip.text && (
+                <button
+                  className="glass-btn"
+                  style={{ padding: '3px 6px', fontSize: 10.5 }}
+                  onClick={() => setInlineTextEdit({ clipId: selectedClip.id, value: selectedClip.text!.text })}
+                  title="Sửa nhanh nội dung chữ"
+                >
+                  <Type size={11} />
+                </button>
+              )}
+              <button
+                className="glass-btn"
+                style={{ padding: '3px 6px', fontSize: 10.5 }}
+                onClick={() =>
+                  void updateSelectedClip('Reset vị trí & tỷ lệ', (c) => {
+                    c.transform.x = 0;
+                    c.transform.y = 0;
+                    c.transform.scaleX = 1;
+                    c.transform.scaleY = 1;
+                    c.transform.rotation = 0;
+                  })
+                }
+                title="Đặt lại Transform về mặc định"
+              >
+                <RotateCcw size={11} />
+              </button>
+              <button
+                className="glass-btn"
+                style={{ padding: '3px 6px', fontSize: 10.5, color: 'var(--rose)' }}
+                onClick={() => void deleteSelectedClip()}
+                title="Xóa clip"
+              >
+                <Trash2 size={11} />
+              </button>
             </div>
           )}
 

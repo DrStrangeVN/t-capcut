@@ -417,7 +417,7 @@ void main() {
   }
 
   if (uMaskShape > 0) {
-    vec2 p = uv - 0.5 - uMaskCenter;
+    vec2 p = uv - uMaskCenter;
     float cs = cos(-uMaskRotation);
     float sn = sin(-uMaskRotation);
     p = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
@@ -1138,6 +1138,73 @@ void main() {
   fragColor = mix(texture(uTexFrom, clamp(uv + sh, 0.0, 1.0)), texture(uTexTo, clamp(uv - sh, 0.0, 1.0)), e);
 }`;
 
+// Dedicated Canvas Background Pass (Mode 1: 2-Stop Gradient, Mode 2: Cover+H-Blur, Mode 3: V-Blur+Vignette)
+const BG_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform int uBgMode;
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+uniform sampler2D uTexture;
+uniform vec2 uResolution;
+uniform vec2 uSrcResolution;
+uniform float uBlurAmount;
+
+vec2 aspectCoverUv(vec2 topDownUv) {
+  float aspectSrc = uSrcResolution.x / max(1.0, uSrcResolution.y);
+  float aspectOut = uResolution.x / max(1.0, uResolution.y);
+  vec2 centered = topDownUv - 0.5;
+  if (aspectSrc > aspectOut) {
+    centered.x *= aspectOut / aspectSrc;
+  } else {
+    centered.y *= aspectSrc / aspectOut;
+  }
+  return clamp(centered + 0.5, 0.001, 0.999);
+}
+
+void main() {
+  if (uBgMode == 1) {
+    float gradT = clamp(vUv.x * 0.35 + (1.0 - vUv.y) * 0.65, 0.0, 1.0);
+    float smoothT = gradT * gradT * (3.0 - 2.0 * gradT);
+    vec3 col = mix(uColorA, uColorB, smoothT);
+    float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+    fragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  float weights[6] = float[6](0.19648255, 0.175713, 0.121703, 0.065984, 0.028002, 0.0093);
+  float spread = max(0.5, clamp(uBlurAmount, 0.05, 1.5) * 10.5);
+
+  if (uBgMode == 2) {
+    vec2 topDown = vec2(vUv.x, 1.0 - vUv.y);
+    vec2 baseUv = aspectCoverUv(topDown);
+    float texelX = spread / max(64.0, uResolution.x);
+    vec3 acc = texture(uTexture, baseUv).rgb * weights[0];
+    for (int i = 1; i < 6; i++) {
+      float off = float(i) * texelX;
+      acc += texture(uTexture, clamp(baseUv + vec2(off, 0.0), 0.001, 0.999)).rgb * weights[i];
+      acc += texture(uTexture, clamp(baseUv - vec2(off, 0.0), 0.001, 0.999)).rgb * weights[i];
+    }
+    fragColor = vec4(acc, 1.0);
+    return;
+  }
+
+  // Mode 3: Vertical blur pass reading from fxTexA (FBO coords match vUv directly)
+  float texelY = spread / max(64.0, uResolution.y);
+  vec3 acc = texture(uTexture, vUv).rgb * weights[0];
+  for (int i = 1; i < 6; i++) {
+    float off = float(i) * texelY;
+    acc += texture(uTexture, clamp(vUv + vec2(0.0, off), 0.001, 0.999)).rgb * weights[i];
+    acc += texture(uTexture, clamp(vUv - vec2(0.0, off), 0.001, 0.999)).rgb * weights[i];
+  }
+  float vig = smoothstep(1.05, 0.25, length(vUv - 0.5));
+  acc *= mix(0.72, 0.9, vig);
+  fragColor = vec4(clamp(acc, 0.0, 1.0), 1.0);
+}`;
+
 const BLEND_MODE_INDEX: Record<BlendMode, number> = {
   normal: 0,
   multiply: 1,
@@ -1272,9 +1339,11 @@ export class WebGLCompositor {
   private program: WebGLProgram;
   private vfxProgram: WebGLProgram;
   private transitionProgram: WebGLProgram;
+  private bgProgram: WebGLProgram;
   private uLoc: Record<string, WebGLUniformLocation | null> = {};
   private vfxLoc: Record<string, WebGLUniformLocation | null> = {};
   private transLoc: Record<string, WebGLUniformLocation | null> = {};
+  private bgLoc: Record<string, WebGLUniformLocation | null> = {};
   private customPrograms = new Map<
     string,
     { src: string; program: WebGLProgram; uTex: WebGLUniformLocation | null; uTime: WebGLUniformLocation | null; uInt: WebGLUniformLocation | null }
@@ -1332,6 +1401,11 @@ export class WebGLCompositor {
     this.transitionProgram = linkProgram(gl, BLIT_VERTEX_SHADER, TRANSITION_FRAGMENT_SHADER);
     for (const name of ['uTexFrom', 'uTexTo', 'uTransType', 'uProgress', 'uResolution']) {
       this.transLoc[name] = gl.getUniformLocation(this.transitionProgram, name);
+    }
+
+    this.bgProgram = linkProgram(gl, BLIT_VERTEX_SHADER, BG_FRAGMENT_SHADER);
+    for (const name of ['uBgMode', 'uColorA', 'uColorB', 'uTexture', 'uResolution', 'uSrcResolution', 'uBlurAmount']) {
+      this.bgLoc[name] = gl.getUniformLocation(this.bgProgram, name);
     }
 
     const quad = new Float32Array([
@@ -1694,7 +1768,7 @@ void main() {
     gl.uniform1i(this.uLoc.uMaskShape, MASK_SHAPE_INDEX[clip.mask.shape] ?? 0);
     gl.uniform2f(this.uLoc.uMaskCenter, clip.mask.centerX, clip.mask.centerY);
     gl.uniform2f(this.uLoc.uMaskSize, clip.mask.width * maskScale, clip.mask.height * maskScale);
-    gl.uniform1f(this.uLoc.uMaskRotation, clip.mask.rotation);
+    gl.uniform1f(this.uLoc.uMaskRotation, (clip.mask.rotation * Math.PI) / 180);
     gl.uniform1f(this.uLoc.uMaskFeather, Math.max(clip.mask.feather, maskRound * 0.12));
     gl.uniform1i(this.uLoc.uMaskInverted, clip.mask.inverted ? 1 : 0);
 
@@ -1804,10 +1878,6 @@ void main() {
     if (bgCfg?.mode === 'color' && bgCfg.color) {
       const c = hexToRgbNorm(bgCfg.color);
       gl.clearColor(c[0], c[1], c[2], 1);
-    } else if (bgCfg?.mode === 'gradient' && bgCfg.gradient?.[0]) {
-      const c0 = hexToRgbNorm(bgCfg.gradient[0]);
-      const c1 = hexToRgbNorm(bgCfg.gradient[1] || bgCfg.gradient[0]);
-      gl.clearColor((c0[0] + c1[0]) * 0.5, (c0[1] + c1[1]) * 0.5, (c0[2] + c1[2]) * 0.5, 1);
     } else {
       gl.clearColor(0.02, 0.025, 0.04, 1);
     }
@@ -1834,6 +1904,55 @@ void main() {
     const timeSec = playheadUs / 1_000_000;
 
     gl.bindVertexArray(this.vao);
+
+    // Real WebGL2 Canvas Background Passes (Gradient 2-stop shader OR 2-pass Separable Gaussian Blur of main active media)
+    if (bgCfg?.mode === 'gradient' && bgCfg.gradient?.[0]) {
+      const c0 = hexToRgbNorm(bgCfg.gradient[0]);
+      const c1 = hexToRgbNorm(bgCfg.gradient[1] || bgCfg.gradient[0]);
+      gl.disable(gl.BLEND);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(this.bgProgram);
+      gl.uniform1i(this.bgLoc.uBgMode, 1);
+      gl.uniform3f(this.bgLoc.uColorA, c0[0], c0[1], c0[2]);
+      gl.uniform3f(this.bgLoc.uColorB, c1[0], c1[1], c1[2]);
+      gl.uniform2f(this.bgLoc.uResolution, w, h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.enable(gl.BLEND);
+    } else if (bgCfg?.mode === 'blur' && activeVisualClips.length > 0) {
+      const bgClip = activeVisualClips[0]!;
+      const bgEl = bgClip.assetId ? (mediaElements.get(bgClip.id) ?? mediaElements.get(bgClip.assetId)) : undefined;
+      const srcW = bgEl ? (bgEl instanceof HTMLVideoElement ? bgEl.videoWidth : bgEl.naturalWidth) : 0;
+      const srcH = bgEl ? (bgEl instanceof HTMLVideoElement ? bgEl.videoHeight : bgEl.naturalHeight) : 0;
+      if (bgEl && srcW > 0 && srcH > 0) {
+        const srcTex = this.getOrUpdateTexture(bgClip.id, bgEl, options?.forceUpload);
+        const blurAmt = typeof bgCfg.blurAmount === 'number' ? bgCfg.blurAmount : 0.75;
+        gl.disable(gl.BLEND);
+        gl.useProgram(this.bgProgram);
+        gl.uniform2f(this.bgLoc.uResolution, w, h);
+        gl.uniform2f(this.bgLoc.uSrcResolution, srcW, srcH);
+        gl.uniform1f(this.bgLoc.uBlurAmount, blurAmt);
+
+        // Pass 1: Aspect-cover + Horizontal Gaussian blur into fxFboA
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fxFboA);
+        gl.viewport(0, 0, w, h);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcTex);
+        gl.uniform1i(this.bgLoc.uTexture, 0);
+        gl.uniform1i(this.bgLoc.uBgMode, 2);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        // Pass 2: Vertical Gaussian blur + subtle vignette onto default framebuffer
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, w, h);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.fxTexA);
+        gl.uniform1i(this.bgLoc.uTexture, 0);
+        gl.uniform1i(this.bgLoc.uBgMode, 3);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.enable(gl.BLEND);
+      }
+    }
 
     const splitPx =
       options?.compareSplitX != null
@@ -2053,5 +2172,6 @@ void main() {
     gl.deleteProgram(this.program);
     gl.deleteProgram(this.vfxProgram);
     gl.deleteProgram(this.transitionProgram);
+    gl.deleteProgram(this.bgProgram);
   }
 }

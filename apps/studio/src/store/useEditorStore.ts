@@ -166,11 +166,11 @@ interface EditorState {
   uploadMediaFile: (file: File) => Promise<MediaAsset | null>;
   importMediaPath: (path: string) => Promise<void>;
   importCapCutDraftFile: (draftJson: unknown) => Promise<void>;
-  addAssetToTimeline: (asset: MediaAsset, targetTrackId?: string, atUs?: Microseconds) => Promise<void>;
+  addAssetToTimeline: (asset: MediaAsset, targetTrackId?: string, atUs?: Microseconds, pos?: { x?: number; y?: number }) => Promise<void>;
   addTextClip: (text?: string, karaokeEnabled?: boolean) => Promise<void>;
-  addTextPresetClip: (preset: TextPreset, textOverride?: string) => Promise<void>;
+  addTextPresetClip: (preset: TextPreset, textOverride?: string, pos?: { x?: number; y?: number }) => Promise<void>;
   applyKaraokeStyleAll: (preset: TextPreset) => Promise<void>;
-  addStickerClip: (preset: StickerPreset, atUs?: Microseconds) => Promise<void>;
+  addStickerClip: (preset: StickerPreset, atUs?: Microseconds, pos?: { x?: number; y?: number }) => Promise<void>;
   addEffectClip: (shaderId: string, name: string, customFragmentGlsl?: string) => Promise<void>;
   addAdjustmentLayerClip: (preset?: Partial<ColorGradeState>, name?: string) => Promise<void>;
   addVfxPreset: (vfx: VfxPreset, targetClipId?: string) => Promise<void>;
@@ -283,10 +283,10 @@ interface EditorState {
   saveCustomTemplate: (name: string, categoryLabel?: string) => Promise<void>;
   deleteCustomTemplate: (id: string) => Promise<void>;
   applyCustomTemplate: (rec: CustomTemplateRecord) => Promise<void>;
-  addStockMediaPreset: (presetId: string) => Promise<void>;
+  addStockMediaPreset: (presetId: string, pos?: { x?: number; y?: number }) => Promise<void>;
   loadDemoPack: () => Promise<void>;
   uploadVoiceoverBlob: (blob: Blob, ext?: string) => Promise<void>;
-  addTextTemplateClip: (preset: ComposedTextTemplate) => Promise<void>;
+  addTextTemplateClip: (preset: ComposedTextTemplate, pos?: { x?: number; y?: number }) => Promise<void>;
 }
 
 function clone<T>(obj: T): T {
@@ -705,18 +705,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  addAssetToTimeline: async (asset, targetTrackId, atUs) => {
+  addAssetToTimeline: async (asset, targetTrackId, atUs, pos) => {
     const p = get().project;
     if (!p) return;
     const next = clone(p);
     next.assets[asset.id] = asset;
     const scope = getActiveScopeMutable(next, get().nestedScopeId);
 
+    const hasExistingMainClips = Object.values(scope.clips).some((c) => {
+      const tr = scope.tracks.find((t) => t.id === c.trackId);
+      return Boolean(tr?.isMain);
+    });
+    const preferOverlay = Boolean(pos) && asset.kind !== 'audio' && hasExistingMainClips;
+
     const track =
       (targetTrackId && scope.tracks.find((t) => t.id === targetTrackId)) ||
       (asset.kind === 'audio'
         ? scope.tracks.find((t) => t.type === 'audio')
-        : scope.tracks.find((t) => t.isMain)) ||
+        : preferOverlay
+          ? scope.tracks.find((t) => t.type === 'overlay') ?? scope.tracks.find((t) => t.isMain)
+          : scope.tracks.find((t) => t.isMain)) ||
       scope.tracks[0];
 
     const trackClips = Object.values(scope.clips).filter((c) => c.trackId === track.id);
@@ -739,7 +747,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       sourceDurationUs: asset.durationUs,
       locked: false,
       disabled: false,
-      transform: createDefaultTransform(),
+      transform: {
+        ...createDefaultTransform(),
+        x: pos?.x ?? 0,
+        y: pos?.y ?? 0,
+        scaleX: preferOverlay ? 0.55 : 1,
+        scaleY: preferOverlay ? 0.55 : 1,
+      },
       colorGrade: createDefaultColorGrade(),
       chromaKey: createDefaultChromaKey(),
       mask: createDefaultMask(),
@@ -837,7 +851,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ selectedClipId: clip.id, selectedClipIds: [clip.id] });
   },
 
-  addTextPresetClip: async (preset, textOverride) => {
+  addTextPresetClip: async (preset, textOverride, pos) => {
     const p = get().project;
     if (!p) return;
     const next = clone(p);
@@ -868,7 +882,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       sourceDurationUs: durUs,
       locked: false,
       disabled: false,
-      transform: { ...createDefaultTransform(), y: preset.defaultY },
+      transform: { ...createDefaultTransform(), x: pos?.x ?? 0, y: pos?.y ?? preset.defaultY },
       colorGrade: createDefaultColorGrade(),
       chromaKey: createDefaultChromaKey(),
       mask: createDefaultMask(),
@@ -907,7 +921,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ statusMessage: `Đã đồng bộ kiểu Karaoke "${preset.name}" cho ${count} clip chữ!` });
   },
 
-  addStickerClip: async (preset, atUs) => {
+  addStickerClip: async (preset, atUs, pos) => {
     const p = get().project;
     if (!p) return;
     const next = clone(p);
@@ -929,7 +943,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       sourceDurationUs: preset.defaultDurationUs,
       locked: false,
       disabled: false,
-      transform: { ...createDefaultTransform(), y: preset.category === 'badge' ? -0.3 : 0.25 },
+      transform: {
+        ...createDefaultTransform(),
+        x: pos?.x ?? 0,
+        y: pos?.y ?? (preset.category === 'badge' ? -0.3 : 0.25),
+      },
       colorGrade: createDefaultColorGrade(),
       chromaKey: createDefaultChromaKey(),
       mask: createDefaultMask(),
@@ -3055,11 +3073,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     await get().commitProject(`Áp dụng mẫu riêng: ${rec.name}`, next);
     set({ statusMessage: `Đã áp dụng mẫu riêng "${rec.name}"!` });
   },
-  addStockMediaPreset: async (presetId) => {
+  addStockMediaPreset: async (presetId, pos) => {
     set({ busyTask: 'Đang nhập video Stock HD vào timeline...' });
     try {
       const { asset } = await engineApi.addStockMedia(presetId);
-      await get().addAssetToTimeline(asset);
+      await get().addAssetToTimeline(asset, undefined, pos ? playbackClock.getTimeUs() : undefined, pos);
       set({ statusMessage: `Đã chèn Stock HD "${asset.name}" vào timeline!` });
     } catch (err) {
       set({ errorMessage: `Lỗi chèn Stock Media: ${err instanceof Error ? err.message : String(err)}` });
@@ -3096,7 +3114,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ busyTask: null });
     }
   },
-  addTextTemplateClip: async (preset) => {
+  addTextTemplateClip: async (preset, pos) => {
     const p = get().project;
     if (!p) return;
     const next = clone(p);
@@ -3111,13 +3129,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       assetId: null,
       kind: 'text',
       name: preset.name,
-      timelineStartUs: get().playheadUs,
+      timelineStartUs: playbackClock.getTimeUs(),
       durationUs: dur,
       sourceStartUs: 0,
       sourceDurationUs: dur,
       locked: false,
       disabled: false,
-      transform: { ...createDefaultTransform(), y: preset.defaultY },
+      transform: { ...createDefaultTransform(), x: pos?.x ?? 0, y: pos?.y ?? preset.defaultY },
       colorGrade: createDefaultColorGrade(),
       chromaKey: createDefaultChromaKey(),
       mask: createDefaultMask(),

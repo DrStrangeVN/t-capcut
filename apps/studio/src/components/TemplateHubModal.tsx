@@ -12,9 +12,16 @@ import {
   X,
 } from 'lucide-react';
 import { US_PER_SEC } from '@t-capcut/schema';
-import { AUDIO_BY_ID, LUT_BY_ID, TEMPLATE_CATEGORIES, VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets';
+import {
+  AUDIO_BY_ID,
+  LUT_BY_ID,
+  SUB_TEMPLATES_CATALOG,
+  TEMPLATE_CATEGORIES,
+  VIDEO_TEMPLATES_CATALOG,
+} from '@t-capcut/presets';
 import { engineApi } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
+import { TemplateLivePreview } from './TemplateLivePreview';
 
 const RATIO_FILTERS = ['all', '9:16', '16:9', '1:1', '2.35:1'] as const;
 
@@ -123,13 +130,13 @@ export const TemplateHubModal: React.FC = () => {
           border: '1px solid var(--line2)',
         }}
       >
-        {/* Modal Header */}
+        {/* Modal Header — Minimal Specular Liquid Glass */}
         <div
           style={{
             flexShrink: 0,
             padding: '14px 20px',
-            background: 'linear-gradient(135deg, rgba(14,165,233,0.28), rgba(168,85,247,0.28))',
-            borderBottom: '1px solid var(--line2)',
+            backgroundColor: 'var(--side-bg)',
+            borderBottom: '1px solid var(--line)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -143,19 +150,22 @@ export const TemplateHubModal: React.FC = () => {
                 width: 34,
                 height: 34,
                 borderRadius: 10,
-                background: 'linear-gradient(135deg, #22d3ee, #a855f7)',
+                backgroundColor: 'var(--accent-s)',
+                border: '1px solid var(--accent)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#04111d',
+                color: 'var(--accent)',
               }}
             >
               <LayoutTemplate size={18} />
             </div>
             <div>
-              <div style={{ fontSize: 15.5, fontWeight: 800 }}>Kho Mẫu CapCut &amp; Universal Template Hub</div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                24 Mẫu dựng sẵn chuẩn CapCut · Nhập trực tiếp .capcut, draft_content.json, draft_info.json, .tcapcut-tpl
+              <div style={{ fontSize: 15.5, fontWeight: 750, color: 'var(--text)' }}>
+                Kho Mẫu CapCut &amp; Universal Template Hub
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                {VIDEO_TEMPLATES_CATALOG.length} Mẫu dựng sẵn · {SUB_TEMPLATES_CATALOG.length} khối chèn nhanh · Nhập trực tiếp .capcut, draft_content.json, .tcapcut-tpl
               </div>
             </div>
           </div>
@@ -165,13 +175,13 @@ export const TemplateHubModal: React.FC = () => {
               className={`glass-btn ${hubTab === 'builtin' ? 'glass-btn-active' : ''}`}
               onClick={() => setHubTab('builtin')}
             >
-              <Sparkles size={13} color="#22d3ee" /> Kho Mẫu CapCut (24+)
+              <Sparkles size={13} style={{ color: 'var(--accent)' }} /> Kho Mẫu ({VIDEO_TEMPLATES_CATALOG.length})
             </button>
             <button
               className={`glass-btn ${hubTab === 'external' ? 'glass-btn-active' : ''}`}
               onClick={() => setHubTab('external')}
             >
-              <FileJson size={13} color="#c084fc" /> Mẫu CapCut Ngoài &amp; Dự Án Mac
+              <FileJson size={13} style={{ color: 'var(--indigo)' }} /> Mẫu Ngoài &amp; Dự Án Mac
             </button>
             <button className="glass-btn" onClick={() => setTemplateHubOpen(false)} title="Đóng">
               <X size={15} />
@@ -255,20 +265,22 @@ export const TemplateHubModal: React.FC = () => {
                     }}
                   >
                     <div>
-                      <div
-                        style={{
-                          height: 108,
-                          background: tpl.previewGradient,
-                          padding: 10,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent: 'space-between',
-                          position: 'relative',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span className="mono" style={{ fontSize: 10, fontWeight: 700, background: 'rgba(0,0,0,0.6)', padding: '2px 7px', borderRadius: 6, color: '#fff' }}>
-                            {tpl.aspectRatio} · {totalSec}s
+                      <div style={{ position: 'relative', height: 118, overflow: 'hidden' }}>
+                        <TemplateLivePreview template={tpl} height={118} compact />
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: 7,
+                            left: 8,
+                            right: 8,
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', padding: '2px 7px', borderRadius: 6, color: '#fff' }}>
+                            {tpl.aspectRatio} · {totalSec}s · {tpl.bpm} BPM
                           </span>
                           <button
                             onClick={(e) => {
@@ -276,7 +288,8 @@ export const TemplateHubModal: React.FC = () => {
                               toggleFavoritePreset(tpl.id);
                             }}
                             style={{
-                              background: 'rgba(0,0,0,0.45)',
+                              pointerEvents: 'auto',
+                              background: 'rgba(0,0,0,0.58)',
                               border: 'none',
                               borderRadius: 6,
                               padding: 4,
@@ -288,15 +301,11 @@ export const TemplateHubModal: React.FC = () => {
                             <Star size={12} fill={isFav ? '#facc15' : 'none'} />
                           </button>
                         </div>
-
-                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                          <span className="mono" style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: 'var(--text)' }}>
+                        <div style={{ position: 'absolute', bottom: 14, left: 8, display: 'flex', gap: 4, pointerEvents: 'none' }}>
+                          <span className="mono" style={{ fontSize: 9, background: 'rgba(0,0,0,0.66)', padding: '1px 5px', borderRadius: 4, color: '#f8fafc' }}>
                             {tpl.slots.length} Clips
                           </span>
-                          <span className="mono" style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: 'var(--cyan)' }}>
-                            {tpl.bpm} BPM
-                          </span>
-                          <span style={{ fontSize: 9.5, background: 'rgba(0,0,0,0.58)', padding: '2px 6px', borderRadius: 5, color: 'var(--amber)' }}>
+                          <span style={{ fontSize: 9, background: 'rgba(0,0,0,0.66)', padding: '1px 5px', borderRadius: 4, color: '#fbbf24' }}>
                             {tpl.categoryLabel}
                           </span>
                         </div>

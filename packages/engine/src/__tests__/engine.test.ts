@@ -20,11 +20,14 @@ import {
   TCapCutEngineServer,
   applyChatCutPlan,
   buildChatCutPlan,
+  buildLlmRequestSpec,
   createDemoMediaSample,
   detectBeats,
   detectScenes,
   detectSilence,
   exportProject,
+  extractJsonObject,
+  extractLlmResponseText,
   extractWaveformPeaks,
   generateProxy,
   generateThumbnailStrip,
@@ -580,9 +583,146 @@ describe('@t-capcut/engine', () => {
       assert.equal(mcpListRes.status, 200);
       const mcpListJson = (await mcpListRes.json()) as { result: { tools: Array<{ name: string }> } };
       assert.equal(mcpListJson.result.tools.length, 36);
+
+      // Verify MCP mutations emit live 'project-updated' SSE event (matching api.ts subscribeStudioEvents)
+      const studioSseController = new AbortController();
+      const studioSseRes = await fetch(`${url}/api/events`, {
+        headers: authHeaders,
+        signal: studioSseController.signal,
+      });
+      assert.equal(studioSseRes.status, 200);
+      const studioSseReader = studioSseRes.body!.getReader();
+      const dec = new TextDecoder();
+      let studioSseBuf = '';
+      const readUntil = async (needle: string, timeoutMs = 4000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!studioSseBuf.includes(needle) && Date.now() < deadline) {
+          const remaining = Math.max(10, deadline - Date.now());
+          const chunk = await Promise.race([
+            studioSseReader.read(),
+            new Promise<{ value: undefined; done: true }>((resolve) =>
+              setTimeout(() => resolve({ value: undefined, done: true }), remaining)
+            ),
+          ]);
+          if (chunk.done) break;
+          studioSseBuf += dec.decode(chunk.value, { stream: true });
+        }
+        return studioSseBuf.includes(needle);
+      };
+      try {
+        assert.equal(await readUntil('event: connected'), true);
+        const mcpMarkerRes = await fetch(`${url}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 99,
+            method: 'tools/call',
+            params: { name: 'tcapcut_add_marker', arguments: { projectId: project.id, timeSec: 1.5, label: 'SSE Sync Check' } },
+          }),
+        });
+        assert.equal(mcpMarkerRes.status, 200);
+        assert.equal(
+          await readUntil('event: project-updated'),
+          true,
+          'MCP tool mutation must broadcast event: project-updated'
+        );
+      } finally {
+        studioSseController.abort();
+        await studioSseReader.cancel().catch(() => {});
+      }
     } finally {
       await server.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports Anthropic Claude LLM provider in T-ChatCut with markdown JSON parsing and graceful fallbacks', async () => {
+    const specDefault = buildLlmRequestSpec(
+      { provider: 'claude', apiKey: 'sk-ant-test-key' },
+      'sys prompt',
+      'user prompt'
+    );
+    assert.ok(specDefault);
+    assert.equal(specDefault.url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(specDefault.headers['x-api-key'], 'sk-ant-test-key');
+    assert.equal(specDefault.headers['anthropic-version'], '2023-06-01');
+    assert.equal(specDefault.body.model, 'claude-3-5-sonnet-latest');
+    assert.equal(specDefault.body.system, 'sys prompt');
+
+    const specCustom = buildLlmRequestSpec(
+      { provider: 'claude', apiKey: 'sk-ant-test', endpoint: 'https://proxy.local/v1/', model: 'claude-3-7-sonnet-latest' },
+      'sys',
+      'usr'
+    );
+    assert.equal(specCustom?.url, 'https://proxy.local/v1/messages');
+    assert.equal(specCustom?.body.model, 'claude-3-7-sonnet-latest');
+
+    // Missing API key returns null cleanly so planner falls back deterministically
+    assert.equal(buildLlmRequestSpec({ provider: 'claude', apiKey: '' }, 'sys', 'usr'), null);
+
+    // Response text + fenced JSON extraction
+    const multiBlock = extractLlmResponseText('claude', {
+      content: [
+        { type: 'thinking', text: 'ignored' },
+        { type: 'text', text: 'Here is the plan:\n```json\n{"summary":"Claude OK","ops":[{"op":"set_aspect","description":"9:16","payload":{"aspectRatio":"9:16"}}]}\n```' },
+      ],
+    });
+    const parsedJson = JSON.parse(extractJsonObject(multiBlock)) as { summary: string; ops: Array<{ op: string }> };
+    assert.equal(parsedJson.summary, 'Claude OK');
+    assert.equal(parsedJson.ops[0]?.op, 'set_aspect');
+
+    // Full buildChatCutPlan with mocked Claude HTTP response
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-claude-'));
+    try {
+      const db = new ProjectDatabase(path.join(tmpDir, 'test.sqlite'));
+      const proj = db.createProject('proj_claude', 'Claude Test');
+      let capturedUrl = '';
+      let capturedApiKey = '';
+      const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(input);
+        capturedApiKey = (init?.headers as Record<string, string>)?.['x-api-key'] ?? '';
+        return new Response(
+          JSON.stringify({
+            content: [
+              {
+                type: 'text',
+                text: '```json\n{"summary":"Claude Director Plan","ops":[{"op":"set_aspect","description":"Đổi 9:16","payload":{"aspectRatio":"9:16"}},{"op":"invalid_op","description":"skip me"}]}\n```',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const plan = await buildChatCutPlan(proj, 'làm video tiktok', tmpDir, tmpDir, {
+        llmConfig: { provider: 'claude', apiKey: 'sk-ant-mock', model: 'claude-3-5-sonnet-latest' },
+        fetchImpl: mockFetch,
+      });
+      assert.equal(capturedUrl, 'https://api.anthropic.com/v1/messages');
+      assert.equal(capturedApiKey, 'sk-ant-mock');
+      assert.equal(plan.summary, 'Claude Director Plan');
+      assert.equal(plan.ops.length, 1);
+      assert.equal(plan.ops[0]?.op, 'set_aspect');
+
+      // HTTP 500 error falls back smoothly to offline deterministic planner without throwing
+      const errorFetch = (async () => new Response('upstream error', { status: 500 })) as typeof fetch;
+      const fallbackPlan = await buildChatCutPlan(proj, 'chuyển khung hình 9:16 cho tiktok', tmpDir, tmpDir, {
+        llmConfig: { provider: 'claude', apiKey: 'sk-ant-mock' },
+        fetchImpl: errorFetch,
+      });
+      assert.ok(fallbackPlan.ops.some((o) => o.op === 'set_aspect'));
+      db.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces strict TypeScript with zero @ts-nocheck directives in mcp-core.ts and server.ts', () => {
+    const srcDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../src');
+    for (const file of ['mcp-core.ts', 'server.ts']) {
+      const content = fs.readFileSync(path.join(srcDir, file), 'utf8');
+      assert.equal(content.includes('@ts-nocheck'), false, `${file} must not contain @ts-nocheck`);
     }
   });
 });

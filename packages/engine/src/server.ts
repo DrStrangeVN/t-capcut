@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -7,19 +6,46 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { US_PER_SEC, buildTemplatePackageFromProject, exportSubtitlesToASS, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, importFromCapCutDraftDetailed, importFromFCPXML, importFromOTIO, parseCubeLUT, parseSRT, } from '@t-capcut/schema';
+import type { AddressInfo } from 'node:net';
+import {
+  US_PER_SEC,
+  buildTemplatePackageFromProject,
+  exportSubtitlesToASS,
+  exportSubtitlesToSRT,
+  exportSubtitlesToVTT,
+  exportToCapCutDraft,
+  exportToFCPXML,
+  exportToOTIO,
+  importFromCapCutDraftDetailed,
+  importFromFCPXML,
+  importFromOTIO,
+  parseCubeLUT,
+  parseSRT,
+  type CustomTemplateRecord,
+  type MediaAsset,
+  type Project,
+} from '@t-capcut/schema';
 import { AUDIO_BY_ID, DEMO_SCENES_CATALOG, LUT_BY_ID, STOCK_BY_ID, STOCK_MEDIA_CATALOG, TEMPLATE_BY_ID, applyBrandKitToProject, applyVideoTemplateToProject } from '@t-capcut/presets';
 import { detectBeats, detectScenes, detectSilence, detectViralHighlights, downloadWhisperModel, findFillerWordSpans, generateLocalTtsVoiceover, getAiCapabilities, listSystemFonts, runAppleVisionFaceTrack, runAppleVisionMatting, runAppleVisionObjectMatting, scanLocalCapCutDrafts, separateAudioStems, smartRemixAudio, stabilizeVideoFfmpeg, transcribeMedia, upscaleVideoFfmpeg, } from './ai.js';
 import { createZipBuffer, unzipBufferToMap } from './zip.js';
 import { applyChatCutPlan, buildChatCutPlan } from './chatcut.js';
 import { ProjectDatabase } from './db.js';
-import { exportAnimatedGifOrWebp, exportCoverFrame, exportProject, prerenderSegment, startWysiwygPipeExport, } from './exporter.js';
-import { MCP_TOOLS_V2, TCapCutMcpCore } from './mcp-core.js';
+import {
+  exportAnimatedGifOrWebp,
+  exportCoverFrame,
+  exportProject,
+  prerenderSegment,
+  startWysiwygPipeExport,
+  type ExportOptions,
+  type ExportProgressEvent,
+  type ExportResult,
+} from './exporter.js';
+import { MCP_TOOLS_V2, TCapCutMcpCore, type McpJsonRpcRequest } from './mcp-core.js';
 import { createDemoMediaSample, extractWaveformPeaks, generateProxy, generateThumbnailStrip, probeMedia, } from './media.js';
 import { auditTimelineRetention } from './retention-audit.js';
 import { buildScriptToVideoProject } from './script-director.js';
 const execFileAsync = promisify(execFile);
-const MIME_MAP = {
+const MIME_MAP: Record<string, string> = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'application/javascript; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
@@ -37,7 +63,7 @@ const MIME_MAP = {
     '.cube': 'text/plain; charset=utf-8',
 };
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-function corsHeadersFor(req) {
+function corsHeadersFor(req: http.IncomingMessage): Record<string, string> {
     const origin = req.headers.origin;
     if (origin && LOCAL_ORIGIN_RE.test(origin)) {
         return {
@@ -49,22 +75,23 @@ function corsHeadersFor(req) {
     }
     return {};
 }
-async function readJsonBody(req) {
-    const chunks = [];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readJsonBody<T = Record<string, any>>(req: http.IncomingMessage): Promise<T> {
+    const chunks: Buffer[] = [];
     for await (const chunk of req) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     const text = Buffer.concat(chunks).toString('utf8');
-    return (text ? JSON.parse(text) : {});
+    return (text ? JSON.parse(text) : {}) as T;
 }
-async function readRawBuffer(req) {
-    const chunks = [];
+async function readRawBuffer(req: http.IncomingMessage): Promise<Buffer> {
+    const chunks: Buffer[] = [];
     for await (const chunk of req) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     return Buffer.concat(chunks);
 }
-function sendJson(req, res, status, payload) {
+function sendJson(req: http.IncomingMessage, res: http.ServerResponse, status: number, payload: unknown): void {
     const body = JSON.stringify(payload);
     res.writeHead(status, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -72,7 +99,7 @@ function sendJson(req, res, status, payload) {
     });
     res.end(body);
 }
-function serveMediaWithRange(req, res, filePath) {
+function serveMediaWithRange(req: http.IncomingMessage, res: http.ServerResponse, filePath: string): void {
     if (!fs.existsSync(filePath)) {
         sendJson(req, res, 404, { error: 'File not found' });
         return;
@@ -115,25 +142,38 @@ export interface EnginePaths {
   studioDistDir?: string;
   presetsAssetsDir?: string;
 }
+type StudioEventListener = (event: string, data: unknown) => void;
+type ExportJobListener = (event: string, data: unknown) => void;
+interface ExportJobRecord {
+    id: string;
+    status: 'running' | 'done' | 'error' | 'cancelled';
+    progress: ExportProgressEvent;
+    abortController: AbortController;
+    listeners: Set<ExportJobListener>;
+    pipeSession?: ReturnType<typeof startWysiwygPipeExport>;
+    result?: ExportResult;
+    error?: string;
+}
+
 export class TCapCutEngineServer {
-    db;
-    paths;
-    cacheDir;
-    mediaDir;
-    exportsDir;
-    modelsDir;
-    lutsDir;
-    tempDir;
-    presetsAssetsDir;
-    sessionToken;
-    mcpCore;
-    mcpBearerToken;
+    db: ProjectDatabase;
+    paths: EnginePaths;
+    cacheDir: string;
+    mediaDir: string;
+    exportsDir: string;
+    modelsDir: string;
+    lutsDir: string;
+    tempDir: string;
+    presetsAssetsDir: string;
+    sessionToken: string;
+    mcpCore: TCapCutMcpCore;
+    mcpBearerToken: string;
     mcpRequireAuth = false;
     activePort = 47890;
-    studioEventListeners = new Set();
-    registeredAssets = new Map();
-    exportJobs = new Map();
-    server = null;
+    studioEventListeners: Set<StudioEventListener> = new Set();
+    registeredAssets: Map<string, MediaAsset> = new Map();
+    exportJobs: Map<string, ExportJobRecord> = new Map();
+    server: http.Server | null = null;
     constructor(paths: EnginePaths, sessionToken?: string) {
         this.paths = paths;
         this.sessionToken =
@@ -151,8 +191,8 @@ export class TCapCutEngineServer {
             process.env.TCAPCUT_PRESETS_ASSETS,
             path.join(paths.projectRoot, 'packages', 'presets', 'assets'),
             path.join(paths.projectRoot, 'presets-assets'),
-        ].filter((x) => Boolean(x));
-        this.presetsAssetsDir = assetCandidates.find((d) => fs.existsSync(d)) ?? assetCandidates[0];
+        ].filter((x): x is string => Boolean(x));
+        this.presetsAssetsDir = assetCandidates.find((d) => fs.existsSync(d)) ?? assetCandidates[0] ?? path.join(paths.projectRoot, 'packages', 'presets', 'assets');
         [this.cacheDir, this.mediaDir, this.exportsDir, this.modelsDir, this.lutsDir, this.tempDir].forEach((d) => fs.mkdirSync(d, { recursive: true }));
         this.db = new ProjectDatabase(path.join(paths.dataDir, 'tcapcut.sqlite'));
         if (this.db.listProjects().length === 0) {
@@ -168,7 +208,7 @@ export class TCapCutEngineServer {
             },
             onProjectMutated: (projectId, project, label, source) => {
                 Object.values(project.assets).forEach((a) => this.registeredAssets.set(a.id, a));
-                this.broadcastStudioEvent('project_updated', {
+                this.broadcastStudioEvent('project-updated', {
                     projectId,
                     project,
                     history: this.db.getHistory(projectId),
@@ -179,7 +219,7 @@ export class TCapCutEngineServer {
             },
         });
     }
-    broadcastStudioEvent(event, data) {
+    broadcastStudioEvent(event: string, data: unknown): void {
         for (const listener of this.studioEventListeners) {
             try {
                 listener(event, data);
@@ -189,9 +229,9 @@ export class TCapCutEngineServer {
             }
         }
     }
-    writeRuntimeDiscoveryFile(port) {
+    writeRuntimeDiscoveryFile(port: number): void {
         const payload = JSON.stringify({
-            version: '6.0.0',
+            version: '7.0.0',
             port,
             url: `http://127.0.0.1:${port}`,
             mcpUrl: `http://127.0.0.1:${port}/mcp`,
@@ -207,11 +247,11 @@ export class TCapCutEngineServer {
             // non-fatal
         }
     }
-    removeRuntimeDiscoveryFile() {
+    removeRuntimeDiscoveryFile(): void {
         for (const f of [path.join(this.paths.dataDir, 'runtime.json'), path.join(os.homedir(), '.tcapcut-runtime.json')]) {
             try {
                 if (fs.existsSync(f)) {
-                    const parsed = JSON.parse(fs.readFileSync(f, 'utf8'));
+                    const parsed = JSON.parse(fs.readFileSync(f, 'utf8')) as { pid?: number };
                     if (parsed.pid === process.pid)
                         fs.unlinkSync(f);
                 }
@@ -221,12 +261,12 @@ export class TCapCutEngineServer {
             }
         }
     }
-    isAuthorized(req, reqUrl) {
+    isAuthorized(req: http.IncomingMessage, reqUrl: URL): boolean {
         const headerToken = req.headers['x-tcapcut-token'];
         const queryToken = reqUrl.searchParams.get('token');
         return headerToken === this.sessionToken || queryToken === this.sessionToken;
     }
-    resolveAssetVariantPath(assetId, variant) {
+    resolveAssetVariantPath(assetId: string, variant: string): string | null {
         const asset = this.registeredAssets.get(assetId) ?? this.db.findAssetById(assetId);
         if (!asset)
             return null;
@@ -241,8 +281,8 @@ export class TCapCutEngineServer {
             return asset.waveformPath;
         return asset.sourcePath;
     }
-    isAllowedStreamPath(candidatePath) {
-        let realTarget;
+    isAllowedStreamPath(candidatePath: string): boolean {
+        let realTarget: string;
         try {
             realTarget = fs.realpathSync(candidatePath);
         }
@@ -274,7 +314,7 @@ export class TCapCutEngineServer {
                 asset.mattingMaskPath,
                 asset.thumbnailStripPath,
                 asset.waveformPath,
-            ].filter((p) => Boolean(p));
+            ].filter((p): p is string => Boolean(p));
             for (const p of paths) {
                 try {
                     if (fs.realpathSync(p) === realTarget)
@@ -304,12 +344,12 @@ export class TCapCutEngineServer {
         }
         return false;
     }
-    async start(port = 47890) {
+    async start(port = 47890): Promise<{ port: number; url: string }> {
         if (this.server) {
-            const addr = this.server.address();
+            const addr = this.server.address() as AddressInfo;
             return { port: addr.port, url: `http://127.0.0.1:${addr.port}` };
         }
-        this.server = http.createServer(async (req, res) => {
+        const srv = http.createServer(async (req, res) => {
             if (req.method === 'OPTIONS') {
                 res.writeHead(204, corsHeadersFor(req));
                 res.end();
@@ -323,27 +363,28 @@ export class TCapCutEngineServer {
                 sendJson(req, res, 500, { error: message });
             }
         });
-        await new Promise((resolve, reject) => {
-            const onErr = (err) => {
+        this.server = srv;
+        await new Promise<void>((resolve, reject) => {
+            const onErr = (err: NodeJS.ErrnoException) => {
                 if (err.code === 'EADDRINUSE' && port !== 0) {
-                    this.server.off('error', onErr);
-                    this.server.listen(0, '127.0.0.1', () => resolve());
+                    srv.off('error', onErr);
+                    srv.listen(0, '127.0.0.1', () => resolve());
                 }
                 else {
                     reject(err);
                 }
             };
-            this.server.once('error', onErr);
-            this.server.listen(port, '127.0.0.1', () => {
-                this.server.off('error', onErr);
+            srv.once('error', onErr);
+            srv.listen(port, '127.0.0.1', () => {
+                srv.off('error', onErr);
                 resolve();
             });
         });
-        const boundAddr = this.server.address();
+        const boundAddr = srv.address() as AddressInfo;
         this.activePort = boundAddr.port;
         this.writeRuntimeDiscoveryFile(this.activePort);
         // High-speed Binary WebSocket Pipe for Exact WYSIWYG Export (/ws/export/:jobId?token=...)
-        this.server.on('upgrade', (req, socket) => {
+        srv.on('upgrade', (req, socket) => {
             const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
             const wsMatch = reqUrl.pathname.match(/^\/ws\/export\/([^/]+)$/);
             if (!wsMatch || !this.isAuthorized(req, reqUrl)) {
@@ -363,9 +404,9 @@ export class TCapCutEngineServer {
                 .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
                 .digest('base64');
             socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-            let buf = Buffer.alloc(0);
+            let buf: Buffer = Buffer.alloc(0);
             let processing = false;
-            const sendAck = (text) => {
+            const sendAck = (text: string) => {
                 const p = Buffer.from(text, 'utf8');
                 const hdr = p.length < 126 ? Buffer.from([0x81, p.length]) : Buffer.from([0x81, 126, (p.length >> 8) & 0xff, p.length & 0xff]);
                 socket.write(Buffer.concat([hdr, p]));
@@ -421,15 +462,15 @@ export class TCapCutEngineServer {
                     processing = false;
                 }
             };
-            socket.on('data', (chunk) => {
+            socket.on('data', (chunk: Buffer) => {
                 buf = Buffer.concat([buf, chunk]);
                 void drainFrames();
             });
         });
-        const addr = this.server.address();
+        const addr = srv.address() as AddressInfo;
         return { port: addr.port, url: `http://127.0.0.1:${addr.port}` };
     }
-    async stop() {
+    async stop(): Promise<void> {
         for (const job of this.exportJobs.values()) {
             if (job.status === 'running') {
                 job.abortController.abort();
@@ -438,17 +479,18 @@ export class TCapCutEngineServer {
         }
         this.removeRuntimeDiscoveryFile();
         if (this.server) {
-            await new Promise((resolve) => this.server.close(() => resolve()));
+            const srv = this.server;
+            await new Promise<void>((resolve) => srv.close(() => resolve()));
             this.server = null;
         }
         this.db.close();
     }
-    emitJobEvent(job, event, data) {
+    emitJobEvent(job: ExportJobRecord, event: string, data: unknown): void {
         for (const listener of job.listeners) {
             listener(event, data);
         }
     }
-    async handleRequest(req, res) {
+    async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
         const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
         const pathname = reqUrl.pathname;
         // Public lightweight health check (redacts raw disk paths unless authorized)
@@ -512,8 +554,8 @@ export class TCapCutEngineServer {
             }
             if (req.method === 'POST') {
                 const clientLabel = String(req.headers['x-mcp-client'] || req.headers['user-agent'] || 'http-ai-client').slice(0, 48);
-                const body = await readJsonBody(req);
-                const handleOne = async (rpcReq) => {
+                const body = await readJsonBody<McpJsonRpcRequest | McpJsonRpcRequest[]>(req);
+                const handleOne = async (rpcReq: McpJsonRpcRequest) => {
                     if (rpcReq.id === undefined && rpcReq.method?.startsWith('notifications/')) {
                         await this.mcpCore.handleRpc(rpcReq, clientLabel);
                         return null;
@@ -563,7 +605,7 @@ export class TCapCutEngineServer {
                 ...corsHeadersFor(req),
             });
             res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, port: this.activePort, mcpUrl: `http://127.0.0.1:${this.activePort}/mcp` })}\n\n`);
-            const listener = (ev, data) => {
+            const listener: StudioEventListener = (ev, data) => {
                 res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
             };
             this.studioEventListeners.add(listener);
@@ -935,7 +977,7 @@ export class TCapCutEngineServer {
             }
             const stat = fs.statSync(audioPath);
             const assetId = `preset_${preset.id}`;
-            const asset = {
+            const asset: MediaAsset = {
                 id: assetId,
                 name: preset.name,
                 kind: 'audio',
@@ -1223,7 +1265,7 @@ export class TCapCutEngineServer {
             const outPath = body.options.outputPath || path.join(this.exportsDir, `${safeTitle}_${Date.now()}.${ext}`);
             const jobId = `exp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             const abortController = new AbortController();
-            const job = {
+            const job: ExportJobRecord = {
                 id: jobId,
                 status: 'running',
                 progress: { percent: 0, outTimeUs: 0, fps: 0, speed: '0x', totalSizeBytes: 0 },
@@ -1231,7 +1273,7 @@ export class TCapCutEngineServer {
                 listeners: new Set(),
             };
             this.exportJobs.set(jobId, job);
-            const fullOpts = {
+            const fullOpts: ExportOptions = {
                 mode,
                 codec: body.options.codec ?? 'h264',
                 width: body.options.width ?? project.settings.width,
@@ -1248,7 +1290,7 @@ export class TCapCutEngineServer {
                 modelsDir: this.modelsDir,
                 outputPath: outPath,
                 abortSignal: abortController.signal,
-                onProgress: (ev) => {
+                onProgress: (ev: ExportProgressEvent) => {
                     job.progress = ev;
                     this.emitJobEvent(job, 'progress', ev);
                 },
@@ -1311,7 +1353,7 @@ export class TCapCutEngineServer {
                 'Connection': 'keep-alive',
                 ...corsHeadersFor(req),
             });
-            const sendSse = (event, data) => {
+            const sendSse = (event: string, data: unknown) => {
                 res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
             };
             sendSse('progress', job.progress);
@@ -1325,7 +1367,7 @@ export class TCapCutEngineServer {
                 res.end();
                 return;
             }
-            const listener = (event, data) => {
+            const listener: ExportJobListener = (event, data) => {
                 sendSse(event, data);
                 if (event === 'done' || event === 'error' || event === 'cancelled') {
                     job.listeners.delete(listener);
@@ -1451,7 +1493,7 @@ export class TCapCutEngineServer {
                 return sendJson(req, res, 403, { error: 'Forbidden: CapCut draft path must be a .json file inside your home directory' });
             }
             const draftDir = path.dirname(realDraft);
-            const pathResolver = (orig) => {
+            const pathResolver = (orig: string): string | null => {
                 if (!orig)
                     return null;
                 if (fs.existsSync(orig))
@@ -1477,8 +1519,8 @@ export class TCapCutEngineServer {
             const body = await readJsonBody(req);
             const buf = Buffer.from(body.contentBase64, 'base64');
             const ext = path.extname(body.filename).toLowerCase();
-            let importedProject;
-            let report;
+            let importedProject: Project;
+            let report: unknown;
             if (ext === '.fcpxml' || ext === '.xml') {
                 importedProject = importFromFCPXML(buf.toString('utf8'));
             }
@@ -1492,7 +1534,7 @@ export class TCapCutEngineServer {
                 const lottieEntry = Array.from(files.entries()).find(([k]) => k.endsWith('.json'))?.[1];
                 // Extract any bundled media/audio assets inside the template package safely into dataDir
                 const MEDIA_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.mp3', '.m4a', '.wav', '.aac', '.png', '.jpg', '.jpeg', '.webp']);
-                const extractedMap = new Map();
+                const extractedMap = new Map<string, string>();
                 const importDir = path.join(this.paths.dataDir, 'imported-templates', `imp_${Date.now()}`);
                 for (const [entryName, entryBuf] of files.entries()) {
                     const entryExt = path.extname(entryName).toLowerCase();
@@ -1510,7 +1552,7 @@ export class TCapCutEngineServer {
                     extractedMap.set(safeRel.toLowerCase(), outFile);
                     extractedMap.set(base.toLowerCase(), outFile);
                 }
-                const zipResolver = (orig) => {
+                const zipResolver = (orig: string): string | null => {
                     if (!orig)
                         return null;
                     const norm = orig.replace(/\\/g, '/').toLowerCase();
@@ -1572,7 +1614,7 @@ export class TCapCutEngineServer {
             if (!project)
                 return sendJson(req, res, 404, { error: 'Project not found' });
             const pkg = buildTemplatePackageFromProject(project, body.templateName);
-            const entries = [
+            const entries: Array<{ name: string; data: string | Buffer }> = [
                 { name: 'manifest.json', data: JSON.stringify(pkg, null, 2) },
             ];
             Object.values(project.luts ?? {}).forEach((lut) => {
@@ -1596,7 +1638,7 @@ export class TCapCutEngineServer {
                 return sendJson(req, res, 404, { error: 'Project not found' });
             const allClips = Object.values(project.clips);
             const durationUs = allClips.reduce((m, c) => Math.max(m, c.timelineStartUs + c.durationUs), 0);
-            const rec = {
+            const rec: CustomTemplateRecord = {
                 id: `mytpl_${Date.now()}`,
                 name: body.name?.trim() || `${project.name} (Mẫu)`,
                 categoryLabel: body.categoryLabel?.trim() || 'Mẫu Của Tôi',
@@ -1604,7 +1646,7 @@ export class TCapCutEngineServer {
                 durationUs,
                 clipCount: allClips.length,
                 previewGradient: body.previewGradient || 'linear-gradient(135deg, #06b6d4, #6366f1)',
-                project: JSON.parse(JSON.stringify(project)),
+                project: JSON.parse(JSON.stringify(project)) as Project,
                 createdAt: Date.now(),
             };
             this.db.saveCustomTemplate(rec);
@@ -1704,8 +1746,10 @@ export class TCapCutEngineServer {
                 existing = this.db.createProject(pid, body.projectName?.trim() || 'AI Script Video');
             }
             const brandKit = body.brandKitId ? this.db.getBrandKit(body.brandKitId) : null;
-            const userMediaAssets = Array.isArray(body.mediaAssetIds)
-                ? body.mediaAssetIds.map((id) => existing.assets[id] ?? this.registeredAssets.get(id)).filter(Boolean)
+            const userMediaAssets: MediaAsset[] = Array.isArray(body.mediaAssetIds)
+                ? (body.mediaAssetIds as string[])
+                    .map((id: string) => existing.assets[id] ?? this.registeredAssets.get(id))
+                    .filter((a): a is MediaAsset => Boolean(a))
                 : [];
             const built = await buildScriptToVideoProject({
                 projectId: existing.id,
@@ -1737,9 +1781,9 @@ export class TCapCutEngineServer {
             if (!base) {
                 base = this.db.createProject(pid, body.projectName?.trim() || tpl.name);
             }
-            const slotAssets = [];
+            const slotAssets: MediaAsset[] = [];
             if (Array.isArray(body.assetIds)) {
-                for (const aid of body.assetIds) {
+                for (const aid of body.assetIds as string[]) {
                     const found = base.assets[aid] ?? this.registeredAssets.get(aid) ?? this.db.findAssetById(aid);
                     if (found) slotAssets.push(found);
                 }
@@ -1749,7 +1793,7 @@ export class TCapCutEngineServer {
                     const fp = path.join(this.presetsAssetsDir, 'demo', demo.filename);
                     if (fs.existsSync(fp)) {
                         const stat = fs.statSync(fp);
-                        const asset = {
+                        const asset: MediaAsset = {
                             id: `demo_qc_${demo.id}`,
                             name: demo.name,
                             kind: 'video',
@@ -1768,7 +1812,7 @@ export class TCapCutEngineServer {
                     }
                 }
             }
-            let musicAsset = null;
+            let musicAsset: MediaAsset | null = null;
             const musPreset = AUDIO_BY_ID[body.musicId || tpl.musicId];
             if (musPreset) {
                 const mp = path.join(this.presetsAssetsDir, 'audio', musPreset.filename);
@@ -1838,7 +1882,7 @@ export class TCapCutEngineServer {
                     }
                     const realTarget = fs.realpathSync(rawPath);
                     const allowedRoots = [os.homedir(), this.paths.dataDir, this.presetsAssetsDir, os.tmpdir()]
-                        .filter((r) => Boolean(r) && fs.existsSync(r))
+                        .filter((r): r is string => Boolean(r) && fs.existsSync(r))
                         .map((r) => fs.realpathSync(r));
                     const isAllowed = allowedRoots.some((root) => realTarget === root || realTarget.startsWith(root + path.sep));
                     if (!isAllowed || fs.statSync(realTarget).isDirectory()) {
@@ -1866,7 +1910,7 @@ export class TCapCutEngineServer {
                 const body = await readJsonBody(req);
                 const project = this.db.getProject(pid);
                 if (!project) return sendJson(req, res, 404, { error: 'Project not found' });
-                const next = JSON.parse(JSON.stringify(project));
+                const next = JSON.parse(JSON.stringify(project)) as Project;
                 let updated = 0;
                 for (const ed of Array.isArray(body.edits) ? body.edits : []) {
                     const c = next.clips[String(ed.clipId ?? '')];
@@ -1877,7 +1921,7 @@ export class TCapCutEngineServer {
                         if (c.text.karaokeEnabled || (Array.isArray(c.text.words) && c.text.words.length > 0)) {
                             const rawWords = ed.text.trim().split(/\s+/).filter(Boolean);
                             const stepUs = Math.floor(c.durationUs / Math.max(1, rawWords.length));
-                            c.text.words = rawWords.map((w, wi) => ({
+                            c.text.words = rawWords.map((w: string, wi: number) => ({
                                 text: w,
                                 startUs: c.timelineStartUs + wi * stepUs,
                                 endUs: c.timelineStartUs + Math.min(c.durationUs, (wi + 1) * stepUs),

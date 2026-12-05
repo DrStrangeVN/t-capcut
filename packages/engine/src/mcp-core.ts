@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
 import { ASPECT_RATIO_DIMENSIONS, US_PER_SEC, createDefaultAudioState, createDefaultChromaKey, createDefaultColorGrade, createDefaultMask, createDefaultSpeed, createDefaultTextStyle, createDefaultTransform, exportSubtitlesToASS, exportSubtitlesToSRT, exportSubtitlesToVTT, exportToCapCutDraft, exportToFCPXML, exportToOTIO, } from '@t-capcut/schema';
@@ -9,8 +8,21 @@ import { exportAnimatedGifOrWebp, exportCoverFrame, exportProject } from './expo
 import { extractWaveformPeaks, generateThumbnailStrip, probeMedia } from './media.js';
 import { auditTimelineRetention } from './retention-audit.js';
 import { buildScriptToVideoProject } from './script-director.js';
-import type { MediaAsset, Project } from "@t-capcut/schema";
-import type { ProjectDatabase } from "./db.js";
+import type {
+  AnimatableProperty,
+  AspectRatioPreset,
+  CanvasBackgroundConfig,
+  Clip,
+  MediaAsset,
+  Project,
+  ShaderEffectInstance,
+  StickerState,
+  TextStyleState,
+  TimelineMarker,
+} from '@t-capcut/schema';
+import type { AutoMontageStyle } from '@t-capcut/presets';
+import type { ChatCutLlmConfig } from './chatcut.js';
+import type { ProjectDatabase } from './db.js';
 
 export interface McpJsonRpcRequest {
   jsonrpc: "2.0";
@@ -658,7 +670,7 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
     },
 ];
 // Legacy v1 tool name aliases kept for 100% backwards compatibility
-const LEGACY_TOOL_ALIASES = {
+const LEGACY_TOOL_ALIASES: Record<string, string> = {
     list_projects: 'tcapcut_list_projects',
     get_timeline: 'tcapcut_get_timeline',
     import_media_to_timeline: 'tcapcut_import_media',
@@ -740,7 +752,7 @@ export const MCP_PROMPTS = [
         ],
     },
 ];
-function summarizeProjectMarkdown(project) {
+function summarizeProjectMarkdown(project: Project): string {
     const clips = Object.values(project.clips).sort((a, b) => a.timelineStartUs - b.timelineStartUs);
     const totalSec = clips.reduce((m, c) => Math.max(m, (c.timelineStartUs + c.durationUs) / US_PER_SEC), 0);
     const lines = [
@@ -756,7 +768,7 @@ function summarizeProjectMarkdown(project) {
         for (const c of tClips.slice(0, 30)) {
             const s = (c.timelineStartUs / US_PER_SEC).toFixed(2);
             const e = ((c.timelineStartUs + c.durationUs) / US_PER_SEC).toFixed(2);
-            const extra = [];
+            const extra: string[] = [];
             if (c.text?.text)
                 extra.push(`text="${c.text.text.slice(0, 32)}"`);
             if (c.colorGrade.lutId)
@@ -773,15 +785,15 @@ function summarizeProjectMarkdown(project) {
     return lines.join('\n');
 }
 export class TCapCutMcpCore {
-    opts;
-    logs = [];
-    cacheDir;
-    mediaDir;
-    exportsDir;
-    modelsDir;
-    lutsDir;
-    tempDir;
-    constructor(opts) {
+    opts: McpCoreOptions;
+    logs: McpCallLogEntry[] = [];
+    cacheDir: string;
+    mediaDir: string;
+    exportsDir: string;
+    modelsDir: string;
+    lutsDir: string;
+    tempDir: string;
+    constructor(opts: McpCoreOptions) {
         this.opts = opts;
         this.cacheDir = path.join(opts.dataDir, 'cache');
         this.mediaDir = path.join(opts.dataDir, 'media');
@@ -790,20 +802,20 @@ export class TCapCutMcpCore {
         this.lutsDir = path.join(opts.dataDir, 'luts');
         this.tempDir = path.join(opts.dataDir, 'tmp');
     }
-    getLogs(limit = 60) {
+    getLogs(limit = 60): McpCallLogEntry[] {
         return this.logs.slice(-limit).reverse();
     }
-    pushLog(entry) {
+    pushLog(entry: McpCallLogEntry): void {
         this.logs.push(entry);
         if (this.logs.length > 200)
             this.logs.splice(0, this.logs.length - 200);
     }
-    commitProject(projectId, label, next, client) {
+    commitProject(projectId: string, label: string, next: Project, client: string): Project {
         const saved = this.opts.db.applyProjectSnapshot(projectId, label, next);
         this.opts.onProjectMutated?.(projectId, saved, label, client);
         return saved;
     }
-    async registerMediaFile(filePath, assetIdPrefix, displayName) {
+    async registerMediaFile(filePath: string, assetIdPrefix: string, displayName?: string): Promise<MediaAsset> {
         const assetId = `${assetIdPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const asset = await probeMedia(filePath, assetId);
         if (displayName)
@@ -817,7 +829,7 @@ export class TCapCutMcpCore {
         this.opts.onAssetRegistered?.(asset);
         return asset;
     }
-    async handleRpc(req, clientLabel = 'mcp-client') {
+    async handleRpc(req: McpJsonRpcRequest, clientLabel = 'mcp-client'): Promise<unknown> {
         const t0 = Date.now();
         const method = req.method;
         if (method === 'initialize') {
@@ -870,14 +882,14 @@ export class TCapCutMcpCore {
         }
         if (method === 'prompts/get') {
             const name = String(req.params?.name ?? '');
-            const pArgs = (req.params?.arguments ?? {});
+            const pArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
             return this.getPrompt(name, pArgs);
         }
         if (method === 'tools/call') {
             const params = req.params ?? {};
             const rawName = String(params.name ?? '');
             const toolName = LEGACY_TOOL_ALIASES[rawName] ?? rawName;
-            const args = (params.arguments ?? {});
+            const args = (params.arguments ?? {}) as Record<string, unknown>;
             const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
             try {
                 const result = await this.callTool(toolName, args, clientLabel);
@@ -919,7 +931,7 @@ export class TCapCutMcpCore {
         }
         throw new Error(`Unsupported MCP method: ${method}`);
     }
-    readResource(uri) {
+    readResource(uri: string): unknown {
         if (uri === 'tcapcut://projects') {
             return { projects: this.opts.db.listProjects() };
         }
@@ -973,7 +985,7 @@ export class TCapCutMcpCore {
         }
         throw new Error(`Unknown MCP resource URI: ${uri}`);
     }
-    getPrompt(name, args) {
+    getPrompt(name: string, args: Record<string, unknown>): { description: string; messages: Array<{ role: string; content: { type: string; text: string } }> } {
         if (name === 'create_viral_tiktok') {
             const topic = args.topic || 'Sản phẩm hot 2026';
             const style = args.style || 'velocity';
@@ -1055,7 +1067,7 @@ export class TCapCutMcpCore {
         }
         throw new Error(`Unknown MCP prompt: ${name}`);
     }
-    requireProject(projectId) {
+    requireProject(projectId: unknown): Project {
         const id = String(projectId ?? '').trim();
         if (!id)
             throw new Error('Missing projectId. Call tcapcut_list_projects first to get valid project IDs.');
@@ -1064,7 +1076,7 @@ export class TCapCutMcpCore {
             throw new Error(`Project "${id}" not found. Call tcapcut_list_projects to list existing projects.`);
         return project;
     }
-    async callTool(name, args, client) {
+    async callTool(name: string, args: Record<string, unknown>, client: string): Promise<unknown> {
         if (name === 'tcapcut_list_projects') {
             const projects = this.opts.db.listProjects();
             if (args.response_format === 'markdown') {
@@ -1076,7 +1088,7 @@ export class TCapCutMcpCore {
             const id = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
             const project = this.opts.db.createProject(id, String(args.name || 'Dự án AI MCP'));
             if (typeof args.aspectRatio === 'string' && args.aspectRatio in ASPECT_RATIO_DIMENSIONS) {
-                const ar = args.aspectRatio;
+                const ar = args.aspectRatio as Exclude<AspectRatioPreset, 'custom'>;
                 project.settings.aspectRatio = ar;
                 project.settings.width = ASPECT_RATIO_DIMENSIONS[ar].width;
                 project.settings.height = ASPECT_RATIO_DIMENSIONS[ar].height;
@@ -1139,7 +1151,7 @@ export class TCapCutMcpCore {
         if (name === 'tcapcut_set_project_settings') {
             const project = this.requireProject(args.projectId);
             if (args.aspectRatio && String(args.aspectRatio) in ASPECT_RATIO_DIMENSIONS) {
-                const ar = String(args.aspectRatio);
+                const ar = String(args.aspectRatio) as Exclude<AspectRatioPreset, 'custom'>;
                 project.settings.aspectRatio = ar;
                 project.settings.width = ASPECT_RATIO_DIMENSIONS[ar].width;
                 project.settings.height = ASPECT_RATIO_DIMENSIONS[ar].height;
@@ -1149,7 +1161,7 @@ export class TCapCutMcpCore {
             if (typeof args.loudnessTargetLufs === 'number')
                 project.settings.loudnessTargetLufs = args.loudnessTargetLufs;
             if (args.canvasBackground && typeof args.canvasBackground === 'object') {
-                project.settings.canvasBackground = args.canvasBackground;
+                project.settings.canvasBackground = args.canvasBackground as CanvasBackgroundConfig;
             }
             const saved = this.commitProject(project.id, 'MCP Update Settings', project, client);
             return { ok: true, settings: saved.settings };
@@ -1160,7 +1172,7 @@ export class TCapCutMcpCore {
             const cat = String(args.category ?? '').toLowerCase().trim();
             const limit = Math.min(80, Math.max(1, Number(args.limit ?? 25)));
             const offset = Math.max(0, Number(args.offset ?? 0));
-            let rows = [];
+            let rows: Array<{ id: string; name: string; category?: string; desc?: string; extra?: Record<string, unknown> }> = [];
             if (catalog === 'vfx')
                 rows = VFX_CATALOG.map((v) => ({ id: v.id, name: v.name, category: v.category, desc: v.desc }));
             else if (catalog === 'body_fx')
@@ -1461,9 +1473,9 @@ export class TCapCutMcpCore {
                     iconType: preset.iconType,
                     lottieJson: preset.lottieJson ?? null,
                     lottieDurationSec: preset.lottieDurationSec,
-                    animationIn: args.animationIn ?? 'pop',
-                    animationOut: args.animationOut ?? 'fade',
-                    animationLoop: args.animationLoop ?? 'none',
+                    animationIn: (args.animationIn as StickerState['animationIn']) ?? 'pop',
+                    animationOut: (args.animationOut as StickerState['animationOut']) ?? 'fade',
+                    animationLoop: (args.animationLoop as StickerState['animationLoop']) ?? 'none',
                 },
                 effects: [],
                 aiMattingEnabled: false,
@@ -1553,7 +1565,7 @@ export class TCapCutMcpCore {
             const shaderId = String(args.shaderId ?? '');
             const preset = VFX_BY_ID[shaderId] ?? BODY_EFFECTS_CATALOG.find((b) => b.id === shaderId);
             const fxName = preset?.name ?? shaderId;
-            const fxInst = {
+            const fxInst: ShaderEffectInstance = {
                 id: `fx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                 name: fxName,
                 shaderId,
@@ -1561,7 +1573,7 @@ export class TCapCutMcpCore {
                 speed: typeof args.speed === 'number' ? args.speed : 1.0,
                 scale: typeof args.scale === 'number' ? args.scale : 1.0,
                 enabled: true,
-                scope: args.scope ?? 'all',
+                scope: (args.scope as ShaderEffectInstance['scope']) ?? 'all',
             };
             if (args.clipId) {
                 const clip = project.clips[String(args.clipId)];
@@ -1643,11 +1655,11 @@ export class TCapCutMcpCore {
             const clip = project.clips[String(args.clipId ?? '')];
             if (!clip)
                 throw new Error(`Clip "${args.clipId}" not found.`);
-            const prop = String(args.property);
+            const prop = String(args.property) as AnimatableProperty;
             const timeUs = Math.max(0, Math.round(Number(args.localTimeSec) * US_PER_SEC));
             const val = Number(args.value);
-            const easing = Array.isArray(args.easing) && args.easing.length === 4
-                ? args.easing.map(Number)
+            const easing: [number, number, number, number] = Array.isArray(args.easing) && args.easing.length === 4
+                ? [Number(args.easing[0]), Number(args.easing[1]), Number(args.easing[2]), Number(args.easing[3])]
                 : [0.42, 0, 0.58, 1];
             const list = [...(clip.keyframes[prop] ?? [])].filter((k) => Math.abs(k.timeUs - timeUs) > 15_000);
             const kfId = `kf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -1659,12 +1671,12 @@ export class TCapCutMcpCore {
         }
         if (name === 'tcapcut_add_marker') {
             const project = this.requireProject(args.projectId);
-            const marker = {
+            const marker: TimelineMarker = {
                 id: `mk_${Date.now()}`,
                 timeUs: Math.max(0, Math.round(Number(args.timeSec ?? 0) * US_PER_SEC)),
                 label: String(args.label || 'Marker'),
                 color: String(args.color || '#22d3ee'),
-                kind: args.kind || 'user',
+                kind: (args.kind as TimelineMarker['kind']) || 'user',
             };
             project.markers.push(marker);
             this.commitProject(project.id, `MCP Marker: ${marker.label}`, project, client);
@@ -1675,11 +1687,11 @@ export class TCapCutMcpCore {
             const tpl = TEMPLATE_BY_ID[String(args.templateId ?? '')];
             if (!tpl)
                 throw new Error(`Unknown templateId "${args.templateId}". Search via tcapcut_search_presets(catalog="templates").`);
-            let visualAssets = [];
+            let visualAssets: MediaAsset[] = [];
             if (Array.isArray(args.slotAssetIds) && args.slotAssetIds.length > 0) {
                 visualAssets = args.slotAssetIds
                     .map((aid) => project.assets[String(aid)])
-                    .filter((a) => Boolean(a));
+                    .filter((a): a is MediaAsset => Boolean(a));
             }
             else {
                 visualAssets = Object.values(project.assets).filter((a) => a.kind === 'video' || a.kind === 'image');
@@ -1693,7 +1705,7 @@ export class TCapCutMcpCore {
                     }
                 }
             }
-            let musicAsset = null;
+            let musicAsset: MediaAsset | null = null;
             const musPreset = AUDIO_BY_ID[tpl.musicId];
             if (musPreset) {
                 const musPath = path.join(this.opts.presetsAssetsDir, 'audio', musPreset.filename);
@@ -1702,7 +1714,7 @@ export class TCapCutMcpCore {
                     musicAsset.beatsUs = musPreset.beatsUs;
                 }
             }
-            const sfxAssetsById = {};
+            const sfxAssetsById: Record<string, MediaAsset> = {};
             for (const ev of tpl.sfxEvents ?? []) {
                 const sp = AUDIO_BY_ID[ev.sfxId];
                 if (sp && !sfxAssetsById[ev.sfxId]) {
@@ -1713,9 +1725,9 @@ export class TCapCutMcpCore {
                 }
             }
             const slotAssets = tpl.slots.map((_, i) => (visualAssets.length > 0 ? visualAssets[i % visualAssets.length] : null));
-            const textOverrides = {};
+            const textOverrides: Record<number, string> = {};
             if (args.textOverrides && typeof args.textOverrides === 'object') {
-                for (const [k, v] of Object.entries(args.textOverrides)) {
+                for (const [k, v] of Object.entries(args.textOverrides as Record<string, unknown>)) {
                     textOverrides[Number(k)] = String(v);
                 }
             }
@@ -1747,10 +1759,10 @@ export class TCapCutMcpCore {
         }
         if (name === 'tcapcut_auto_beat_montage') {
             const project = this.requireProject(args.projectId);
-            const style = args.style || 'velocity';
-            let assets = [];
+            const style = (args.style as AutoMontageStyle) || 'velocity';
+            let assets: MediaAsset[] = [];
             if (Array.isArray(args.assetIds) && args.assetIds.length > 0) {
-                assets = args.assetIds.map((id) => project.assets[String(id)]).filter((a) => Boolean(a));
+                assets = args.assetIds.map((id) => project.assets[String(id)]).filter((a): a is MediaAsset => Boolean(a));
             }
             else {
                 assets = Object.values(project.assets).filter((a) => a.kind === 'video' || a.kind === 'image');
@@ -1763,7 +1775,7 @@ export class TCapCutMcpCore {
                     }
                 }
             }
-            let musicAsset = null;
+            let musicAsset: MediaAsset | null = null;
             const musId = args.musicPresetId ? String(args.musicPresetId) : style === 'velocity' ? 'mus_vina_bounce134' : style === 'cinematic' ? 'mus_cine_orchestra' : 'mus_vlog_morning';
             const musPreset = AUDIO_BY_ID[musId];
             if (musPreset) {
@@ -1777,7 +1789,7 @@ export class TCapCutMcpCore {
                 assets,
                 musicAsset,
                 style,
-                aspectRatio: args.aspectRatio,
+                aspectRatio: args.aspectRatio as Exclude<AspectRatioPreset, 'custom'> | undefined,
                 beatsPerCut: typeof args.beatsPerCut === 'number' ? args.beatsPerCut : undefined,
                 titleText: args.titleText ? String(args.titleText) : undefined,
             });
@@ -1915,7 +1927,7 @@ export class TCapCutMcpCore {
         if (name === 'tcapcut_chatcut_execute') {
             const project = this.requireProject(args.projectId);
             const caps = getAiCapabilities(this.opts.projectRoot, this.modelsDir);
-            const llmConfig = args.llmConfig ?? null;
+            const llmConfig = (args.llmConfig as ChatCutLlmConfig | undefined) ?? null;
             const plan = await buildChatCutPlan(project, String(args.prompt ?? ''), this.tempDir, this.modelsDir, {
                 selectedClipId: args.selectedClipId ? String(args.selectedClipId) : null,
                 visionBinPath: caps.visionBinaryPath,
@@ -1995,7 +2007,7 @@ export class TCapCutMcpCore {
             if (!base) {
                 base = this.opts.db.createProject(pid, typeof args.projectName === 'string' && args.projectName.trim() ? args.projectName.trim() : tpl.name);
             }
-            const slotAssets = [];
+            const slotAssets: MediaAsset[] = [];
             const mediaPaths = Array.isArray(args.mediaPaths) ? args.mediaPaths.map((x) => String(x)).filter(Boolean) : [];
             for (let i = 0; i < mediaPaths.length; i++) {
                 if (fs.existsSync(mediaPaths[i])) {
@@ -2004,12 +2016,12 @@ export class TCapCutMcpCore {
                 }
             }
             if (slotAssets.length === 0) {
-                // Auto-fill from built-in offline demo/stock MP4 assets so it ALWAYS produces a playable multi-track edit
+                // Auto-load offline aesthetic demo scenes so it ALWAYS produces a playable multi-track edit
                 for (const demo of DEMO_SCENES_CATALOG) {
                     const fp = path.join(this.opts.presetsAssetsDir, 'demo', demo.filename);
                     if (fs.existsSync(fp)) {
                         const stat = fs.statSync(fp);
-                        const asset = {
+                        const asset: MediaAsset = {
                             id: `demo_qc_${demo.id}`,
                             name: demo.name,
                             kind: 'video',
@@ -2028,7 +2040,7 @@ export class TCapCutMcpCore {
                     }
                 }
             }
-            let musicAsset = null;
+            let musicAsset: MediaAsset | null = null;
             const musPreset = AUDIO_BY_ID[tpl.musicId];
             if (musPreset) {
                 const mp = path.join(this.opts.presetsAssetsDir, 'audio', musPreset.filename);
@@ -2052,7 +2064,7 @@ export class TCapCutMcpCore {
                     this.opts.onAssetRegistered?.(musicAsset);
                 }
             }
-            const textOverrides = {};
+            const textOverrides: Record<number, string> = {};
             if (Array.isArray(args.textOverrides)) {
                 args.textOverrides.forEach((t, idx) => {
                     if (typeof t === 'string' && t.trim()) textOverrides[idx] = t.trim();
@@ -2093,8 +2105,8 @@ export class TCapCutMcpCore {
                 projectId: existing.id,
                 projectName: typeof args.projectName === 'string' ? args.projectName : existing.name,
                 scriptText,
-                aspectRatio: args.aspectRatio ?? '9:16',
-                language: args.language ?? 'vi',
+                aspectRatio: (args.aspectRatio as Exclude<AspectRatioPreset, 'custom'>) ?? '9:16',
+                language: args.language === 'en' ? 'en' : 'vi',
                 voiceName: typeof args.voiceName === 'string' ? args.voiceName : undefined,
                 generateVoiceover: Boolean(args.generateVoiceover),
                 lutId: args.lutId === null ? null : typeof args.lutId === 'string' ? args.lutId : undefined,
@@ -2149,8 +2161,8 @@ export class TCapCutMcpCore {
                     secondaryColor: String(args.secondaryColor ?? existing?.secondaryColor ?? '#0F172A'),
                     accentColor: String(args.accentColor ?? existing?.accentColor ?? '#0A84FF'),
                     fontFamily: String(args.fontFamily ?? existing?.fontFamily ?? 'Inter, -apple-system, BlinkMacSystemFont, sans-serif'),
-                    captionPreset: args.captionPreset ?? existing?.captionPreset ?? 'liquid-glass',
-                    defaultLutId: args.defaultLutId !== undefined ? args.defaultLutId : existing?.defaultLutId ?? null,
+                    captionPreset: (args.captionPreset as TextStyleState['captionPreset' extends keyof TextStyleState ? never : 'karaokePreset']) ?? existing?.captionPreset ?? 'liquid-glass',
+                    defaultLutId: args.defaultLutId !== undefined ? (args.defaultLutId === null ? null : String(args.defaultLutId)) : existing?.defaultLutId ?? null,
                     createdAt: existing?.createdAt ?? Date.now(),
                     updatedAt: Date.now(),
                 });
@@ -2177,10 +2189,10 @@ export class TCapCutMcpCore {
             const clipId = String(args.clipId ?? '');
             const filePath = typeof args.filePath === 'string' ? args.filePath.trim() : '';
             const assetIdArg = typeof args.assetId === 'string' ? args.assetId.trim() : '';
-            const next = JSON.parse(JSON.stringify(project));
+            const next = JSON.parse(JSON.stringify(project)) as Project;
             const clip = next.clips[clipId];
             if (!clip) throw new Error(`Clip not found: ${clipId}`);
-            let asset = assetIdArg ? (next.assets[assetIdArg] ?? this.opts.db.findAssetById(assetIdArg)) : null;
+            let asset: MediaAsset | null = assetIdArg ? (next.assets[assetIdArg] ?? this.opts.db.findAssetById(assetIdArg) ?? null) : null;
             if (!asset) {
                 if (!filePath || !fs.existsSync(filePath)) throw new Error(`Replacement file not found: ${filePath || '(empty)'}`);
                 asset = await this.registerMediaFile(filePath, 'swap');
@@ -2196,8 +2208,8 @@ export class TCapCutMcpCore {
         }
         if (name === 'tcapcut_batch_edit_texts') {
             const project = this.requireProject(args.projectId);
-            const edits = Array.isArray(args.edits) ? args.edits : [];
-            const next = JSON.parse(JSON.stringify(project));
+            const edits = Array.isArray(args.edits) ? (args.edits as Array<Record<string, unknown>>) : [];
+            const next = JSON.parse(JSON.stringify(project)) as Project;
             let updated = 0;
             for (const ed of edits) {
                 const c = next.clips[String(ed.clipId ?? '')];
@@ -2208,7 +2220,7 @@ export class TCapCutMcpCore {
                     if (c.text.karaokeEnabled || (Array.isArray(c.text.words) && c.text.words.length > 0)) {
                         const rawWords = ed.text.trim().split(/\s+/).filter(Boolean);
                         const stepUs = Math.floor(c.durationUs / Math.max(1, rawWords.length));
-                        c.text.words = rawWords.map((w, wi) => ({
+                        c.text.words = rawWords.map((w: string, wi: number) => ({
                             text: w,
                             startUs: c.timelineStartUs + wi * stepUs,
                             endUs: c.timelineStartUs + Math.min(c.durationUs, (wi + 1) * stepUs),
@@ -2229,13 +2241,13 @@ export class TCapCutMcpCore {
             const endUs = Math.max(startUs, Math.round(Number(args.endSec ?? 0) * US_PER_SEC));
             const spanUs = endUs - startUs;
             if (spanUs < 50_000) throw new Error('Ripple delete range must be at least 0.05s.');
-            const next = JSON.parse(JSON.stringify(project));
+            const next = JSON.parse(JSON.stringify(project)) as Project;
             const targetTrackId =
                 (typeof args.trackId === 'string' && args.trackId.trim()) ||
                 next.tracks.find((t) => t.isMain)?.id ||
                 next.tracks[0]?.id;
             let modified = 0;
-            const shiftWords = (clip, deltaUs) => {
+            const shiftWords = (clip: Clip, deltaUs: number): void => {
                 if (clip.text?.words && Array.isArray(clip.text.words)) {
                     clip.text.words = clip.text.words.map((w) => ({
                         ...w,

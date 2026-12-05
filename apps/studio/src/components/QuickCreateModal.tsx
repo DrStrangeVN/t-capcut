@@ -26,6 +26,7 @@ import {
 } from '@t-capcut/presets';
 import type { AspectRatioPreset } from '@t-capcut/schema';
 import { useEditorStore } from '../store/useEditorStore';
+import { TemplateLivePreview } from './TemplateLivePreview';
 
 const MONTAGE_STYLES: Array<{ id: AutoMontageStyle; name: string; desc: string }> = [
   { id: 'velocity', name: 'Velocity Beat', desc: 'Cắt 2 phách/nhịp, tốc độ cao chuẩn TikTok trend' },
@@ -248,44 +249,51 @@ export const QuickCreateModal: React.FC = () => {
                         setProjName(tpl.name);
                       }}
                       style={{
-                        padding: 11,
+                        padding: 0,
+                        overflow: 'hidden',
                         cursor: 'pointer',
                         borderColor: isSel ? 'var(--accent)' : undefined,
                         backgroundColor: isSel ? 'var(--accent-s)' : undefined,
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 6,
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                        <span className="v7-badge">{tpl.aspectRatio} · {totalSec}s</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          {tpl.id.startsWith('tpl_v7_') && (
-                            <span className="v7-badge" style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}>
-                              v7 Pro
-                            </span>
-                          )}
-                          <button
-                            className="glass-btn"
-                            style={{ padding: '2px 5px', border: 'none', background: 'transparent' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleFavoritePreset(tpl.id);
-                            }}
-                            title="Yêu thích"
-                          >
-                            <Heart size={12} fill={isFav ? 'var(--rose)' : 'none'} color={isFav ? 'var(--rose)' : 'var(--dim)'} />
-                          </button>
+                      <div style={{ position: 'relative' }}>
+                        <TemplateLivePreview template={tpl} height={88} compact />
+                        <div style={{ position: 'absolute', top: 6, left: 6, right: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
+                          <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', color: '#fff', padding: '1px 6px', borderRadius: 5 }}>
+                            {tpl.aspectRatio} · {totalSec}s
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}>
+                            {tpl.id.startsWith('tpl_v7_') && (
+                              <span style={{ fontSize: 9, fontWeight: 700, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
+                                v7 Pro
+                              </span>
+                            )}
+                            <button
+                              className="glass-btn"
+                              style={{ padding: '2px 4px', border: 'none', background: 'rgba(0,0,0,0.55)' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleFavoritePreset(tpl.id);
+                              }}
+                              title="Yêu thích"
+                            >
+                              <Heart size={11} fill={isFav ? 'var(--rose)' : 'none'} color={isFav ? 'var(--rose)' : '#e2e8f0'} />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                      <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--text)' }}>{tpl.name}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.4 }}>{tpl.desc}</div>
-                      <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4, fontSize: 11, color: 'var(--dim)' }}>
-                        <span>{tpl.slots.length} cảnh</span>
-                        <span>·</span>
-                        <span>{tpl.texts.length} chữ</span>
-                        <span>·</span>
-                        <span className="mono">{tpl.bpm} BPM</span>
+                      <div style={{ padding: '9px 10px 10px', display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 650, color: 'var(--text)' }}>{tpl.name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.35 }}>{tpl.desc}</div>
+                        <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4, fontSize: 10.5, color: 'var(--dim)' }}>
+                          <span>{tpl.slots.length} cảnh</span>
+                          <span>·</span>
+                          <span>{tpl.texts.length} chữ</span>
+                          <span>·</span>
+                          <span className="mono">{tpl.bpm} BPM</span>
+                        </div>
                       </div>
                     </div>
                   );
@@ -295,6 +303,9 @@ export const QuickCreateModal: React.FC = () => {
 
             {/* Right: Instant Fast-Fill Configurator */}
             <div className="glass-scroll" style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }}>
+                <TemplateLivePreview template={selectedTpl} height={138} autoPlay />
+              </div>
               <div>
                 <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   Cấu Hình Nhanh Mẫu Đang Chọn

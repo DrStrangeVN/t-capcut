@@ -47,6 +47,122 @@ export interface BuildChatCutOptions {
   selectedClipId?: string | null;
   visionBinPath?: string | null;
   llmConfig?: ChatCutLlmConfig | null;
+  fetchImpl?: typeof fetch;
+}
+
+export function extractJsonObject(rawText: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return '';
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1]!.trim() : trimmed;
+  if (candidate.startsWith('{') && candidate.endsWith('}')) return candidate;
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return candidate.slice(firstBrace, lastBrace + 1);
+  }
+  return candidate;
+}
+
+export function buildLlmRequestSpec(
+  llm: ChatCutLlmConfig,
+  systemPrompt: string,
+  userContent: string
+): { url: string; headers: Record<string, string>; body: Record<string, unknown> } | null {
+  if (llm.provider === 'ollama') {
+    const endpoint = (llm.endpoint || 'http://127.0.0.1:11434').replace(/\/$/, '');
+    return {
+      url: `${endpoint}/api/chat`,
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        model: llm.model || 'qwen2.5:7b',
+        stream: false,
+        format: 'json',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+      },
+    };
+  }
+  if (llm.provider === 'openai' && llm.apiKey) {
+    const endpoint = (llm.endpoint || 'https://api.openai.com/v1').replace(/\/$/, '');
+    return {
+      url: `${endpoint}/chat/completions`,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${llm.apiKey}`,
+      },
+      body: {
+        model: llm.model || 'gpt-4o-mini',
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+      },
+    };
+  }
+  if (llm.provider === 'gemini' && llm.apiKey) {
+    const model = llm.model || 'gemini-2.5-flash';
+    const base = (llm.endpoint || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
+    return {
+      url: `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(llm.apiKey)}`,
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        contents: [{ parts: [{ text: `${systemPrompt}\n${userContent}` }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      },
+    };
+  }
+  if (llm.provider === 'claude' && llm.apiKey) {
+    const rawEndpoint = (llm.endpoint || 'https://api.anthropic.com').replace(/\/$/, '');
+    const url = rawEndpoint.endsWith('/v1/messages')
+      ? rawEndpoint
+      : rawEndpoint.endsWith('/v1')
+        ? `${rawEndpoint}/messages`
+        : `${rawEndpoint}/v1/messages`;
+    return {
+      url,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': llm.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: {
+        model: llm.model || 'claude-3-5-sonnet-latest',
+        max_tokens: 1600,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userContent }],
+      },
+    };
+  }
+  return null;
+}
+
+export function extractLlmResponseText(provider: ChatCutLlmConfig['provider'], data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
+  if (provider === 'ollama') {
+    const d = data as { message?: { content?: string } };
+    return d.message?.content ?? '';
+  }
+  if (provider === 'openai') {
+    const d = data as { choices?: Array<{ message?: { content?: string } }> };
+    return d.choices?.[0]?.message?.content ?? '';
+  }
+  if (provider === 'gemini') {
+    const d = data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+    return d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+  }
+  if (provider === 'claude') {
+    const d = data as { content?: Array<{ type?: string; text?: string }> };
+    if (!Array.isArray(d.content)) return '';
+    return d.content
+      .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text!)
+      .join('\n');
+  }
+  return '';
 }
 
 function cloneProject(p: Project): Project {
@@ -90,7 +206,8 @@ async function tryLlmPlan(
   project: Project,
   prompt: string,
   targetClips: Clip[],
-  llm: ChatCutLlmConfig
+  llm: ChatCutLlmConfig,
+  fetchImpl: typeof fetch = fetch
 ): Promise<ChatCutPlan | null> {
   const summaryClips = targetClips.slice(0, 12).map((c) => ({
     id: c.id,
@@ -103,77 +220,30 @@ async function tryLlmPlan(
     `You are T-ChatCut v7 AI video director. Reply ONLY with valid JSON: {"summary": string, "ops": [{"op": one of ${Array.from(VALID_OPS).join('|')}, "description": string, "targetClipId"?: string, "timeUs"?: number, "durationUs"?: number, "payload"?: object}]}. Units: microseconds (1s=1000000). Available LUTs: ${LUTS_CATALOG.map((l) => l.id).join(',')}. VFX: ${VFX_CATALOG.slice(0, 18).map((v) => v.id).join(',')}. Transitions: ${TRANSITIONS_CATALOG.slice(0, 16).map((t) => t.id).join(',')}. Templates: ${VIDEO_TEMPLATES_CATALOG.slice(0, 24).map((t) => t.id).join(',')}.`;
   const userContent = `Project aspectRatio=${project.settings.aspectRatio}, beats=${project.markers.filter((m) => m.kind === 'beat').length}, targetClips=${JSON.stringify(summaryClips)}\nUser request: ${prompt}`;
 
+  const spec = buildLlmRequestSpec(llm, systemPrompt, userContent);
+  if (!spec) return null;
+
   try {
     let rawText = '';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45_000);
     try {
-      if (llm.provider === 'ollama') {
-        const endpoint = (llm.endpoint || 'http://127.0.0.1:11434').replace(/\/$/, '');
-        const res = await fetch(`${endpoint}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: llm.model || 'qwen2.5:7b',
-            stream: false,
-            format: 'json',
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userContent },
-            ],
-          }),
-        });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { message?: { content?: string } };
-        rawText = data.message?.content ?? '';
-      } else if (llm.provider === 'openai' && llm.apiKey) {
-        const endpoint = (llm.endpoint || 'https://api.openai.com/v1').replace(/\/$/, '');
-        const res = await fetch(`${endpoint}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${llm.apiKey}`,
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: llm.model || 'gpt-4o-mini',
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userContent },
-            ],
-          }),
-        });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        rawText = data.choices?.[0]?.message?.content ?? '';
-      } else if (llm.provider === 'gemini' && llm.apiKey) {
-        const model = llm.model || 'gemini-2.5-flash';
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(llm.apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: `${systemPrompt}\n${userContent}` }] }],
-              generationConfig: { responseMimeType: 'application/json' },
-            }),
-          }
-        );
-        if (!res.ok) return null;
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        rawText = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      }
+      const res = await fetchImpl(spec.url, {
+        method: 'POST',
+        headers: spec.headers,
+        signal: controller.signal,
+        body: JSON.stringify(spec.body),
+      });
+      if (!res.ok) return null;
+      const data: unknown = await res.json();
+      rawText = extractLlmResponseText(llm.provider, data);
     } finally {
       clearTimeout(timer);
     }
 
-    if (!rawText) return null;
-    const parsed = JSON.parse(rawText) as { summary?: string; ops?: ChatCutDiffOp[] };
+    const jsonSlice = extractJsonObject(rawText);
+    if (!jsonSlice) return null;
+    const parsed = JSON.parse(jsonSlice) as { summary?: string; ops?: ChatCutDiffOp[] };
     if (!Array.isArray(parsed.ops) || parsed.ops.length === 0) return null;
     const validOps = parsed.ops.filter((o) => VALID_OPS.has(o.op) && typeof o.description === 'string');
     if (validOps.length === 0) return null;
@@ -209,7 +279,7 @@ export async function buildChatCutPlan(
     (primaryClip?.assetId ? project.assets[primaryClip.assetId] : undefined) ?? Object.values(project.assets)[0];
 
   if (options?.llmConfig) {
-    const llmPlan = await tryLlmPlan(project, prompt, targetClips, options.llmConfig);
+    const llmPlan = await tryLlmPlan(project, prompt, targetClips, options.llmConfig, options.fetchImpl);
     if (llmPlan) return llmPlan;
   }
 

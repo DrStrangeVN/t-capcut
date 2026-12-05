@@ -13,7 +13,6 @@ import {
   Palette,
   Pipette,
   RotateCcw,
-  Scissors,
   Sparkles,
   Trash2,
   UserCheck,
@@ -25,7 +24,6 @@ import {
   US_PER_SEC,
   computeDurationFromSpeed,
   getScopeTracksAndClips,
-  type AudioClipState,
   type BlendMode,
   type ClipAnimationState,
   type MaskShape,
@@ -203,6 +201,60 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ widthPx = 348 })
                         })
                       }
                     />
+                  </div>
+                )}
+                {project.settings.canvasBackground?.mode === 'blur' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Độ mờ nền (GPU Gaussian)</span>
+                      <span className="mono">{Math.round((project.settings.canvasBackground.blurAmount ?? 0.75) * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      className="glass-slider"
+                      min={0.15}
+                      max={1.4}
+                      step={0.05}
+                      value={project.settings.canvasBackground.blurAmount ?? 0.75}
+                      onChange={(e) =>
+                        void setCanvasBackground({
+                          ...project.settings.canvasBackground!,
+                          mode: 'blur',
+                          blurAmount: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                )}
+                {project.settings.canvasBackground?.mode === 'gradient' && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 11 }}>
+                    <span>Màu Gradient (2 điểm)</span>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        title="Màu đầu (Top-Left)"
+                        value={project.settings.canvasBackground.gradient?.[0] || '#0f172a'}
+                        onChange={(e) =>
+                          void setCanvasBackground({
+                            ...project.settings.canvasBackground!,
+                            mode: 'gradient',
+                            gradient: [e.target.value, project.settings.canvasBackground?.gradient?.[1] || '#1e3a8a'],
+                          })
+                        }
+                      />
+                      <input
+                        type="color"
+                        title="Màu cuối (Bottom-Right)"
+                        value={project.settings.canvasBackground.gradient?.[1] || '#1e3a8a'}
+                        onChange={(e) =>
+                          void setCanvasBackground({
+                            ...project.settings.canvasBackground!,
+                            mode: 'gradient',
+                            gradient: [project.settings.canvasBackground?.gradient?.[0] || '#0f172a', e.target.value],
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 )}
               </div>

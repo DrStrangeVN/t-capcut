@@ -99,7 +99,7 @@ export interface ExportProgressPayload {
 }
 
 export interface ChatCutLlmConfig {
-  provider: 'ollama' | 'openai' | 'gemini';
+  provider: 'ollama' | 'openai' | 'gemini' | 'claude';
   endpoint?: string;
   model?: string;
   apiKey?: string;

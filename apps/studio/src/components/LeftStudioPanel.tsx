@@ -10,6 +10,7 @@ import {
   Film,
   Layers,
   LayoutTemplate,
+  Mic,
   Music,
   PackagePlus,
   Palette,
@@ -52,6 +53,9 @@ import {
 } from '@t-capcut/presets';
 import { engineApi, presetAudioStreamUrl } from '../engine/api';
 import { useEditorStore, type LeftPanelTab } from '../store/useEditorStore';
+import { BakedThumb } from './BakedThumb';
+import { TemplateLivePreview } from './TemplateLivePreview';
+import { VoiceoverRecorder } from './VoiceoverRecorder';
 
 const TABS: Array<{ id: LeftPanelTab; label: string; icon: React.ReactNode }> = [
   { id: 'media', label: 'Media', icon: <Film size={12} /> },
@@ -169,7 +173,7 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
   // Creative search + category filters + preview state
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
-  const [audioSubTab, setAudioSubTab] = useState<'music' | 'sfx' | 'extract' | 'tts'>('music');
+  const [audioSubTab, setAudioSubTab] = useState<'music' | 'sfx' | 'record' | 'extract' | 'tts'>('music');
   const [effectSubTab, setEffectSubTab] = useState<'video' | 'body'>('video');
   const [audioCat, setAudioCat] = useState<string>('all');
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
@@ -412,8 +416,12 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   {STOCK_MEDIA_CATALOG.filter((s) => !searchQuery.trim() || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.categoryLabel.toLowerCase().includes(searchQuery.toLowerCase())).map((stk) => (
                     <div
                       key={stk.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('application/x-tcapcut-preset', JSON.stringify({ kind: 'stock', preset: stk }));
+                      }}
                       className="v7-card"
-                      style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}
+                      style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5, cursor: 'grab' }}
                     >
                       <div style={{ height: 34, borderRadius: 7, background: stk.previewGradient, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px', color: '#fff', fontSize: 10, fontWeight: 700 }}>
                         <span>{stk.categoryLabel}</span>
@@ -548,47 +556,56 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
           </>
         )}
 
-        {/* ======================== AUDIO & SFX TAB (4 SUB-TABS CAPCUT) ======================== */}
+        {/* ======================== AUDIO & SFX TAB (5 SUB-TABS: MUSIC, SFX, RECORD, EXTRACT, TTS) ======================== */}
         {leftTab === 'audio' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 3 }}>
               <button
                 className={`glass-btn ${audioSubTab === 'music' ? 'glass-btn-active' : ''}`}
-                style={{ fontSize: 10, padding: '6px 3px', justifyContent: 'center' }}
+                style={{ fontSize: 9.5, padding: '6px 2px', justifyContent: 'center' }}
                 onClick={() => {
                   setAudioSubTab('music');
                   setAudioCat('all');
                 }}
               >
-                Nhạc {AUDIO_MUSIC_CATALOG.length}
+                Nhạc
               </button>
               <button
                 className={`glass-btn ${audioSubTab === 'sfx' ? 'glass-btn-active' : ''}`}
-                style={{ fontSize: 10, padding: '6px 3px', justifyContent: 'center' }}
+                style={{ fontSize: 9.5, padding: '6px 2px', justifyContent: 'center' }}
                 onClick={() => {
                   setAudioSubTab('sfx');
                   setAudioCat('all');
                 }}
               >
-                SFX {AUDIO_SFX_CATALOG.length}
+                SFX
+              </button>
+              <button
+                className={`glass-btn ${audioSubTab === 'record' ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 9.5, padding: '6px 2px', justifyContent: 'center' }}
+                onClick={() => setAudioSubTab('record')}
+              >
+                <Mic size={10} /> Thu âm
               </button>
               <button
                 className={`glass-btn ${audioSubTab === 'extract' ? 'glass-btn-active' : ''}`}
-                style={{ fontSize: 10, padding: '6px 3px', justifyContent: 'center' }}
+                style={{ fontSize: 9.5, padding: '6px 2px', justifyContent: 'center' }}
                 onClick={() => setAudioSubTab('extract')}
               >
                 Tách âm
               </button>
               <button
                 className={`glass-btn ${audioSubTab === 'tts' ? 'glass-btn-active' : ''}`}
-                style={{ fontSize: 10, padding: '6px 3px', justifyContent: 'center' }}
+                style={{ fontSize: 9.5, padding: '6px 2px', justifyContent: 'center' }}
                 onClick={() => setAudioSubTab('tts')}
               >
                 TTS AI
               </button>
             </div>
 
-            {audioSubTab === 'extract' ? (
+            {audioSubTab === 'record' ? (
+              <VoiceoverRecorder />
+            ) : audioSubTab === 'extract' ? (
               <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--cyan)' }}>Tách &amp; Xử Lý Âm Thanh Từ Video</div>
                 <button className="glass-btn glass-btn-primary" disabled={!selectedClip} onClick={() => selectedClip && void detachAudioFromClip(selectedClip.id)}>
@@ -709,18 +726,24 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
               </button>
             </div>
             {textSubTab === 'templates' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
                 {TEXT_TEMPLATES_CATALOG.filter((tt) => !searchQuery.trim() || tt.name.toLowerCase().includes(searchQuery.toLowerCase()) || tt.titleText.toLowerCase().includes(searchQuery.toLowerCase())).map((tt) => (
-                  <div key={tt.id} className="v7-card" style={{ padding: 9, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 11.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tt.name}</div>
-                      <div style={{ fontSize: 10, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {tt.titleText} · {tt.subtitleText}
-                      </div>
+                  <div
+                    key={tt.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-tcapcut-preset', JSON.stringify({ kind: 'textTemplate', preset: tt }));
+                    }}
+                    className="v7-card"
+                    style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', cursor: 'grab' }}
+                  >
+                    <BakedThumb kind="textTemplate" preset={tt} height={52} />
+                    <div style={{ padding: 7, display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tt.name}</div>
+                      <button className="glass-btn" style={{ padding: '3px 6px', fontSize: 10, marginTop: 'auto' }} onClick={() => void addTextTemplateClip(tt)}>
+                        <Plus size={11} /> Chèn
+                      </button>
                     </div>
-                    <button className="glass-btn" style={{ padding: '4px 8px', fontSize: 10.5 }} onClick={() => void addTextTemplateClip(tt)}>
-                      <Plus size={11} /> Thêm
-                    </button>
                   </div>
                 ))}
               </div>
@@ -969,23 +992,26 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   }}
                   onClick={() => void addStickerClip(stk)}
                   style={{
-                    padding: 10,
                     borderRadius: 12,
+                    overflow: 'hidden',
                     background: 'var(--raised)',
                     border: '1px solid var(--line)',
-                    cursor: 'pointer',
+                    cursor: 'grab',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 4,
                     position: 'relative',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 20 }}>{stk.previewEmoji}</span>
-                    {renderFavBtn(stk.id)}
+                  <div style={{ position: 'relative' }}>
+                    <BakedThumb kind="sticker" preset={stk} height={48} />
+                    <div style={{ position: 'absolute', top: 4, right: 4 }}>
+                      {renderFavBtn(stk.id)}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 11.5, fontWeight: 700 }}>{stk.name}</div>
-                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.3 }}>{stk.desc}</div>
+                  <div style={{ padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stk.name}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', lineHeight: 1.3 }}>{stk.desc}</div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1063,20 +1089,24 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                       transform: isHover ? 'translateY(-1px)' : 'none',
                     }}
                   >
-                    <div
-                      style={{
-                        height: 36,
-                        background: fx.previewGradient,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '0 8px',
-                      }}
-                    >
-                      <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.48)', padding: '2px 5px', borderRadius: 4 }}>
-                        #{fx.shaderIndex}
-                      </span>
-                      {renderFavBtn(fx.id)}
+                    <div style={{ position: 'relative' }}>
+                      <BakedThumb kind="vfx" preset={fx} height={54} hovered={isHover} />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: 5,
+                          left: 6,
+                          right: 6,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <span className="mono" style={{ fontSize: 9, fontWeight: 700, background: 'rgba(0,0,0,0.62)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
+                          #{fx.shaderIndex}
+                        </span>
+                        {renderFavBtn(fx.id)}
+                      </div>
                     </div>
                     <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
                       <div style={{ fontSize: 11.5, fontWeight: 700 }}>{fx.name}</div>
@@ -1131,26 +1161,29 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
               <div
                 key={tr.id}
                 style={{
-                  padding: 9,
+                  padding: 7,
                   borderRadius: 12,
                   background: 'var(--raised)',
                   border: '1px solid var(--line)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 6,
+                  gap: 8,
                 }}
               >
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600 }}>{tr.name}</div>
-                  <div className="mono" style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+                <div style={{ width: 64, flexShrink: 0, borderRadius: 7, overflow: 'hidden', border: '1px solid var(--line)' }}>
+                  <BakedThumb kind="transition" preset={tr} height={42} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tr.name}</div>
+                  <div className="mono" style={{ fontSize: 9.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {(tr.defaultDurationUs / US_PER_SEC).toFixed(2)}s · {tr.desc}
                   </div>
                 </div>
                 {renderFavBtn(tr.id)}
                 <button
                   className="glass-btn glass-btn-primary"
-                  style={{ padding: '5px 9px', fontSize: 11 }}
+                  style={{ padding: '4px 8px', fontSize: 10.5 }}
                   disabled={!selectedClip}
                   onClick={() => selectedClip && void setClipTransition(selectedClip.id, tr.id, transWithSfx)}
                 >
@@ -1253,20 +1286,24 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                       flexDirection: 'column',
                     }}
                   >
-                    <div
-                      style={{
-                        height: 44,
-                        background: lut.previewGradient,
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'flex-start',
-                        padding: 6,
-                      }}
-                    >
-                      <span style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.45)', padding: '2px 5px', borderRadius: 4 }}>
-                        17³ CUBE
-                      </span>
-                      {renderFavBtn(lut.id)}
+                    <div style={{ position: 'relative' }}>
+                      <BakedThumb kind="lut" preset={lut} height={58} />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: 5,
+                          left: 6,
+                          right: 6,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <span className="mono" style={{ fontSize: 9, fontWeight: 700, background: 'rgba(0,0,0,0.64)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
+                          17³ CUBE
+                        </span>
+                        {renderFavBtn(lut.id)}
+                      </div>
                     </div>
                     <div style={{ padding: 8 }}>
                       <div style={{ fontSize: 11.5, fontWeight: 700 }}>{lut.title}</div>
@@ -1435,25 +1472,30 @@ export const LeftStudioPanel: React.FC<LeftStudioPanelProps> = ({ widthPx = 324 
                   cursor: 'pointer',
                 }}
               >
-                <div
-                  style={{
-                    height: 48,
-                    background: tpl.previewGradient,
-                    padding: '6px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    <span className="mono" style={{ fontSize: 10, fontWeight: 700, background: 'rgba(0,0,0,0.55)', padding: '2px 6px', borderRadius: 5 }}>
-                      {tpl.aspectRatio}
-                    </span>
-                    <span className="mono" style={{ fontSize: 10, fontWeight: 700, background: 'rgba(0,0,0,0.55)', padding: '2px 6px', borderRadius: 5 }}>
-                      {tpl.slots.length} Cảnh · {tpl.bpm} BPM
-                    </span>
+                <div style={{ position: 'relative' }}>
+                  <TemplateLivePreview template={tpl} height={74} compact />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      left: 8,
+                      right: 8,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', color: '#fff', padding: '2px 6px', borderRadius: 5 }}>
+                        {tpl.aspectRatio}
+                      </span>
+                      <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', color: '#fff', padding: '2px 6px', borderRadius: 5 }}>
+                        {tpl.slots.length} Cảnh · {tpl.bpm} BPM
+                      </span>
+                    </div>
+                    <div style={{ pointerEvents: 'auto' }}>{renderFavBtn(tpl.id)}</div>
                   </div>
-                  {renderFavBtn(tpl.id)}
                 </div>
                 <div style={{ padding: 9, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <div>

@@ -2,11 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkPlus,
+  ClipboardCopy,
   Copy,
+  Diamond,
   Layers,
   Lock,
   Magnet,
+  Mic,
   MousePointer2,
+  Palette,
   Plus,
   Scissors,
   Snowflake,
@@ -15,6 +19,7 @@ import {
   Unlink,
   Volume2,
   VolumeX,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -28,13 +33,23 @@ import {
 import {
   TRANSITIONS_CATALOG,
   type AudioPreset,
+  type ComposedTextTemplate,
   type StickerPreset,
+  type StockMediaPreset,
   type TextPreset,
   type VfxPreset,
 } from '@t-capcut/presets';
 import { assetMediaUrl } from '../engine/api';
 import { playbackClock } from '../engine/PlaybackClock';
+import {
+  computeAudioFadeDragUs,
+  computeAudioVolumeFromY,
+  computeAudioVolumeLineY,
+  volumeToDbLabel,
+} from '../engine/proControlsHelpers';
 import { useEditorStore } from '../store/useEditorStore';
+import { KeyframeGraphDrawer } from './KeyframeGraphDrawer';
+import { VoiceoverRecorder } from './VoiceoverRecorder';
 
 const RULER_H = 26;
 const TRACK_H = 44;
@@ -65,7 +80,10 @@ type DragMode =
   | { kind: 'trim-left'; clipId: string; startClientX: number; origStartUs: number; origDurUs: number; origSrcStartUs: number }
   | { kind: 'trim-right'; clipId: string; startClientX: number; origDurUs: number }
   | { kind: 'keyframe'; clipId: string; origTimeUs: number; currentTimeUs: number }
-  | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number };
+  | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
+  | { kind: 'audio-fade-in'; clipId: string; clipLeftX: number; clipWidthPx: number }
+  | { kind: 'audio-fade-out'; clipId: string; clipLeftX: number; clipWidthPx: number }
+  | { kind: 'audio-volume'; clipId: string; cy: number; ch: number };
 
 interface TimelineCanvasProps {
   heightPx?: number;
@@ -118,6 +136,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
   const addStickerClip = useEditorStore((s) => s.addStickerClip);
   const addVfxPreset = useEditorStore((s) => s.addVfxPreset);
   const addTextPresetClip = useEditorStore((s) => s.addTextPresetClip);
+  const addTextTemplateClip = useEditorStore((s) => s.addTextTemplateClip);
+  const addStockMediaPreset = useEditorStore((s) => s.addStockMediaPreset);
   const setClipTransition = useEditorStore((s) => s.setClipTransition);
   const autoCutSelectedClipToBeats = useEditorStore((s) => s.autoCutSelectedClipToBeats);
   const copiedAttributes = useEditorStore((s) => s.copiedAttributes);
@@ -129,6 +149,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
   const [addTrackMenu, setAddTrackMenu] = useState(false);
   const [quickTransMenu, setQuickTransMenu] = useState<{ clipId: string; x: number; y: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ clipId: string; kind: Clip['kind']; x: number; y: number } | null>(null);
+  const [showKeyframeGraph, setShowKeyframeGraph] = useState(false);
+  const [showVoiceoverPopover, setShowVoiceoverPopover] = useState(false);
+  const audioDragHudRef = useRef<{ text: string; x: number; y: number } | null>(null);
 
   const scope = project ? getScopeTracksAndClips(project, nestedScopeId) : null;
   const tracks = scope ? [...scope.tracks].sort((a, b) => b.index - a.index) : [];
@@ -340,19 +363,34 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
           ctx.fillRect(x + 6, cy + ch - 3, Math.max(0, cw - 12), 2.5);
         }
 
-        // Studio Audio Volume Rubber-band + Fade ramps line
+        // Studio Audio Volume Rubber-band + Interactive Fade In/Out Top-Corner Handles
         if (clip.kind === 'audio' && cw > 24) {
-          const volFrac = Math.min(1, Math.max(0, clip.audio.volume / 2));
-          const lineY = cy + ch - 4 - volFrac * (ch - 12);
+          const lineY = computeAudioVolumeLineY(cy, ch, clip.audio.volume);
           const fadeInPx = Math.min(cw * 0.45, (clip.audio.fadeInUs / US_PER_SEC) * zoom);
           const fadeOutPx = Math.min(cw * 0.45, (clip.audio.fadeOutUs / US_PER_SEC) * zoom);
-          ctx.strokeStyle = 'rgba(110, 231, 183, 0.9)';
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = 'rgba(110, 231, 183, 0.92)';
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.moveTo(x + 2, fadeInPx > 2 ? cy + ch - 4 : lineY);
           if (fadeInPx > 2) ctx.lineTo(x + fadeInPx, lineY);
           ctx.lineTo(x + cw - Math.max(2, fadeOutPx), lineY);
           if (fadeOutPx > 2) ctx.lineTo(x + cw - 2, cy + ch - 4);
+          ctx.stroke();
+
+          // Draggable Fade-In & Fade-Out Top Corner Handles
+          const fInX = x + Math.max(6, fadeInPx);
+          const fOutX = x + cw - Math.max(6, fadeOutPx);
+          ctx.fillStyle = '#f8fafc';
+          ctx.strokeStyle = '#059669';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(fInX, cy + 5, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(fOutX, cy + 5, 3.8, 0, Math.PI * 2);
+          ctx.fill();
           ctx.stroke();
         }
       }
@@ -437,6 +475,26 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
       ctx.setLineDash([]);
     }
 
+    // Live Audio Fade / Volume Rubber-band HUD Badge while dragging
+    if (audioDragHudRef.current) {
+      const hud = audioDragHudRef.current;
+      ctx.font = '700 10.5px "SF Mono", ui-monospace, monospace';
+      const tw = ctx.measureText(hud.text).width + 14;
+      const hx = Math.min(w - tw - 6, Math.max(6, hud.x - tw * 0.5));
+      const hy = Math.max(RULER_H + 4, hud.y - 26);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(hx, hy, tw, 20, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#6ee7b7';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hud.text, hx + 7, hy + 10.5);
+    }
+
     // Playhead Laser Line
     const phX = usToX(curUs);
     if (phX >= -2 && phX <= w + 2) {
@@ -479,7 +537,18 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
   const usToX = (us: number) => (us / US_PER_SEC) * zoomPxPerSec - scrollLeftPx;
   const xToUs = (x: number) => Math.max(0, Math.round(((x + scrollLeftPx) / zoomPxPerSec) * US_PER_SEC));
 
-  const hitTestClip = (x: number, y: number): { clip: Clip; edge: 'left' | 'right' | 'body'; keyframeTimeUs?: number } | null => {
+  const hitTestClip = (
+    x: number,
+    y: number
+  ): {
+    clip: Clip;
+    edge: 'left' | 'right' | 'body' | 'audio-fade-in' | 'audio-fade-out' | 'audio-volume';
+    keyframeTimeUs?: number;
+    clipLeftX?: number;
+    clipWidthPx?: number;
+    cy?: number;
+    ch?: number;
+  } | null => {
     if (!scope || y < RULER_H) return null;
     const rowIdx = Math.floor((y - RULER_H) / TRACK_H);
     const track = tracks[rowIdx];
@@ -492,6 +561,23 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
       const cx = usToX(c.timelineStartUs);
       const cw = Math.max(8, (c.durationUs / US_PER_SEC) * zoomPxPerSec);
       if (x >= cx - 4 && x <= cx + cw + 4) {
+        // Audio Fade In / Fade Out Top-Corner Handles & Volume Rubber-Band Line hit tests
+        if (c.kind === 'audio' && cw > 24) {
+          const fadeInPx = Math.min(cw * 0.45, (c.audio.fadeInUs / US_PER_SEC) * zoomPxPerSec);
+          const fadeOutPx = Math.min(cw * 0.45, (c.audio.fadeOutUs / US_PER_SEC) * zoomPxPerSec);
+          const fInX = cx + Math.max(6, fadeInPx);
+          const fOutX = cx + cw - Math.max(6, fadeOutPx);
+          if (Math.hypot(x - fInX, y - (cy + 5)) <= 7.5) {
+            return { clip: c, edge: 'audio-fade-in', clipLeftX: cx, clipWidthPx: cw, cy, ch };
+          }
+          if (Math.hypot(x - fOutX, y - (cy + 5)) <= 7.5) {
+            return { clip: c, edge: 'audio-fade-out', clipLeftX: cx, clipWidthPx: cw, cy, ch };
+          }
+          const volLineY = computeAudioVolumeLineY(cy, ch, c.audio.volume);
+          if (x > cx + 8 && x < cx + cw - 8 && Math.abs(y - volLineY) <= 5.5) {
+            return { clip: c, edge: 'audio-volume', clipLeftX: cx, clipWidthPx: cw, cy, ch };
+          }
+        }
         // Keyframe diamond hit test
         const ky = cy + ch - 7;
         if (Math.abs(y - ky) <= 7) {
@@ -589,7 +675,28 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     // Clone working clip map cleanly so we never mutate React state in-place before commit
     draftClipsRef.current = JSON.parse(JSON.stringify(scope.clips)) as Record<string, Clip>;
 
-    if (hit.edge === 'left') {
+    if (hit.edge === 'audio-fade-in') {
+      dragRef.current = {
+        kind: 'audio-fade-in',
+        clipId: hit.clip.id,
+        clipLeftX: hit.clipLeftX ?? x,
+        clipWidthPx: hit.clipWidthPx ?? 40,
+      };
+    } else if (hit.edge === 'audio-fade-out') {
+      dragRef.current = {
+        kind: 'audio-fade-out',
+        clipId: hit.clip.id,
+        clipLeftX: hit.clipLeftX ?? x,
+        clipWidthPx: hit.clipWidthPx ?? 40,
+      };
+    } else if (hit.edge === 'audio-volume') {
+      dragRef.current = {
+        kind: 'audio-volume',
+        clipId: hit.clip.id,
+        cy: hit.cy ?? y,
+        ch: hit.ch ?? TRACK_H - 10,
+      };
+    } else if (hit.edge === 'left') {
       dragRef.current = {
         kind: 'trim-left',
         clipId: hit.clip.id,
@@ -657,6 +764,28 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     const clip = draftClips[drag.clipId];
     if (!clip) return;
 
+    if (drag.kind === 'audio-fade-in') {
+      const nextUs = computeAudioFadeDragUs(x, drag.clipLeftX, drag.clipWidthPx, clip.durationUs, zoomPxPerSec, 'in');
+      clip.audio.fadeInUs = nextUs;
+      audioDragHudRef.current = { text: `Fade In ${(nextUs / US_PER_SEC).toFixed(2)}s`, x, y };
+      drawTimeline();
+      return;
+    }
+    if (drag.kind === 'audio-fade-out') {
+      const nextUs = computeAudioFadeDragUs(x, drag.clipLeftX, drag.clipWidthPx, clip.durationUs, zoomPxPerSec, 'out');
+      clip.audio.fadeOutUs = nextUs;
+      audioDragHudRef.current = { text: `Fade Out ${(nextUs / US_PER_SEC).toFixed(2)}s`, x, y };
+      drawTimeline();
+      return;
+    }
+    if (drag.kind === 'audio-volume') {
+      const nextVol = computeAudioVolumeFromY(y, drag.cy, drag.ch);
+      clip.audio.volume = nextVol;
+      audioDragHudRef.current = { text: `Vol ${Math.round(nextVol * 100)}% (${volumeToDbLabel(nextVol)})`, x, y };
+      drawTimeline();
+      return;
+    }
+
     const deltaUs = Math.round(((e.clientX - drag.startClientX) / zoomPxPerSec) * US_PER_SEC);
 
     if (drag.kind === 'move') {
@@ -715,6 +844,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
     }
     dragRef.current = null;
     snapGuideXRef.current = null;
+    audioDragHudRef.current = null;
 
     if (drag.kind === 'scrub') return;
 
@@ -811,6 +941,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
         else if (parsed.kind === 'sticker') void addStickerClip(parsed.preset as StickerPreset, dropUs);
         else if (parsed.kind === 'vfx') void addVfxPreset(parsed.preset as VfxPreset);
         else if (parsed.kind === 'text') void addTextPresetClip(parsed.preset as TextPreset);
+        else if (parsed.kind === 'textTemplate') void addTextTemplateClip(parsed.preset as ComposedTextTemplate);
+        else if (parsed.kind === 'stock') void addStockMediaPreset((parsed.preset as StockMediaPreset).id);
       } catch {
         // ignore
       }
@@ -864,10 +996,41 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
             className="glass-btn"
             onClick={() => void autoCutSelectedClipToBeats()}
             disabled={!selectedClipId}
-            title="⚡ Tự động cắt clip đang chọn khớp theo toàn bộ Beat Markers"
+            title="Tự động cắt clip đang chọn khớp theo toàn bộ Beat Markers"
           >
-            ⚡ Beat-Cut
+            <Zap size={12} style={{ color: 'var(--amber)' }} /> Beat-Cut
           </button>
+          <button
+            className={`glass-btn ${showKeyframeGraph ? 'glass-btn-active' : ''}`}
+            onClick={() => setShowKeyframeGraph((v) => !v)}
+            title="Đồ thị Đường cong Keyframe Bezier"
+          >
+            <Diamond size={12} style={{ color: 'var(--amber)' }} /> Curves
+          </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              className={`glass-btn ${showVoiceoverPopover ? 'glass-btn-active' : ''}`}
+              onClick={() => setShowVoiceoverPopover((v) => !v)}
+              title="Thu âm Voiceover trực tiếp từ Micro Mac (3-2-1 + VU Meter)"
+            >
+              <Mic size={12} style={{ color: 'var(--rose)' }} /> Thu âm
+            </button>
+            {showVoiceoverPopover && (
+              <div
+                className="liquid-glass-modal"
+                style={{
+                  position: 'fixed',
+                  bottom: heightPx + 18,
+                  left: 140,
+                  width: 300,
+                  padding: 8,
+                  zIndex: 88,
+                }}
+              >
+                <VoiceoverRecorder compact onClose={() => setShowVoiceoverPopover(false)} />
+              </div>
+            )}
+          </div>
           <button className="glass-btn" onClick={() => void duplicateSelectedClip()} disabled={!selectedClipId} title="Nhân bản (hoặc Option+Drag)">
             <Copy size={13} />
           </button>
@@ -948,6 +1111,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
           </button>
         </div>
       </div>
+
+      {/* Expandable Bezier Keyframe Curve Graph Drawer */}
+      {showKeyframeGraph && (
+        <KeyframeGraphDrawer clip={selectedClip} onClose={() => setShowKeyframeGraph(false)} />
+      )}
 
       {/* Track Headers + Virtualized Canvas Body */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
@@ -1147,18 +1315,18 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 setContextMenu(null);
               }}
             >
-              📋 Copy Attributes
+              <ClipboardCopy size={12} /> Copy Attributes
             </button>
             {copiedAttributes && (
               <>
                 <button className="glass-btn" style={{ fontSize: 11, justifyContent: 'flex-start' }} onClick={() => { void pasteClipAttributes(contextMenu.clipId, 'color'); setContextMenu(null); }}>
-                  🎨 Dán Màu / 3D LUT
+                  <Palette size={12} /> Dán Màu / 3D LUT
                 </button>
                 <button className="glass-btn" style={{ fontSize: 11, justifyContent: 'flex-start' }} onClick={() => { void pasteClipAttributes(contextMenu.clipId, 'vfx'); setContextMenu(null); }}>
-                  ✨ Dán GPU VFX Stack
+                  <Sparkles size={12} /> Dán GPU VFX Stack
                 </button>
                 <button className="glass-btn" style={{ fontSize: 11, justifyContent: 'flex-start' }} onClick={() => { void pasteClipAttributes(contextMenu.clipId, 'all'); setContextMenu(null); }}>
-                  ⚡ Dán Tất Cả Thuộc Tính
+                  <Zap size={12} /> Dán Tất Cả Thuộc Tính
                 </button>
               </>
             )}
@@ -1170,7 +1338,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 setContextMenu(null);
               }}
             >
-              📑 Nhân Bản Clip
+              <Copy size={12} /> Nhân Bản Clip
             </button>
             {(contextMenu.kind === 'video' || contextMenu.kind === 'compound') && (
               <button
@@ -1181,7 +1349,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                   setContextMenu(null);
                 }}
               >
-                🔊 Tách Audio (Detach Audio)
+                <Volume2 size={12} /> Tách Audio (Detach Audio)
               </button>
             )}
             <button
@@ -1192,7 +1360,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
                 setContextMenu(null);
               }}
             >
-              ✂ Ripple Delete (Xóa & Kéo Khít)
+              <Scissors size={12} /> Ripple Delete (Xóa & Kéo Khít)
             </button>
           </div>
         </div>
