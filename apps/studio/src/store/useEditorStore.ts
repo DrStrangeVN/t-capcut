@@ -30,20 +30,19 @@ import { assetMediaUrl, engineApi, type ChatCutLlmConfig, type EngineHealth, typ
 import { playbackClock } from '../engine/PlaybackClock';
 import type { LoadedLutTexture } from '../engine/WebGLCompositor';
 import {
-  applyVideoTemplateToProject,
-  buildAutoBeatMontageProject,
   buildComposedTextStyle,
   buildTextStyleFromPreset,
-  insertSubTemplateAtPlayhead,
   TRANSITION_BY_ID,
   type AudioPreset,
-  type AutoMontageStyle,
-  type BuiltinLutPreset,
-  type ComposedTextTemplate,
-  type StickerPreset,
-  type TextPreset,
-  type VideoTemplatePreset,
-  type VfxPreset,
+} from '@t-capcut/presets/core';
+import type {
+  AutoMontageStyle,
+  BuiltinLutPreset,
+  ComposedTextTemplate,
+  StickerPreset,
+  TextPreset,
+  VideoTemplatePreset,
+  VfxPreset,
 } from '@t-capcut/presets';
 
 export type LeftPanelTab =
@@ -119,6 +118,9 @@ interface EditorState {
   retentionModalOpen: boolean;
   retentionTab: 'audit' | 'brandkit' | 'slots';
   shortcutsOpen: boolean;
+  viralClipperOpen: boolean;
+  batchFactoryOpen: boolean;
+  aiMediaBridgeOpen: boolean;
   brandKits: BrandKitRecord[];
   customTemplates: CustomTemplateRecord[];
   retentionReport: RetentionAuditReport | null;
@@ -212,7 +214,10 @@ interface EditorState {
   clearInOutPoints: () => Promise<void>;
   addMarkerAtPlayhead: (label?: string) => Promise<void>;
   deleteTranscriptSegmentFromVideo: (startUs: Microseconds, endUs: Microseconds, text: string) => Promise<void>;
-  downloadWhisperModel: (variant: 'tiny' | 'base') => Promise<void>;
+  downloadWhisperModel: (
+    variant: 'tiny' | 'base' | 'small' | 'large-v3-turbo' | 'large-v3-turbo-q5_0' | 'large-v3-turbo-q8_0',
+    includeCoreMl?: boolean
+  ) => Promise<void>;
   setAspectRatio: (ratio: Exclude<AspectRatioPreset, 'custom'>) => Promise<void>;
   toggleColoristMode: () => Promise<void>;
   toggleAmbientGlow: () => Promise<void>;
@@ -235,7 +240,12 @@ interface EditorState {
   rippleDeleteClip: (clipId?: string) => Promise<void>;
   detachAudioFromClip: (clipId?: string) => Promise<void>;
   replaceClipAsset: (clipId: string, newAssetId: string) => Promise<void>;
-  generateAiVoiceover: (text: string, language: 'vi' | 'en', voice?: string) => Promise<void>;
+  generateAiVoiceover: (
+    text: string,
+    language: 'vi' | 'en',
+    voice?: string,
+    extra?: { provider?: string; rate?: string; apiKey?: string; endpoint?: string; model?: string }
+  ) => Promise<void>;
   smartRemixSelectedMusic: () => Promise<void>;
   autoSyncSfxAtCuts: () => Promise<void>;
   autoColorMatchToPreviousClip: () => Promise<void>;
@@ -264,6 +274,10 @@ interface EditorState {
   setHomeHubOpen: (open: boolean) => void;
   setRetentionModalOpen: (open: boolean, tab?: 'audit' | 'brandkit' | 'slots') => void;
   setShortcutsOpen: (open: boolean) => void;
+  setViralClipperOpen: (open: boolean) => void;
+  setBatchFactoryOpen: (open: boolean) => void;
+  setAiMediaBridgeOpen: (open: boolean) => void;
+  refreshProjectsList: () => Promise<void>;
   loadBrandKits: () => Promise<void>;
   saveBrandKit: (kit: Partial<BrandKitRecord>) => Promise<void>;
   deleteBrandKit: (id: string) => Promise<void>;
@@ -381,11 +395,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   quickCreateTab: 'templates',
   mcpModalOpen: false,
   mcpOnline: false,
-  mcpToolCount: 36,
+  mcpToolCount: 42,
   homeHubOpen: false,
   retentionModalOpen: false,
   retentionTab: 'audit',
   shortcutsOpen: false,
+  viralClipperOpen: false,
+  batchFactoryOpen: false,
+  aiMediaBridgeOpen: false,
   brandKits: [],
   customTemplates: [],
   retentionReport: null,
@@ -1277,6 +1294,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           data: new Float32Array(loadedLut.data),
         });
       }
+      const { applyVideoTemplateToProject } = await import('@t-capcut/presets/templates');
       const nextProj = applyVideoTemplateToProject(p, template, slotAssets, musicRes?.asset ?? null, opts);
       if (loadedLut) {
         nextProj.luts = {
@@ -1934,14 +1952,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ statusMessage: `Đã cắt bỏ đoạn "${text.slice(0, 24)}..." khỏi video!` });
   },
 
-  downloadWhisperModel: async (variant) => {
-    set({ busyTask: `Đang tải Whisper ${variant} GGML về máy để chạy ASR Offline...` });
+  downloadWhisperModel: async (variant, includeCoreMl = true) => {
+    set({ busyTask: `Đang tải & thiết lập Whisper ${variant}${includeCoreMl ? ' + CoreML' : ''} cho ASR Tiếng Việt...` });
     try {
-      const res = await engineApi.downloadWhisperModel(variant);
+      const res = await engineApi.downloadWhisperModel(variant, includeCoreMl);
       const health = await engineApi.health();
+      const mb = Math.round(res.bytes / 1024 / 1024);
       set({
         health,
-        statusMessage: `Đã tải xong Whisper ${variant} (${Math.round(res.bytes / 1024 / 1024)} MB)!`,
+        statusMessage: `Sẵn sàng Whisper ${variant} (${mb} MB)${res.coreMlPath ? ' + CoreML ANE' : ''}${res.installHint ? ` · ${res.installHint}` : ''}`,
       });
     } catch (err) {
       set({ errorMessage: `Tải Whisper thất bại: ${err instanceof Error ? err.message : String(err)}` });
@@ -2252,12 +2271,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ statusMessage: `Đã thay Footage "${asset.name}" (giữ nguyên toàn bộ LUT/VFX/Keyframe)` });
   },
 
-  generateAiVoiceover: async (text, language, voice) => {
+  generateAiVoiceover: async (text, language, voice, extra) => {
     const p = get().project;
     if (!p || !text.trim()) return;
-    set({ busyTask: 'Đang tạo giọng đọc AI Voiceover Offline...' });
+    set({ busyTask: `Đang tạo giọng đọc Neural TTS (${extra?.provider || 'edge-tts'})...` });
     try {
-      const res = await engineApi.generateTtsVoiceover(text.trim(), language, voice);
+      const res = await engineApi.generateTtsVoiceover(text.trim(), language, voice, extra);
       const next = clone(p);
       next.assets[res.asset.id] = res.asset;
       const audioTrack = next.tracks.find((t) => t.type === 'audio') ?? next.tracks[0]!;
@@ -2323,7 +2342,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       await get().commitProject('Tạo AI Voiceover + Phụ đề', next);
       await get().loadWaveform(res.asset);
-      set({ selectedClipId: aClipId, statusMessage: 'Đã chèn giọng đọc AI + Phụ đề Karaoke khớp từng từ!' });
+      const used = res.providerUsed ? ` [${res.providerUsed}]` : '';
+      const note = res.fallbackNotice ? ` · ${res.fallbackNotice}` : '';
+      set({ selectedClipId: aClipId, statusMessage: `Đã chèn giọng đọc AI${used} + Phụ đề Karaoke!${note}` });
     } catch (err) {
       set({ errorMessage: `Lỗi AI Voiceover: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
@@ -2805,6 +2826,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setHomeHubOpen: (open) => set({ homeHubOpen: open }),
   setRetentionModalOpen: (open, tab) => set((s) => ({ retentionModalOpen: open, retentionTab: tab ?? s.retentionTab })),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+  setViralClipperOpen: (open) => set({ viralClipperOpen: open }),
+  setBatchFactoryOpen: (open) => set({ batchFactoryOpen: open }),
+  setAiMediaBridgeOpen: (open) => set({ aiMediaBridgeOpen: open }),
+  refreshProjectsList: async () => {
+    try {
+      const list = await engineApi.listProjects();
+      set({ projectsList: list.projects });
+    } catch {
+      // non-fatal
+    }
+  },
 
   loadBrandKits: async () => {
     try {
@@ -2954,6 +2986,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         const added = await engineApi.addBuiltinAudio(opts.musicPreset.id);
         musicAsset = added.asset;
       }
+      const { buildAutoBeatMontageProject } = await import('@t-capcut/presets/sub-templates');
       const next = buildAutoBeatMontageProject(p, {
         assets: visuals,
         musicAsset,
@@ -2973,6 +3006,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const p = get().project;
     if (!p) return;
     try {
+      const { insertSubTemplateAtPlayhead } = await import('@t-capcut/presets/sub-templates');
       const inserted = insertSubTemplateAtPlayhead(p, subId, get().playheadUs, { titleOverride, subtitleOverride });
       await get().commitProject(`Chèn Sub-Template (${subId})`, inserted.project);
       set({ statusMessage: `Đã chèn khối mẫu nhanh tại ${(get().playheadUs / US_PER_SEC).toFixed(1)}s!` });

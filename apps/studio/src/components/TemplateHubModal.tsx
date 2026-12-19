@@ -14,13 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { US_PER_SEC } from '@t-capcut/schema';
+import { AUDIO_BY_ID } from '@t-capcut/presets/core';
+import { LUT_BY_ID } from '@t-capcut/presets/luts';
+import { SUB_TEMPLATES_CATALOG } from '@t-capcut/presets/sub-templates';
 import {
-  AUDIO_BY_ID,
-  LUT_BY_ID,
-  SUB_TEMPLATES_CATALOG,
   TEMPLATE_CATEGORIES,
   VIDEO_TEMPLATES_CATALOG,
-} from '@t-capcut/presets';
+} from '@t-capcut/presets/templates';
 import { engineApi } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
 import { TemplateLivePreview } from './TemplateLivePreview';

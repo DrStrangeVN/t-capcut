@@ -7,7 +7,7 @@ import { ProjectDatabase } from '@t-capcut/engine';
 import { MCP_TOOLS, TCapCutMcpHandler } from '../index.js';
 
 describe('@t-capcut/mcp', () => {
-  it('handles MCP v8.0 initialize, 37 tools/list, CapCut Vault search, resources, prompts, legacy aliases, and super-workflow tools', async () => {
+  it('handles MCP v9.0 initialize, 42 tools/list, CapCut Vault search, resources, prompts, legacy aliases, and v9.0 super-workflow tools', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-mcp-'));
     const db = new ProjectDatabase(path.join(tmpDir, 'tcapcut.sqlite'));
     db.createProject('p_mcp', 'MCP Demo');
@@ -18,12 +18,12 @@ describe('@t-capcut/mcp', () => {
         serverInfo: { name: string; version: string };
       };
       assert.equal(init.serverInfo.name, 'tcapcut-mcp-server');
-      assert.equal(init.serverInfo.version, '8.0.0');
+      assert.equal(init.serverInfo.version, '9.0.0');
 
       const listed = (await handler.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as {
         tools: typeof MCP_TOOLS;
       };
-      assert.equal(listed.tools.length, 37);
+      assert.equal(listed.tools.length, 42);
 
       // v8.0 CapCut Vault preset discovery via MCP (fonts & cloned 3D LUTs)
       const ccFonts = (await handler.handleRpc({
@@ -184,6 +184,141 @@ describe('@t-capcut/mcp', () => {
         params: { name: 'script_to_viral_short', arguments: { script: 'Hello world' } },
       })) as { messages: unknown[] };
       assert.equal(promptRes.messages.length, 1);
+
+      // Regression: tcapcut_add_sticker_clip preserves imageFilename for animated CapCut GIF stickers
+      const stickerSearch = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 90,
+        method: 'tools/call',
+        params: { name: 'tcapcut_search_presets', arguments: { catalog: 'stickers', query: 'CapCut', limit: 5 } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!stickerSearch.isError);
+      const gifStickerItem = (JSON.parse(stickerSearch.content[0].text) as { items: Array<{ id: string }> }).items[0];
+      assert.ok(gifStickerItem);
+      const addStkRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 91,
+        method: 'tools/call',
+        params: { name: 'tcapcut_add_sticker_clip', arguments: { projectId: 'p_mcp', presetId: gifStickerItem.id, startSec: 0, durationSec: 2 } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!addStkRes.isError);
+      const stkClipId = (JSON.parse(addStkRes.content[0].text) as { clipId: string }).clipId;
+      assert.ok(db.getProject('p_mcp')?.clips[stkClipId]?.sticker?.imageFilename, 'Sticker clip must retain imageFilename');
+
+      // v9.0 Tool: tcapcut_import_capcut_draft with Keyframe Bezier + Speed Ramp + Audio FX + Beats
+      const importDraftRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 92,
+        method: 'tools/call',
+        params: {
+          name: 'tcapcut_import_capcut_draft',
+          arguments: {
+            draftJson: {
+              name: 'CapCut v9 Fidelity',
+              canvas_config: { width: 1080, height: 1920, ratio: '9:16' },
+              fps: 30,
+              materials: {
+                videos: [{ id: 'v1', path: '/tmp/sample.mp4', duration: 5_000_000, width: 1080, height: 1920, type: 'video' }],
+                audios: [{ id: 'a1', path: '/tmp/bgm.mp3', duration: 5_000_000, name: 'Beat Track' }],
+                speeds: [{ id: 'sp1', mode: 1, speed: 1.5, curve_infos: [{ position: 0, speed: 0.6 }, { position: 0.5, speed: 2.5 }, { position: 1, speed: 1.0 }] }],
+                audio_effects: [{ id: 'ae1', name: 'Podcast Denoise', type: 'denoise' }],
+                beats: [{ id: 'bt1', user_beats: [500_000, 1_000_000, 1_500_000] }],
+              },
+              tracks: [
+                {
+                  id: 'tr_v',
+                  type: 'video',
+                  segments: [
+                    {
+                      id: 'seg_v1',
+                      material_id: 'v1',
+                      target_timerange: { start: 0, duration: 4_000_000 },
+                      source_timerange: { start: 0, duration: 4_000_000 },
+                      extra_material_refs: ['sp1'],
+                      common_keyframes: [
+                        {
+                          property_type: 'KFTypeScaleX',
+                          keyframe_list: [
+                            { time_offset: 0, values: [1.0], curveType: 'Bezier', left_control: { x: 0.25, y: 0.1 }, right_control: { x: 0.25, y: 1.0 } },
+                            { time_offset: 2_000_000, values: [1.4], curveType: 'Line' },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  id: 'tr_a',
+                  type: 'audio',
+                  segments: [
+                    {
+                      id: 'seg_a1',
+                      material_id: 'a1',
+                      target_timerange: { start: 0, duration: 4_000_000 },
+                      source_timerange: { start: 0, duration: 4_000_000 },
+                      extra_material_refs: ['ae1', 'bt1'],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!importDraftRes.isError, `tcapcut_import_capcut_draft failed: ${importDraftRes.content[0]?.text}`);
+      const importedDraft = JSON.parse(importDraftRes.content[0].text) as {
+        projectId: string;
+        report: { keyframeCount: number; speedRampCount: number; audioEffectCount: number; beatMarkerCount: number };
+      };
+      assert.ok(importedDraft.report.keyframeCount >= 2);
+      assert.ok(importedDraft.report.speedRampCount >= 1);
+      assert.ok(importedDraft.report.audioEffectCount >= 1);
+      assert.ok(importedDraft.report.beatMarkerCount >= 3);
+
+      // v9.0 Tool: tcapcut_generate_ai_media (offline procedural image snapped to imported beat marker!)
+      const brollRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 93,
+        method: 'tools/call',
+        params: {
+          name: 'tcapcut_generate_ai_media',
+          arguments: {
+            projectId: importedDraft.projectId,
+            provider: 'local-procedural',
+            mediaType: 'image',
+            prompt: 'Neon cyber skyline B-roll',
+            startSec: 1.08,
+            snapToBeat: true,
+            insertToTimeline: true,
+          },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!brollRes.isError, `tcapcut_generate_ai_media failed: ${brollRes.content[0]?.text}`);
+      const brollPayload = JSON.parse(brollRes.content[0].text) as { insertedClipId?: string; snappedTimeSec?: number };
+      assert.ok(brollPayload.insertedClipId);
+      assert.equal(brollPayload.snappedTimeSec, 1, 'Expected B-roll start time to snap to 1.0s beat marker');
+
+      // v9.0 Tool: tcapcut_batch_factory (2-row CSV batch build + retention audit)
+      const batchFactoryRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 94,
+        method: 'tools/call',
+        params: {
+          name: 'tcapcut_batch_factory',
+          arguments: {
+            csvText:
+              'projectName,scriptText,aspectRatio,generateVoiceover\n' +
+              '"Batch Item 1","[Hook] Mở đầu siêu cuốn. [CTA] Đăng ký ngay!","9:16","false"\n' +
+              '"Batch Item 2","[Hook] Bí quyết dựng video nhanh. [CTA] Thử liền tay!","9:16","false"',
+            defaults: { autoAuditFix: true, autoExport: false },
+          },
+        },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!batchFactoryRes.isError, `tcapcut_batch_factory failed: ${batchFactoryRes.content[0]?.text}`);
+      const batchReport = JSON.parse(batchFactoryRes.content[0].text) as { total: number; succeeded: number; failed: number };
+      assert.equal(batchReport.total, 2);
+      assert.equal(batchReport.succeeded, 2);
+      assert.equal(batchReport.failed, 0);
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

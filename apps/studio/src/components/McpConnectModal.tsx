@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Play, RefreshCw, Shield, Terminal, Wrench, X } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Globe, Play, RefreshCw, Shield, Terminal, Wrench, X } from 'lucide-react';
 import { engineApi } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
 
 type McpStatusData = Awaited<ReturnType<typeof engineApi.getMcpStatus>>;
+type MuseMcpStatusData = Awaited<ReturnType<typeof engineApi.getMuseMcpStatus>>;
+type MuseTier = 'read_only' | 'safe_control' | 'full';
 type ClientTab = 'antigravity' | 'claudeDesktop' | 'cursorHttp' | 'codexToml' | 'claudeCodeCli';
 
 export const McpConnectModal: React.FC = () => {
@@ -13,6 +15,9 @@ export const McpConnectModal: React.FC = () => {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [data, setData] = useState<McpStatusData | null>(null);
+  const [museData, setMuseData] = useState<MuseMcpStatusData | null>(null);
+  const [museRevealedToken, setMuseRevealedToken] = useState<string | null>(null);
+  const [museBusy, setMuseBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [clientTab, setClientTab] = useState<ClientTab>('antigravity');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -24,8 +29,12 @@ export const McpConnectModal: React.FC = () => {
   const refresh = async () => {
     setLoading(true);
     try {
-      const res = await engineApi.getMcpStatus();
+      const [res, muse] = await Promise.all([
+        engineApi.getMcpStatus(),
+        engineApi.getMuseMcpStatus(false).catch(() => null),
+      ]);
       setData(res);
+      if (muse) setMuseData(muse);
     } catch {
       // non-fatal
     } finally {
@@ -90,6 +99,80 @@ export const McpConnectModal: React.FC = () => {
       setStatusMessage('Đã tạo mới MCP Bearer Token!');
     } catch (err) {
       setStatusMessage(`Lỗi đổi Token: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleMuseToggle = async () => {
+    if (!museData || museBusy) return;
+    setMuseBusy(true);
+    try {
+      const next = await engineApi.updateMuseMcpConfig({ enabled: !museData.remoteEnabled });
+      setMuseData(next);
+      setStatusMessage(next.remoteEnabled ? 'Đã bật Muse Remote MCP.' : 'Đã tạm dừng Muse Remote MCP.');
+    } catch (err) {
+      setStatusMessage(`Lỗi cập nhật Muse Remote MCP: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMuseBusy(false);
+    }
+  };
+
+  const handleMusePermission = async (tier: MuseTier) => {
+    if (!museData || museBusy || museData.permission === tier) return;
+    setMuseBusy(true);
+    try {
+      const next = await engineApi.updateMuseMcpConfig({ permission: tier });
+      setMuseData(next);
+      setStatusMessage(`Đã chuyển quyền Muse Remote MCP sang ${tier} (${next.allowedToolCount}/${next.totalToolCount} công cụ).`);
+    } catch (err) {
+      setStatusMessage(`Lỗi đổi quyền Muse Remote MCP: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMuseBusy(false);
+    }
+  };
+
+  const handleMuseRevealToggle = async () => {
+    if (museRevealedToken) {
+      setMuseRevealedToken(null);
+      return;
+    }
+    setMuseBusy(true);
+    try {
+      const revealed = await engineApi.getMuseMcpStatus(true);
+      setMuseData(revealed);
+      setMuseRevealedToken(revealed.token ?? null);
+    } catch (err) {
+      setStatusMessage(`Lỗi tải Muse Bearer Token: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMuseBusy(false);
+    }
+  };
+
+  const handleMuseCopyToken = async () => {
+    try {
+      let tok = museRevealedToken;
+      if (!tok) {
+        const revealed = await engineApi.getMuseMcpStatus(true);
+        setMuseData(revealed);
+        tok = revealed.token ?? null;
+      }
+      if (tok) await copyText('muse-tok', tok);
+    } catch (err) {
+      setStatusMessage(`Lỗi sao chép Muse Bearer Token: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleMuseRotateToken = async () => {
+    if (museBusy) return;
+    setMuseBusy(true);
+    try {
+      const rotated = await engineApi.rotateMuseMcpToken();
+      setMuseData(rotated);
+      setMuseRevealedToken(rotated.token ?? null);
+      setStatusMessage('Đã xoay mới Muse Remote Bearer Token (0600).');
+    } catch (err) {
+      setStatusMessage(`Lỗi xoay Muse Token: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMuseBusy(false);
     }
   };
 
@@ -196,6 +279,107 @@ export const McpConnectModal: React.FC = () => {
                     {copiedKey === 'tok' ? <Check size={13} /> : <Copy size={13} />}
                   </button>
                   <button className="glass-btn" onClick={() => void handleRotateToken()}>Đổi Token</button>
+                </div>
+              )}
+            </div>
+
+            {/* Muse Remote MCP Control Card */}
+            <div className="v7-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 650, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Globe size={13} style={{ color: 'var(--accent)' }} /> Muse Remote MCP (Tailscale)
+                </span>
+                <button
+                  className={`glass-btn ${museData?.remoteEnabled ? 'glass-btn-active' : ''}`}
+                  style={{ fontSize: 11, padding: '3px 9px' }}
+                  disabled={museBusy || !museData}
+                  onClick={() => void handleMuseToggle()}
+                >
+                  {museData?.remoteEnabled ? 'BẬT' : 'TẮT'}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                {(
+                  [
+                    ['read_only', 'Read Only'],
+                    ['safe_control', 'Safe Control'],
+                    ['full', 'Full Access'],
+                  ] as Array<[MuseTier, string]>
+                ).map(([tier, label]) => (
+                  <button
+                    key={tier}
+                    className={`glass-btn ${museData?.permission === tier ? 'glass-btn-active' : ''}`}
+                    style={{ fontSize: 11, padding: '3px 9px', borderRadius: 99 }}
+                    disabled={museBusy || !museData}
+                    onClick={() => void handleMusePermission(tier)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {museData && (
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', marginLeft: 'auto' }}>
+                    {museData.allowedToolCount}/{museData.totalToolCount} tools
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  className="glass-input mono"
+                  readOnly
+                  value={museData?.localMuseEndpoint ?? `http://127.0.0.1:${data?.port ?? 47890}/muse/mcp`}
+                />
+                <button
+                  className="glass-btn"
+                  title="Copy Muse Endpoint"
+                  onClick={() => void copyText('muse-url', museData?.localMuseEndpoint ?? `http://127.0.0.1:${data?.port ?? 47890}/muse/mcp`)}
+                >
+                  {copiedKey === 'muse-url' ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  className="glass-input mono"
+                  readOnly
+                  value={museRevealedToken ?? museData?.maskedToken ?? '••••••••'}
+                />
+                <button
+                  className="glass-btn"
+                  title={museRevealedToken ? 'Hide Token' : 'Reveal Token'}
+                  disabled={museBusy || !museData}
+                  onClick={() => void handleMuseRevealToggle()}
+                >
+                  {museRevealedToken ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+                <button
+                  className="glass-btn"
+                  title="Copy Bearer Token"
+                  disabled={museBusy || !museData}
+                  onClick={() => void handleMuseCopyToken()}
+                >
+                  {copiedKey === 'muse-tok' ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+                <button
+                  className="glass-btn"
+                  disabled={museBusy || !museData}
+                  onClick={() => void handleMuseRotateToken()}
+                >
+                  Xoay Token
+                </button>
+              </div>
+
+              {museData && (
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input className="glass-input mono" style={{ fontSize: 10.5 }} readOnly value={museData.tailscaleServeCommand} />
+                  <button
+                    className="glass-btn"
+                    title="Copy tailscale serve command"
+                    onClick={() => void copyText('muse-ts', museData.tailscaleServeCommand)}
+                  >
+                    {copiedKey === 'muse-ts' ? <Check size={13} /> : <Copy size={13} />}
+                  </button>
                 </div>
               )}
             </div>

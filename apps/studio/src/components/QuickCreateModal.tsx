@@ -15,15 +15,16 @@ import {
 } from 'lucide-react';
 import {
   AUDIO_MUSIC_CATALOG,
-  LUTS_CATALOG,
   SCRIPT_BLUEPRINTS,
-  SUB_TEMPLATES_CATALOG,
+  parseScriptToScenes,
+} from '@t-capcut/presets/core';
+import { LUTS_CATALOG } from '@t-capcut/presets/luts';
+import { SUB_TEMPLATES_CATALOG, type AutoMontageStyle } from '@t-capcut/presets/sub-templates';
+import {
   TEMPLATE_CATEGORIES,
   VIDEO_TEMPLATES_CATALOG,
-  parseScriptToScenes,
-  type AutoMontageStyle,
   type VideoTemplatePreset,
-} from '@t-capcut/presets';
+} from '@t-capcut/presets/templates';
 import type { AspectRatioPreset } from '@t-capcut/schema';
 import { useEditorStore } from '../store/useEditorStore';
 import { TemplateLivePreview } from './TemplateLivePreview';

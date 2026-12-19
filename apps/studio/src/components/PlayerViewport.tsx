@@ -33,7 +33,7 @@ import {
 import type { ComposedTextTemplate, StickerPreset, StockMediaPreset, TextPreset, VfxPreset } from '@t-capcut/presets';
 import { assetMediaUrl } from '../engine/api';
 import { AudioGraphEngine } from '../engine/AudioGraphEngine';
-import { renderAllOverlays2D } from '../engine/OverlayRenderer';
+import { renderAllOverlays2D, subscribeOverlayAssetReady } from '../engine/OverlayRenderer';
 import { playbackClock } from '../engine/PlaybackClock';
 import {
   applyMaskGizmoDrag,
@@ -136,6 +136,7 @@ export const PlayerViewport: React.FC = () => {
   const mediaSrcSignatureRef = useRef<Map<string, string>>(new Map());
   const maskElementsRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const dragRef = useRef<GizmoDragState | null>(null);
+  const assetReadyVersionRef = useRef(0);
 
   const project = useEditorStore((s) => s.project);
   const nestedScopeId = useEditorStore((s) => s.nestedScopeId);
@@ -249,6 +250,9 @@ export const PlayerViewport: React.FC = () => {
         if (!img || !(img instanceof HTMLImageElement)) {
           img = new Image();
           img.crossOrigin = 'anonymous';
+          img.addEventListener('load', () => {
+            assetReadyVersionRef.current += 1;
+          });
           img.src = streamSrc;
           map.set(clip.id, img);
           sigMap.set(clip.id, streamSrc);
@@ -331,42 +335,7 @@ export const PlayerViewport: React.FC = () => {
       flatClips.reduce((m, c) => Math.max(m, c.timelineStartUs + c.durationUs), 0)
     );
 
-    const tick = (now: number) => {
-      const dtMs = Math.min(80, Math.max(0, now - lastTs));
-      lastTs = now;
-
-      let curUs = playbackClock.getTimeUs();
-      const playing = playbackClock.isPlaying();
-      const shuttle = playbackClock.getShuttleRate();
-
-      if (playing) {
-        curUs += Math.round(dtMs * 1000 * shuttle);
-        const inPt = project.inPointUs;
-        const outPt = project.outPointUs;
-        if (inPt != null && outPt != null && outPt > inPt + 100_000) {
-          if (curUs >= outPt) curUs = inPt;
-          else if (curUs < inPt) curUs = outPt - 50_000;
-        } else if (curUs >= totalDurationUs) {
-          curUs = 0;
-          playbackClock.setPlaying(false);
-          setIsPlaying(false);
-        } else if (curUs < 0) {
-          curUs = 0;
-          playbackClock.setPlaying(false);
-          setIsPlaying(false);
-        }
-        playbackClock.setTimeUs(curUs);
-      }
-
-      // Direct DOM timecode & shuttle badge update (0 React re-render)
-      if (timecodeRef.current) {
-        timecodeRef.current.textContent = formatTimecode(curUs);
-      }
-      if (shuttleBadgeRef.current) {
-        shuttleBadgeRef.current.textContent = playing && shuttle !== 1 ? `${shuttle}x` : '';
-      }
-
-      // Render 2D Overlays + Behind-Subject Text Depth Sandwich
+    const drawOverlaysAt = (curUs: number): boolean => {
       const ovCanvas = overlayCanvasRef.current;
       const w = project.settings.width;
       const h = project.settings.height;
@@ -403,6 +372,52 @@ export const PlayerViewport: React.FC = () => {
           });
         }
       }
+      return hasBehindTexts;
+    };
+
+    const unsubAssetReady = subscribeOverlayAssetReady(() => {
+      assetReadyVersionRef.current += 1;
+      lastRenderKey = '';
+      drawOverlaysAt(playbackClock.getTimeUs());
+    });
+
+    const tick = (now: number) => {
+      const dtMs = Math.min(80, Math.max(0, now - lastTs));
+      lastTs = now;
+
+      let curUs = playbackClock.getTimeUs();
+      const playing = playbackClock.isPlaying();
+      const shuttle = playbackClock.getShuttleRate();
+
+      if (playing) {
+        curUs += Math.round(dtMs * 1000 * shuttle);
+        const inPt = project.inPointUs;
+        const outPt = project.outPointUs;
+        if (inPt != null && outPt != null && outPt > inPt + 100_000) {
+          if (curUs >= outPt) curUs = inPt;
+          else if (curUs < inPt) curUs = outPt - 50_000;
+        } else if (curUs >= totalDurationUs) {
+          curUs = 0;
+          playbackClock.setPlaying(false);
+          setIsPlaying(false);
+        } else if (curUs < 0) {
+          curUs = 0;
+          playbackClock.setPlaying(false);
+          setIsPlaying(false);
+        }
+        playbackClock.setTimeUs(curUs);
+      }
+
+      // Direct DOM timecode & shuttle badge update (0 React re-render)
+      if (timecodeRef.current) {
+        timecodeRef.current.textContent = formatTimecode(curUs);
+      }
+      if (shuttleBadgeRef.current) {
+        shuttleBadgeRef.current.textContent = playing && shuttle !== 1 ? `${shuttle}x` : '';
+      }
+
+      // Render 2D Overlays + Behind-Subject Text Depth Sandwich
+      const hasBehindTexts = drawOverlaysAt(curUs);
 
       // Active media & audio synchronization per clip.id
       const activeClips = flatClips.filter(
@@ -462,7 +477,7 @@ export const PlayerViewport: React.FC = () => {
       const cmp = compareStateRef.current;
       const hp = useEditorStore.getState().hoverPreview;
       const pScale = project.settings.previewScale ?? 1;
-      const renderKey = `${project.updatedAt}:${curUs}:${nestedScopeId ?? ''}:${cmp.active ? cmp.splitX.toFixed(3) : 'off'}:${pScale}:${hp ? `${hp.kind}_${hp.id}` : 'none'}:${Object.keys(project.clips).length}`;
+      const renderKey = `${project.updatedAt}:${curUs}:${nestedScopeId ?? ''}:${cmp.active ? cmp.splitX.toFixed(3) : 'off'}:${pScale}:${hp ? `${hp.kind}_${hp.id}` : 'none'}:${Object.keys(project.clips).length}:${assetReadyVersionRef.current}`;
       if (comp && (playing || renderKey !== lastRenderKey || activeClips.some((c) => c.kind === 'video'))) {
         lastRenderKey = renderKey;
         const tStart = performance.now();
@@ -515,7 +530,10 @@ export const PlayerViewport: React.FC = () => {
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      unsubAssetReady();
+    };
   }, [project, nestedScopeId, setIsPlaying, setAmbientGlowColor, ambientGlowColor]);
 
   const effectiveClips = project ? resolveEffectiveClips(project, nestedScopeId) : [];
@@ -821,14 +839,14 @@ export const PlayerViewport: React.FC = () => {
       {/* Viewport Header Bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, zIndex: 2, gap: 6, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-          <Film size={13} color="#22d3ee" />
+          <Film size={13} color="var(--cyan)" />
           <span>Preview</span>
           {project && (
-            <span className="mono" style={{ padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.06)', color: '#e2e8f0', fontSize: 10.5 }}>
+            <span className="mono" style={{ padding: '2px 6px', borderRadius: 6, background: 'var(--raised)', border: '1px solid var(--line)', color: 'var(--text)', fontSize: 10.5 }}>
               {project.settings.width}×{project.settings.height} · {project.settings.fps}fps
             </span>
           )}
-          <span ref={renderMsRef} className="mono" style={{ fontSize: 10.5, color: '#34d399' }}>
+          <span ref={renderMsRef} className="mono" style={{ fontSize: 10.5, color: 'var(--green)' }}>
             GPU 0ms
           </span>
         </div>
@@ -1232,7 +1250,7 @@ export const PlayerViewport: React.FC = () => {
                 zIndex: 14,
               }}
             >
-              <div className="liquid-glass-pill" style={{ padding: '7px 14px', fontSize: 12, fontWeight: 700, color: '#fff' }}>
+              <div className="liquid-glass-pill" style={{ padding: '7px 14px', fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
                 Thả vào đây để đặt trực tiếp lên Canvas
               </div>
             </div>
@@ -1472,20 +1490,21 @@ export const PlayerViewport: React.FC = () => {
                 textAlign: 'center',
               }}
             >
-              <Sparkles size={24} style={{ color: 'var(--accent)' }} />
-              <div style={{ fontWeight: 600, color: 'var(--text)' }}>Bắt đầu nhanh trong 1 click</div>
-              <div style={{ fontSize: 12, color: 'var(--muted)', maxWidth: 280 }}>
-                Chọn từ 84 mẫu làm nhanh, dán kịch bản để AI dựng tự động hoặc kéo thả video vào cột Media.
+              <Sparkles size={24} style={{ color: '#38bdf8' }} />
+              <div style={{ fontWeight: 600, color: '#f3f5f9' }}>Bắt đầu nhanh trong 1 click</div>
+              <div style={{ fontSize: 12, color: '#cbd5e1', maxWidth: 280 }}>
+                Chọn từ 344+ mẫu làm nhanh, dán kịch bản để AI dựng tự động hoặc kéo thả video vào cột Media.
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                 <button
                   className="glass-btn glass-btn-primary"
                   onClick={() => useEditorStore.getState().setQuickCreateOpen(true, 'templates')}
                 >
-                  Mẫu Làm Nhanh (84)
+                  Mẫu Làm Nhanh (344+)
                 </button>
                 <button
                   className="glass-btn"
+                  style={{ color: '#f3f5f9', backgroundColor: 'rgba(255,255,255,0.12)', borderColor: 'rgba(255,255,255,0.22)' }}
                   onClick={() => useEditorStore.getState().setQuickCreateOpen(true, 'script')}
                 >
                   AI Kịch Bản → Video
@@ -1499,15 +1518,15 @@ export const PlayerViewport: React.FC = () => {
       {/* Floating Refractive Liquid Glass Transport Capsule + Stereo VU Meter */}
       <div style={{ display: 'flex', justifyContent: 'center', marginTop: 10, zIndex: 2 }}>
         <div className="liquid-glass-pill" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 14px' }}>
-          <span ref={timecodeRef} className="mono" style={{ fontSize: 12, color: '#22d3ee', minWidth: 88 }}>
+          <span ref={timecodeRef} className="mono" style={{ fontSize: 12, color: 'var(--cyan)', minWidth: 88 }}>
             {formatTimecode(playheadUs)}
           </span>
-          <span ref={shuttleBadgeRef} className="mono" style={{ fontSize: 10.5, color: '#fbbf24', minWidth: 18 }} />
+          <span ref={shuttleBadgeRef} className="mono" style={{ fontSize: 10.5, color: 'var(--amber)', minWidth: 18 }} />
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
             / {formatTimecode(totalDurationUs)}
           </span>
 
-          <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.14)' }} />
+          <div style={{ width: 1, height: 18, background: 'var(--line2)' }} />
 
           <button className="glass-btn" onClick={() => setPlayheadUs(0)} title="Về đầu (Home)">
             <SkipBack size={13} />
@@ -1524,17 +1543,17 @@ export const PlayerViewport: React.FC = () => {
             <SkipForward size={13} />
           </button>
 
-          <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.14)' }} />
+          <div style={{ width: 1, height: 18, background: 'var(--line2)' }} />
 
           {/* Stereo L/R dBFS Meter */}
           <div title="Master Audio Stereo VU Meter (L/R)" style={{ width: 52, display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <div style={{ height: 4, background: 'rgba(255,255,255,0.1)', borderRadius: 3, overflow: 'hidden' }}>
+            <div style={{ height: 4, background: 'var(--track)', borderRadius: 3, overflow: 'hidden' }}>
               <div
                 ref={vuLeftRef}
                 style={{ width: '0%', height: '100%', background: 'linear-gradient(90deg, #34d399, #fbbf24 80%, #fb7185)', transition: 'width 40ms linear' }}
               />
             </div>
-            <div style={{ height: 4, background: 'rgba(255,255,255,0.1)', borderRadius: 3, overflow: 'hidden' }}>
+            <div style={{ height: 4, background: 'var(--track)', borderRadius: 3, overflow: 'hidden' }}>
               <div
                 ref={vuRightRef}
                 style={{ width: '0%', height: '100%', background: 'linear-gradient(90deg, #34d399, #fbbf24 80%, #fb7185)', transition: 'width 40ms linear' }}
@@ -1545,7 +1564,7 @@ export const PlayerViewport: React.FC = () => {
             -- LUFS
           </span>
 
-          <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.14)' }} />
+          <div style={{ width: 1, height: 18, background: 'var(--line2)' }} />
 
           <button className="glass-btn" onClick={() => void splitClipAtPlayhead()} title="Cắt đôi tại Playhead (Cmd+B)">
             <Scissors size={13} /> Split

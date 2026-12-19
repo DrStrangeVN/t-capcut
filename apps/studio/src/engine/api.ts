@@ -87,10 +87,19 @@ export interface EngineHealth {
     appleSpeechAvailable?: boolean;
     whisperCliPath: string | null;
     whisperModelPath: string | null;
+    whisperCoreMlAvailable?: boolean;
     parakeetCliPath: string | null;
     rnnoiseModelPath?: string | null;
     ffmpegAvailable?: boolean;
     ffprobeAvailable?: boolean;
+    headlessWysiwygAvailable?: boolean;
+    tts?: {
+      edgeTtsBuiltIn: boolean;
+      edgeTtsCli: string | null;
+      kokoroCli: string | null;
+      f5TtsCli: string | null;
+      macOsSay: boolean;
+    };
   };
 }
 
@@ -211,10 +220,38 @@ export const engineApi = {
       body: JSON.stringify({ path: filePath }),
     }),
   getSystemFonts: () => reqJson<{ fonts: string[] }>('/api/system/fonts'),
-  generateTtsVoiceover: (text: string, language: 'vi' | 'en' = 'vi', voice?: string) =>
-    reqJson<{ asset: MediaAsset; segment: TranscriptSegment }>('/api/ai/tts', {
+  listTtsVoices: () =>
+    reqJson<{
+      voices: Array<{ id: string; name: string; language: 'vi' | 'en'; gender: 'female' | 'male'; provider: string; style?: string }>;
+      capabilities: { edgeTtsBuiltIn: boolean; edgeTtsCli: string | null; kokoroCli: string | null; f5TtsCli: string | null; macOsSay: boolean };
+    }>('/api/ai/tts/voices'),
+  generateTtsVoiceover: (
+    text: string,
+    language: 'vi' | 'en' = 'vi',
+    voice?: string,
+    extra?: { provider?: string; rate?: string; apiKey?: string; endpoint?: string; model?: string }
+  ) =>
+    reqJson<{ asset: MediaAsset; segment: TranscriptSegment; providerUsed?: string; voiceUsed?: string; fallbackNotice?: string }>('/api/ai/tts', {
       method: 'POST',
-      body: JSON.stringify({ text, language, voice }),
+      body: JSON.stringify({ text, language, voice, ...(extra ?? {}) }),
+    }),
+  searchRoyaltyFreeAudio: (body: { query: string; kind?: 'music' | 'sfx'; provider?: 'openverse' | 'pixabay' | 'freesound'; apiKey?: string; limit?: number }) =>
+    reqJson<{
+      provider: string;
+      items: Array<{ id: string; title: string; artist: string; source: string; license: string; durationSec: number; previewUrl: string; downloadUrl: string; tags: string[]; kind: 'music' | 'sfx' }>;
+    }>('/api/audio/search-royalty-free', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  downloadRemoteAudio: (body: { url: string; title?: string; detectBeatsGrid?: boolean }) =>
+    reqJson<{ asset: MediaAsset }>('/api/audio/download-url', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  importAudioFolder: (folderPath: string, limit = 20, detectBeatsGrid = false) =>
+    reqJson<{ folderPath: string; imported: MediaAsset[]; skipped: number }>('/api/audio/import-folder', {
+      method: 'POST',
+      body: JSON.stringify({ folderPath, limit, detectBeatsGrid }),
     }),
   smartRemixMusic: (assetId: string, targetDurationUs: number, outroStartUs?: number) =>
     reqJson<{ asset: MediaAsset }>('/api/audio/smart-remix', {
@@ -272,10 +309,10 @@ export const engineApi = {
       method: 'POST',
       body: JSON.stringify({ projectId, templateName }),
     }),
-  downloadWhisperModel: (variant: 'tiny' | 'base' = 'tiny') =>
-    reqJson<{ modelPath: string; bytes: number }>('/api/ai/download-whisper', {
+  downloadWhisperModel: (variant: string = 'large-v3-turbo-q5_0', includeCoreMl = true) =>
+    reqJson<{ modelPath: string; bytes: number; coreMlPath?: string | null; whisperCliInstalled?: boolean; installHint?: string }>('/api/ai/setup-whisper', {
       method: 'POST',
-      body: JSON.stringify({ variant }),
+      body: JSON.stringify({ variant, includeCoreMl }),
     }),
   importCapCutDraft: (draft: unknown, projectId?: string) =>
     reqJson<{ project: Project }>('/api/interop/import-capcut', {
@@ -332,19 +369,37 @@ export const engineApi = {
           reject(new Error('WS error'));
         };
       });
-      const ackQueue: Array<() => void> = [];
+      const ackQueue: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+      let closedError: Error | null = null;
+      const failPending = (reason: string) => {
+        if (!closedError) closedError = new Error(reason);
+        while (ackQueue.length > 0) {
+          ackQueue.shift()?.reject(closedError);
+        }
+      };
       ws.onmessage = () => {
-        ackQueue.shift()?.();
+        ackQueue.shift()?.resolve();
+      };
+      ws.onerror = () => {
+        failPending('WYSIWYG WebSocket error');
+      };
+      ws.onclose = () => {
+        failPending('WYSIWYG WebSocket closed unexpectedly');
       };
       return {
         sendFrame: (rgba: Uint8Array) =>
           new Promise<void>((resolve, reject) => {
             if (ws.readyState !== WebSocket.OPEN) {
-              reject(new Error('WS closed'));
+              reject(closedError ?? new Error('WS closed'));
               return;
             }
-            ackQueue.push(resolve);
-            ws.send(rgba);
+            ackQueue.push({ resolve, reject });
+            try {
+              ws.send(rgba);
+            } catch (err) {
+              ackQueue.pop();
+              reject(err instanceof Error ? err : new Error(String(err)));
+            }
           }),
         close: () => {
           try {
@@ -364,10 +419,18 @@ export const engineApi = {
       body: JSON.stringify({ projectId, clipId }),
     }),
   startExport: (projectId: string, options: Record<string, unknown>) =>
-    reqJson<{ jobId: string; outputPath: string; mode: string }>('/api/export/start', {
+    reqJson<{ jobId: string; outputPath: string; mode: string; inputFormat?: 'rgba' | 'h264' }>('/api/export/start', {
       method: 'POST',
       body: JSON.stringify({ projectId, options }),
     }),
+  attachWysiwygPipe: (jobId: string, inputFormat: 'rgba' | 'h264') =>
+    reqJson<{ ok: boolean; jobId: string; inputFormat: 'rgba' | 'h264'; outputPath?: string }>(
+      `/api/export/${encodeURIComponent(jobId)}/attach-pipe`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ inputFormat }),
+      }
+    ),
   sendWysiwygFrame: async (jobId: string, rgba: Uint8Array): Promise<void> => {
     const res = await fetch(`${API_BASE}/api/export/${encodeURIComponent(jobId)}/frames`, {
       method: 'POST',
@@ -381,10 +444,10 @@ export const engineApi = {
       `/api/export/${encodeURIComponent(jobId)}/finish-frames`,
       { method: 'POST', body: '{}' }
     ),
-  cancelExport: (jobId: string) =>
+  cancelExport: (jobId: string, error?: string) =>
     reqJson<{ cancelled: boolean }>(`/api/export/${encodeURIComponent(jobId)}/cancel`, {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify(error ? { error } : {}),
     }),
   subscribeExportEvents: (
     jobId: string,
@@ -521,6 +584,62 @@ export const engineApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  getMuseMcpStatus: (reveal = false) =>
+    reqJson<{
+      appSlug: string;
+      serverName: string;
+      port: number;
+      remoteEnabled: boolean;
+      permission: 'read_only' | 'safe_control' | 'full';
+      maskedToken: string;
+      tokenStorage: 'env' | 'file_0600';
+      totalToolCount: number;
+      allowedToolCount: number;
+      allowedToolNames: string[];
+      localMuseEndpoint: string;
+      tailscalePath: string;
+      tailscaleServeCommand: string;
+      token?: string;
+    }>(reveal ? '/v1/muse-mcp/status?reveal=1' : '/v1/muse-mcp/status'),
+  updateMuseMcpConfig: (body: { enabled?: boolean; permission?: 'read_only' | 'safe_control' | 'full' }) =>
+    reqJson<{
+      appSlug: string;
+      serverName: string;
+      port: number;
+      remoteEnabled: boolean;
+      permission: 'read_only' | 'safe_control' | 'full';
+      maskedToken: string;
+      tokenStorage: 'env' | 'file_0600';
+      totalToolCount: number;
+      allowedToolCount: number;
+      allowedToolNames: string[];
+      localMuseEndpoint: string;
+      tailscalePath: string;
+      tailscaleServeCommand: string;
+    }>('/v1/muse-mcp/config', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  rotateMuseMcpToken: () =>
+    reqJson<{
+      appSlug: string;
+      serverName: string;
+      port: number;
+      remoteEnabled: boolean;
+      permission: 'read_only' | 'safe_control' | 'full';
+      maskedToken: string;
+      tokenStorage: 'env' | 'file_0600';
+      totalToolCount: number;
+      allowedToolCount: number;
+      allowedToolNames: string[];
+      localMuseEndpoint: string;
+      tailscalePath: string;
+      tailscaleServeCommand: string;
+      token?: string;
+    }>('/v1/muse-mcp/rotate-token', {
+      method: 'POST',
+      body: '{}',
+    }),
   testMcpCall: (toolName: string, args: Record<string, unknown>) =>
     reqJson<{ result: unknown; logs: Array<{ id: string; timestamp: number; client: string; method: string; toolName?: string; ok: boolean; durationMs: number; summary: string }> }>(
       '/api/mcp/test-call',
@@ -627,4 +746,129 @@ export const engineApi = {
     if (!res.ok || !json.asset) throw new Error(json.error || 'Upload voiceover failed');
     return { asset: json.asset };
   },
+  // === v8.1 & v9.0 APIs: Headless WYSIWYG, Viral Clipper, Batch Factory, Generative B-Roll ===
+  renderHeadlessWysiwyg: (projectId: string, options: Record<string, unknown> = {}) =>
+    reqJson<{ result: { outputPath: string; modeUsed: string; durationMs: number; fileSizeBytes: number } }>('/api/export/headless-wysiwyg', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, options }),
+    }),
+  analyzeViralClips: (body: {
+    projectId?: string;
+    assetId?: string;
+    filePath?: string;
+    language?: string;
+    targetCount?: number;
+    minDurationSec?: number;
+    maxDurationSec?: number;
+    llmConfig?: ChatCutLlmConfig | null;
+  }) =>
+    reqJson<{
+      assetId: string;
+      asrEngine: string;
+      scorerUsed: string;
+      candidates: Array<{
+        id: string;
+        startUs: number;
+        endUs: number;
+        durationSec: number;
+        viralityScore: number;
+        breakdown: { hookScore: number; pacingScore: number; emotionScore: number; payoffScore: number };
+        title: string;
+        hookOverlay: string;
+        reason: string;
+        transcriptText: string;
+        brollKeywords: string[];
+      }>;
+    }>('/api/ai/viral-clipper/analyze', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  generateViralShorts: (body: Record<string, unknown>) =>
+    reqJson<{
+      asrEngine: string;
+      scorerUsed: string;
+      shorts: Array<{
+        candidateId: string;
+        projectId: string;
+        projectName: string;
+        viralityScore: number;
+        startSec: number;
+        endSec: number;
+        speakerKeyframesCount: number;
+        captionClipsCount: number;
+        brollClipsCount: number;
+        exportResult?: { outputPath: string; fileSizeBytes: number; durationMs: number };
+      }>;
+    }>('/api/ai/viral-clipper/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  parseBatchCsv: (csvText: string) =>
+    reqJson<{ items: Array<Record<string, unknown>>; count: number }>('/api/ai/batch-factory/parse-csv', {
+      method: 'POST',
+      body: JSON.stringify({ csvText }),
+    }),
+  runBatchFactory: (body: { csvText?: string; items?: Array<Record<string, unknown>>; defaults?: Record<string, unknown> }) =>
+    reqJson<{
+      batchId: string;
+      total: number;
+      succeeded: number;
+      failed: number;
+      durationMs: number;
+      items: Array<{
+        index: number;
+        ok: boolean;
+        projectId?: string;
+        projectName: string;
+        mode: string;
+        voiceoverCount: number;
+        retentionScoreBefore?: number;
+        retentionScoreAfter?: number;
+        exportResult?: { outputPath: string; fileSizeBytes: number };
+        error?: string;
+      }>;
+    }>('/api/ai/batch-factory', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listAiMediaProviders: () =>
+    reqJson<{
+      providers: Array<{
+        id: string;
+        name: string;
+        supports: Array<'image' | 'video'>;
+        requiresApiKey: boolean;
+        defaultEndpoint: string;
+        available: boolean;
+        note: string;
+      }>;
+    }>('/api/ai/media-bridge/providers'),
+  generateAiBroll: (body: {
+    projectId?: string;
+    provider: string;
+    mediaType: 'image' | 'video';
+    prompt: string;
+    negativePrompt?: string;
+    aspectRatio?: string;
+    durationSec?: number;
+    startUs?: number;
+    snapToBeat?: boolean;
+    insertToTimeline?: boolean;
+    apiKey?: string;
+    endpoint?: string;
+    model?: string;
+    comfyWorkflowJson?: Record<string, unknown>;
+  }) =>
+    reqJson<{
+      asset: MediaAsset;
+      providerUsed: string;
+      mediaType: 'image' | 'video';
+      insertedClipId?: string;
+      snappedTimeUs?: number;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/ai/media-bridge/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

@@ -6,8 +6,100 @@ import {
   type StickerState,
   type TextStyleState,
 } from '@t-capcut/schema';
-import { renderLottieFrameToCanvas } from './LottieCache';
+import {
+  getAnimatedStickerFrame,
+  preloadAnimatedStickers,
+  subscribeAnimatedStickerReady,
+} from './AnimatedImageCache';
+import { preloadLottieEngine, renderLottieFrameToCanvas, subscribeLottieReady } from './LottieCache';
 import { presetStickerUrl } from './api';
+import { collectFontLoadSpecsForClips, preloadTextFontsForClips } from './overlayPreloadHelpers';
+
+export { collectFontLoadSpecsForClips, preloadTextFontsForClips };
+
+const overlayAssetReadyListeners = new Set<() => void>();
+
+function notifyOverlayAssetReady(): void {
+  for (const cb of overlayAssetReadyListeners) {
+    try {
+      cb();
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+/**
+ * Subscribes to asynchronous readiness of overlay assets (decoded animated GIF/WebP stickers,
+ * loaded static sticker images, lazy Lottie player, and lazy `@font-face` rules) so paused
+ * viewports repaint immediately once assets finish decoding.
+ */
+export function subscribeOverlayAssetReady(listener: () => void): () => void {
+  overlayAssetReadyListeners.add(listener);
+  const unsubAnim = subscribeAnimatedStickerReady(listener);
+  const unsubLottie = subscribeLottieReady(listener);
+  const onFontsDone = () => listener();
+  const fontsObj = typeof document !== 'undefined' ? document.fonts : undefined;
+  fontsObj?.addEventListener?.('loadingdone', onFontsDone);
+  return () => {
+    overlayAssetReadyListeners.delete(listener);
+    unsubAnim();
+    unsubLottie();
+    fontsObj?.removeEventListener?.('loadingdone', onFontsDone);
+  };
+}
+
+function waitForStaticStickerImage(fn: string): Promise<void> {
+  return new Promise<void>((res) => {
+    const img = getCachedStickerImage(fn);
+    if (img) {
+      res();
+      return;
+    }
+    const el = stickerImageCache.get(fn);
+    // If element does not exist OR already finished (including prior error where complete=true, naturalWidth=0), resolve immediately so preload never deadlocks!
+    if (!el || el.complete) {
+      res();
+      return;
+    }
+    el.addEventListener('load', () => res(), { once: true });
+    el.addEventListener('error', () => res(), { once: true });
+  });
+}
+
+export async function preloadOverlaysForClips(clips: Clip[]): Promise<void> {
+  const gifNames: string[] = [];
+  const staticNames: string[] = [];
+  let hasLottie = false;
+  for (const c of clips) {
+    if (c.kind === 'sticker' && c.sticker) {
+      if (c.sticker.lottieJson) hasLottie = true;
+      if (c.sticker.imageFilename) {
+        if (/\.(gif|webp)$/i.test(c.sticker.imageFilename)) gifNames.push(c.sticker.imageFilename);
+        else staticNames.push(c.sticker.imageFilename);
+      }
+    }
+  }
+  const tasks: Array<Promise<unknown>> = [];
+  if (gifNames.length > 0) {
+    tasks.push(
+      preloadAnimatedStickers(gifNames).then(async () => {
+        // Single-frame static .gif/.webp stickers (or WebP without ImageDecoder) fall back to HTMLImageElement:
+        // preload them before Frame 0 so WYSIWYG export never paints a placeholder rectangle!
+        const fallbackStatic = Array.from(new Set(gifNames)).filter((fn) => !getAnimatedStickerFrame(fn, 0));
+        if (fallbackStatic.length > 0) {
+          await Promise.all(fallbackStatic.map((fn) => waitForStaticStickerImage(fn)));
+        }
+      })
+    );
+  }
+  if (hasLottie) tasks.push(preloadLottieEngine());
+  for (const fn of staticNames) {
+    tasks.push(waitForStaticStickerImage(fn));
+  }
+  tasks.push(preloadTextFontsForClips(clips, typeof document !== 'undefined' ? document.fonts : null));
+  await Promise.all(tasks);
+}
 
 const stickerImageCache = new Map<string, HTMLImageElement>();
 function getCachedStickerImage(filename: string): HTMLImageElement | null {
@@ -16,6 +108,7 @@ function getCachedStickerImage(filename: string): HTMLImageElement | null {
   if (!img) {
     img = new Image();
     img.crossOrigin = 'anonymous';
+    img.addEventListener('load', () => notifyOverlayAssetReady(), { once: true });
     img.src = presetStickerUrl(filename);
     stickerImageCache.set(filename, img);
   }
@@ -537,13 +630,21 @@ export function drawStickerOverlay2D(
     return;
   }
 
-  const anim = computeClipAnimation(localUs, clip.durationUs, 'pop', 'fade', 'none', w, h);
+  // Image/GIF/WebP/Lottie stickers already carry native entrance motion; avoid synthetic pop alpha=0 at localUs=0.
+  // Procedural stickers use a smooth monotonic pop entrance starting at phase=0.16 (alpha=0.40, scale=0.60 at t=0)
+  // so they are visible while paused at localUs=0 without any discontinuous alpha drop on subsequent frames.
+  const hasNativeMedia = Boolean(s.imageFilename || s.lottieJson);
+  const inDurUs = Math.min(420_000, clip.durationUs * 0.35);
+  const animLocalUs = !hasNativeMedia && inDurUs > 0 && localUs < inDurUs ? inDurUs * 0.16 + localUs * 0.84 : localUs;
+  const anim = computeClipAnimation(animLocalUs, clip.durationUs, hasNativeMedia ? 'none' : 'pop', 'fade', 'none', w, h);
+  const effectiveAlpha = anim.alpha;
+  const effectiveScale = anim.scale;
   const x = (0.5 + getClipPropertyAtTime(clip, 'x', localUs) * 0.5) * w;
   const y = (0.5 + getClipPropertyAtTime(clip, 'y', localUs) * 0.5) * h;
-  const scaleX = getClipPropertyAtTime(clip, 'scaleX', localUs) * anim.scale;
-  const scaleY = getClipPropertyAtTime(clip, 'scaleY', localUs) * anim.scale;
+  const scaleX = getClipPropertyAtTime(clip, 'scaleX', localUs) * effectiveScale;
+  const scaleY = getClipPropertyAtTime(clip, 'scaleY', localUs) * effectiveScale;
   const rot = (getClipPropertyAtTime(clip, 'rotation', localUs) * Math.PI) / 180;
-  const opacity = getClipPropertyAtTime(clip, 'opacity', localUs) * anim.alpha;
+  const opacity = getClipPropertyAtTime(clip, 'opacity', localUs) * effectiveAlpha;
   const bs = Math.min(w, h) / 1080;
 
   ctx.save();
@@ -569,10 +670,18 @@ export function drawStickerOverlay2D(
       ctx.fill();
     }
   } else if (s.imageFilename) {
-    const img = getCachedStickerImage(s.imageFilename);
+    const animFrame = getAnimatedStickerFrame(s.imageFilename, tSec);
+    const img = animFrame ? null : getCachedStickerImage(s.imageFilename);
     boxW = 280 * bs;
     boxH = 280 * bs;
-    if (img) {
+    if (animFrame) {
+      const ratio = animFrame.width / Math.max(1, animFrame.height);
+      const drawW = ratio >= 1 ? boxW : boxH * ratio;
+      const drawH = ratio >= 1 ? boxW / ratio : boxH;
+      boxW = drawW;
+      boxH = drawH;
+      ctx.drawImage(animFrame.source, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    } else if (img) {
       const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
       const drawW = ratio >= 1 ? boxW : boxH * ratio;
       const drawH = ratio >= 1 ? boxW / ratio : boxH;

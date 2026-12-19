@@ -18,6 +18,7 @@ import {
 import {
   ProjectDatabase,
   TCapCutEngineServer,
+  analyzeLongVideoForViralClips,
   applyChatCutPlan,
   buildChatCutPlan,
   buildLlmRequestSpec,
@@ -25,14 +26,28 @@ import {
   detectBeats,
   detectScenes,
   detectSilence,
+  downloadWhisperModel,
   exportProject,
   extractJsonObject,
   extractLlmResponseText,
   extractWaveformPeaks,
+  findHeadlessBrowserBinary,
+  findNearestBeatUs,
+  findWhisperModel,
+  generateAiBrollMedia,
+  generateEdgeSecMsGec,
+  generateNeuralTtsVoiceover,
   generateProxy,
   generateThumbnailStrip,
+  generateViralShortsBatch,
+  getAiCapabilities,
+  importLocalAudioFolder,
+  parseBatchCsvToItems,
   prerenderSegment,
+  probeAiMediaProviders,
   probeMedia,
+  runAppleVisionActiveSpeakerTrack,
+  searchRoyaltyFreeAudio,
   transcribeMedia,
 } from '../index.js';
 
@@ -244,7 +259,7 @@ describe('@t-capcut/engine', () => {
       assert.equal(healthResp.status, 200);
       const healthJson = (await healthResp.json()) as { ok: boolean; version: string };
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, '8.0.0');
+      assert.equal(healthJson.version, '9.0.0');
 
       // Test SSE /api/export/start + /events progress stream
       const startRes = await fetch(`${url}/api/export/start`, {
@@ -582,7 +597,7 @@ describe('@t-capcut/engine', () => {
       });
       assert.equal(mcpListRes.status, 200);
       const mcpListJson = (await mcpListRes.json()) as { result: { tools: Array<{ name: string }> } };
-      assert.equal(mcpListJson.result.tools.length, 37);
+      assert.equal(mcpListJson.result.tools.length, 42);
 
       // Verify v8.0.0 CapCut Vault endpoints (cloned CapCut 3D LUT, Font, Sticker + Local Vault Sync + MCP fonts/templates search)
       const fontsListRes = await fetch(`${url}/api/presets/fonts`, { headers: authHeaders });
@@ -757,11 +772,775 @@ describe('@t-capcut/engine', () => {
     }
   });
 
-  it('enforces strict TypeScript with zero @ts-nocheck directives in mcp-core.ts and server.ts', () => {
+  it('enforces strict TypeScript with zero @ts-nocheck directives across engine core, mcp, and routes modules', () => {
     const srcDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../src');
-    for (const file of ['mcp-core.ts', 'server.ts']) {
+    const filesToCheck = ['mcp-core.ts', 'server.ts'];
+    for (const sub of ['mcp', 'routes']) {
+      const subDir = path.join(srcDir, sub);
+      for (const f of fs.readdirSync(subDir)) {
+        if (f.endsWith('.ts')) filesToCheck.push(path.join(sub, f));
+      }
+    }
+    assert.ok(filesToCheck.length >= 10, `Expected decomposed mcp/ and routes/ modules, found ${filesToCheck.length}`);
+    for (const file of filesToCheck) {
       const content = fs.readFileSync(path.join(srcDir, file), 'utf8');
       assert.equal(content.includes('@ts-nocheck'), false, `${file} must not contain @ts-nocheck`);
+    }
+  });
+
+  it('supports Phase 1 v8.1: lazy JSON catalogs, Neural TTS, royalty-free audio + folder import, and Whisper large-v3-turbo CoreML priority', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-v81-'));
+    const projectRoot = path.resolve(process.cwd(), '..', '..');
+    const server = new TCapCutEngineServer({ projectRoot, dataDir: tmpDir });
+    const { url } = await server.start(0);
+    const authHeaders = { 'X-TCapCut-Token': server.sessionToken };
+
+    try {
+      // 1. Lazy JSON catalog endpoints
+      for (const catName of ['luts', 'texts', 'stickers', 'templates']) {
+        const res = await fetch(`${url}/api/presets/catalog/${catName}`, { headers: authHeaders });
+        assert.equal(res.status, 200, `Catalog ${catName} must return 200`);
+        const json = (await res.json()) as unknown[] | { styles?: unknown[]; templates?: unknown[] };
+        if (catName === 'texts') {
+          const obj = json as { wordArts?: unknown[]; karaokes?: unknown[]; textTemplates?: unknown[] };
+          assert.ok(Array.isArray(obj.wordArts) && obj.wordArts.length >= 100, 'Catalog texts.wordArts must contain items');
+          assert.ok(Array.isArray(obj.karaokes) && obj.karaokes.length >= 50, 'Catalog texts.karaokes must contain items');
+        } else {
+          assert.ok(Array.isArray(json) && json.length >= 20, `Catalog ${catName} must contain items`);
+        }
+      }
+      const badCat = await fetch(`${url}/api/presets/catalog/nonexistent`, { headers: authHeaders });
+      assert.equal(badCat.status, 404);
+
+      // 2. Neural TTS: Sec-MS-GEC v2 token, voices catalog, macOS fallback, and mocked OpenAI TTS
+      const gec = generateEdgeSecMsGec(1700000000000);
+      assert.match(gec, /^[A-F0-9]{16}-[A-F0-9]{64}$/);
+
+      const voicesRes = await fetch(`${url}/api/ai/tts/voices`, { headers: authHeaders });
+      assert.equal(voicesRes.status, 200);
+      const voicesJson = (await voicesRes.json()) as { voices: Array<{ id: string }>; capabilities: { edgeTtsBuiltIn: boolean } };
+      assert.equal(voicesJson.capabilities.edgeTtsBuiltIn, true);
+      assert.ok(voicesJson.voices.some((v) => v.id === 'vi-VN-HoaiMyNeural'));
+      assert.ok(voicesJson.voices.some((v) => v.id === 'vi-VN-NamMinhNeural'));
+
+      const sayRes = await generateNeuralTtsVoiceover('Xin chào T-CapCut chín chấm không', path.join(tmpDir, 'media'), {
+        provider: 'macos-say',
+        language: 'vi',
+      });
+      assert.ok(fs.existsSync(sayRes.audioPath));
+      assert.ok(sayRes.segment.words.length >= 4);
+
+      // Explicit BYOK provider without API key surfaces clear actionable error (never swallows silently)
+      await assert.rejects(
+        () =>
+          generateNeuralTtsVoiceover('Kiểm thử lỗi thiếu key', path.join(tmpDir, 'media'), {
+            provider: 'openai',
+            apiKey: '',
+            language: 'vi',
+          }),
+        /API Key/i
+      );
+
+      // Mocked OpenAI TTS fetch writes returned audio cleanly
+      const fakeMp3Bytes = fs.readFileSync(sayRes.audioPath);
+      const openaiTts = await generateNeuralTtsVoiceover('OpenAI neural voice check', path.join(tmpDir, 'media'), {
+        provider: 'openai',
+        apiKey: 'sk-test-mock',
+        voice: 'alloy',
+        language: 'en',
+        fetchImpl: (async () => new Response(fakeMp3Bytes, { status: 200, headers: { 'Content-Type': 'audio/mpeg' } })) as typeof fetch,
+      });
+      assert.equal(openaiTts.providerUsed, 'openai');
+      assert.ok(fs.existsSync(openaiTts.audioPath));
+
+      // 3. Royalty-Free Audio search (mocked Openverse & Pixabay) + Local Audio Folder import
+      const ovSearch = await searchRoyaltyFreeAudio({
+        query: 'chill beat',
+        kind: 'music',
+        provider: 'openverse',
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  id: 'ov_1',
+                  title: 'Lofi Sunset',
+                  creator: 'Studio Artist',
+                  license: 'cc0',
+                  duration: 32000,
+                  url: 'https://cdn.example.com/lofi.mp3',
+                  tags: [{ name: 'lofi' }],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )) as typeof fetch,
+      });
+      assert.equal(ovSearch.provider, 'openverse');
+      assert.equal(ovSearch.items.length, 1);
+      assert.equal(ovSearch.items[0]!.title, 'Lofi Sunset');
+      assert.equal(ovSearch.items[0]!.durationSec, 32);
+
+      const audioDir = path.join(tmpDir, 'local-music');
+      fs.mkdirSync(audioDir, { recursive: true });
+      fs.copyFileSync(sayRes.audioPath, path.join(audioDir, 'track_01.m4a'));
+      fs.writeFileSync(path.join(audioDir, 'notes.txt'), 'skip me');
+      const importedFolder = await importLocalAudioFolder({
+        folderPath: audioDir,
+        cacheDir: path.join(tmpDir, 'cache'),
+        tempDir: path.join(tmpDir, 'tmp'),
+        detectBeatsGrid: false,
+      });
+      assert.equal(importedFolder.imported.length, 1);
+      assert.equal(importedFolder.imported[0]!.kind, 'audio');
+
+      // 4. Whisper large-v3-turbo priority & mocked CoreML setup
+      const modelsDir = path.join(tmpDir, 'models');
+      fs.mkdirSync(modelsDir, { recursive: true });
+      fs.writeFileSync(path.join(modelsDir, 'ggml-tiny.bin'), Buffer.alloc(1024, 1));
+      assert.ok(findWhisperModel(modelsDir)?.endsWith('ggml-tiny.bin'));
+
+      const setupRes = await downloadWhisperModel(modelsDir, 'large-v3-turbo-q5_0', {
+        includeCoreMl: false,
+        fetchImpl: (async () => new Response(Buffer.alloc(4096, 7), { status: 200 })) as typeof fetch,
+      });
+      assert.ok(setupRes.modelPath.endsWith('ggml-large-v3-turbo-q5_0.bin'));
+      assert.equal(setupRes.bytes, 4096);
+      assert.ok(
+        findWhisperModel(modelsDir)?.endsWith('ggml-large-v3-turbo-q5_0.bin'),
+        'findWhisperModel must prioritize large-v3-turbo-q5_0 over tiny'
+      );
+    } finally {
+      await server.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports Phase 2 v9.0: Viral Clipper + Active Speaker Vision, Batch Factory CSV/JSON, Generative B-Roll Bridge, and Headless WYSIWYG MCP Render', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-v90-'));
+    const projectRoot = path.resolve(process.cwd(), '..', '..');
+    const server = new TCapCutEngineServer({ projectRoot, dataDir: tmpDir });
+    const { url } = await server.start(0);
+    const authHeaders = { 'X-TCapCut-Token': server.sessionToken };
+
+    try {
+      const samplePath = await createDemoMediaSample(path.join(tmpDir, 'media'));
+      const asset = await probeMedia(samplePath, 'asset_v9_src');
+      asset.transcript = [
+        {
+          id: 'seg_1',
+          startUs: 0,
+          endUs: 2_800_000,
+          text: '3 bí quyết dựng video viral cực nhanh mà 90% creator bỏ qua!',
+          words: [
+            { text: '3', startUs: 0, endUs: 300_000 },
+            { text: 'bí', startUs: 300_000, endUs: 600_000 },
+            { text: 'quyết', startUs: 600_000, endUs: 1_100_000 },
+            { text: 'viral!', startUs: 1_100_000, endUs: 2_800_000 },
+          ],
+        },
+        {
+          id: 'seg_2',
+          startUs: 2_900_000,
+          endUs: 5_800_000,
+          text: 'Bước một là tối ưu hook 3 giây đầu và bật phụ đề karaoke động.',
+          words: [
+            { text: 'Bước', startUs: 2_900_000, endUs: 3_500_000 },
+            { text: 'một', startUs: 3_500_000, endUs: 4_100_000 },
+            { text: 'hook', startUs: 4_100_000, endUs: 4_900_000 },
+            { text: 'karaoke.', startUs: 4_900_000, endUs: 5_800_000 },
+          ],
+        },
+      ];
+
+      // 1. Native Apple Vision active-speaker-track binary check
+      const caps = getAiCapabilities(projectRoot, path.join(tmpDir, 'models'));
+      if (caps.visionBinaryPath) {
+        const track = await runAppleVisionActiveSpeakerTrack(asset, path.join(tmpDir, 'cache'), caps.visionBinaryPath, {
+          startSec: 0,
+          endSec: 2,
+          intervalSec: 0.5,
+        });
+        assert.ok(Array.isArray(track.points), 'active-speaker-track must return FaceTrackResult with points array');
+      }
+
+      // 2. Viral Clipper analyze (with mocked LLM scorer) + generate 9:16 Short
+      const analyzed = await analyzeLongVideoForViralClips({
+        asset,
+        tempDir: path.join(tmpDir, 'tmp'),
+        modelsDir: path.join(tmpDir, 'models'),
+        visionBinPath: null,
+        language: 'vi',
+        targetCount: 2,
+        minDurationSec: 2,
+        maxDurationSec: 6,
+        llmConfig: { provider: 'openai', apiKey: 'sk-mock-viral', model: 'gpt-4o-mini' },
+        fetchImpl: (async (_input: string | URL | Request, init?: RequestInit) => {
+          const bodyStr = String(init?.body ?? '');
+          const idMatch = bodyStr.match(/vclip_\d+_\d+/);
+          const candidateId = idMatch ? idMatch[0] : 'vclip_0_0';
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      clips: [
+                        {
+                          id: candidateId,
+                          viralityScore: 93,
+                          title: 'Hook 3 Giây Viral',
+                          hookOverlay: '3 BÍ QUYẾT VIRAL!',
+                          reason: 'Mở đầu có con số cụ thể và lời hứa rõ ràng',
+                          brollKeywords: ['editing', 'studio'],
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }) as typeof fetch,
+      });
+      assert.equal(analyzed.scorerUsed, 'llm:openai');
+      assert.ok(analyzed.candidates.length >= 1);
+      assert.ok(analyzed.candidates[0]!.viralityScore >= 85);
+
+      const generatedShorts = await generateViralShortsBatch({
+        asset,
+        tempDir: path.join(tmpDir, 'tmp'),
+        modelsDir: path.join(tmpDir, 'models'),
+        visionBinPath: caps.visionBinaryPath,
+        language: 'vi',
+        candidates: analyzed.candidates,
+        selectedCandidateIds: [analyzed.candidates[0]!.id],
+        db: server.db,
+        dataDir: tmpDir,
+        cacheDir: path.join(tmpDir, 'cache'),
+        exportsDir: path.join(tmpDir, 'exports'),
+        lutsDir: server.lutsDir,
+        presetsAssetsDir: server.presetsAssetsDir,
+        addBroll: true,
+        activeSpeakerTracking: true,
+        autoExport: false,
+      });
+      assert.equal(generatedShorts.shorts.length, 1);
+      const shortProj = server.db.getProject(generatedShorts.shorts[0]!.projectId);
+      assert.ok(shortProj);
+      assert.equal(shortProj.settings.aspectRatio, '9:16');
+      assert.ok(Object.values(shortProj.clips).some((c) => c.kind === 'text' && c.text?.karaokeEnabled));
+
+      // 3. Batch Factory RFC-4180 CSV edge cases + defaults preservation + Template TTS/Karaoke + HTTP route
+      const parsedCsv = parseBatchCsvToItems(
+        '\uFEFFprojectName,scriptText,aspectRatio,ttsProvider,voiceName,captionPresetId\n' +
+          '"SP 1, ""Cao Cấp""","Hook hay, có dấu phẩy bên trong!","9:16","edge-tts","vi-VN-HoaiMyNeural","krk_hormozi"\n' +
+          '"SP 2 Tiếng Việt","Nội dung thứ hai siêu gọn.","16:9","macos-say","Linh","krk_capcut_yellow"\n'
+      );
+      assert.equal(parsedCsv.length, 2);
+      assert.equal(parsedCsv[0]!.projectName, 'SP 1, "Cao Cấp"');
+      assert.equal(parsedCsv[0]!.scriptText, 'Hook hay, có dấu phẩy bên trong!');
+      assert.equal(parsedCsv[1]!.aspectRatio, '16:9');
+      // Omitted CSV columns must NOT exist as explicit undefined keys that clobber batch defaults
+      assert.equal('generateVoiceover' in parsedCsv[0]!, false);
+      assert.equal('brandKitId' in parsedCsv[0]!, false);
+      assert.equal('language' in parsedCsv[0]!, false);
+
+      // Regression: CSV with only projectName,scriptText + defaults.generateVoiceover=true (macos-say) must synthesize voiceover!
+      const bfCsvRes = await fetch(`${url}/api/ai/batch-factory`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          csvText: 'projectName,scriptText\n"CSV Default Voice","Xin chào kiểm thử mặc định"\n',
+          defaults: {
+            generateVoiceover: true,
+            ttsProvider: 'macos-say',
+            voiceName: 'Linh',
+            autoAuditFix: true,
+            autoExport: false,
+          },
+        }),
+      });
+      assert.equal(bfCsvRes.status, 200);
+      const bfCsvJson = (await bfCsvRes.json()) as {
+        succeeded: number;
+        items: Array<{ ok: boolean; voiceoverCount: number; retentionScoreAfter?: number }>;
+      };
+      assert.equal(bfCsvJson.succeeded, 1);
+      assert.equal(bfCsvJson.items[0]!.ok, true);
+      assert.ok(bfCsvJson.items[0]!.voiceoverCount >= 1, 'CSV defaults.generateVoiceover=true must not be wiped by omitted CSV columns');
+
+      const bfRes = await fetch(`${url}/api/ai/batch-factory`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: [
+            { projectName: 'HTTP Batch 1', scriptText: '[Hook] Mở đầu. [CTA] Mua ngay!', generateVoiceover: false },
+          ],
+          defaults: { autoAuditFix: true, autoExport: false },
+        }),
+      });
+      assert.equal(bfRes.status, 200);
+      const bfJson = (await bfRes.json()) as { succeeded: number; items: Array<{ ok: boolean; retentionScoreAfter?: number }> };
+      assert.equal(bfJson.succeeded, 1);
+      assert.equal(bfJson.items[0]!.ok, true);
+
+      // 4. Generative B-Roll Bridge (beat snap, provider probe, mocked Flux/OpenAI image, and real local-procedural HTTP drop-in)
+      const pBeat = server.db.createProject('p_broll', 'B-Roll Beat Test');
+      pBeat.markers.push({ id: 'm1', timeUs: 1_500_000, label: 'Drop Beat', color: '#facc15', kind: 'beat' });
+      assert.equal(findNearestBeatUs(pBeat, 1_620_000), 1_500_000);
+      assert.equal(findNearestBeatUs(pBeat, 3_500_000), 3_500_000);
+
+      const providers = await probeAiMediaProviders('http://127.0.0.1:1', (async () => { throw new Error('offline'); }) as typeof fetch);
+      assert.ok(providers.some((p) => p.id === 'comfyui' && p.available === false));
+      assert.ok(providers.some((p) => p.id === 'local-procedural' && p.available === true));
+
+      // Tiny 1x1 PNG base64 for mocked Flux/OpenAI image response (verify gpt-image-1 omits forbidden response_format)
+      const png1x1Base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+      let capturedOpenAiImageBody: Record<string, unknown> | null = null;
+      const mockedFlux = await generateAiBrollMedia({
+        request: {
+          provider: 'flux',
+          mediaType: 'image',
+          prompt: 'Minimalist studio desk',
+          apiKey: 'sk-mock-flux',
+          fetchImpl: (async (_u: string | URL | Request, init?: RequestInit) => {
+            capturedOpenAiImageBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+            return new Response(JSON.stringify({ data: [{ b64_json: png1x1Base64 }] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }) as typeof fetch,
+        },
+        mediaDir: path.join(tmpDir, 'media'),
+        cacheDir: path.join(tmpDir, 'cache'),
+      });
+      assert.equal(mockedFlux.providerUsed, 'flux');
+      assert.ok(fs.existsSync(mockedFlux.asset.sourcePath));
+      assert.equal('response_format' in (capturedOpenAiImageBody ?? {}), false, 'gpt-image-1 must not send response_format');
+
+      // Verify Kling accessKey:secretKey signs a valid 3-part HS256 JWT
+      let capturedKlingAuth = '';
+      const sampleVideoBytes = fs.readFileSync(samplePath);
+      const mockedKling = await generateAiBrollMedia({
+        request: {
+          provider: 'kling',
+          mediaType: 'video',
+          prompt: 'Neon rain street',
+          apiKey: 'myAccessKey:mySecretKey',
+          fetchImpl: (async (u: string | URL | Request, init?: RequestInit) => {
+            const urlStr = String(u);
+            const hdrs = (init?.headers ?? {}) as Record<string, string>;
+            if (hdrs.Authorization) capturedKlingAuth = hdrs.Authorization;
+            if (urlStr.endsWith('/videos/text2video')) {
+              return new Response(JSON.stringify({ data: { task_id: 'ktask_1' } }), { status: 200 });
+            }
+            if (urlStr.includes('/videos/text2video/ktask_1')) {
+              return new Response(
+                JSON.stringify({ data: { task_status: 'succeed', task_result: { videos: [{ url: 'https://cdn.example/kling.mp4' }] } } }),
+                { status: 200 }
+              );
+            }
+            return new Response(sampleVideoBytes, { status: 200 });
+          }) as typeof fetch,
+        },
+        mediaDir: path.join(tmpDir, 'media'),
+        cacheDir: path.join(tmpDir, 'cache'),
+      });
+      assert.match(capturedKlingAuth, /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+      assert.equal(mockedKling.asset.kind, 'video');
+
+      server.db.applyProjectSnapshot(pBeat.id, 'Save beat marker', pBeat);
+      const brollHttp = await fetch(`${url}/api/ai/media-bridge/generate`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: pBeat.id,
+          provider: 'local-procedural',
+          mediaType: 'video',
+          prompt: 'Futuristic cyan wave background',
+          durationSec: 2,
+          startSec: 1.58,
+          snapToBeat: true,
+          insertToTimeline: true,
+        }),
+      });
+      assert.equal(brollHttp.status, 200);
+      const brollJson = (await brollHttp.json()) as { insertedClipId?: string; snappedTimeUs?: number; asset: MediaAsset };
+      assert.ok(brollJson.insertedClipId);
+      assert.equal(brollJson.snappedTimeUs, 1_500_000);
+      assert.equal(brollJson.asset.kind, 'video');
+
+      // 5. Real End-to-End Headless WYSIWYG MCP Render (if headless Chrome + built studio dist exist)
+      const chromeBin = findHeadlessBrowserBinary();
+      const studioIndexHtml = path.join(projectRoot, 'apps', 'studio', 'dist', 'index.html');
+      if (chromeBin && fs.existsSync(studioIndexHtml)) {
+        const wProj = server.db.createProject('p_wysiwyg_mcp', 'Headless WYSIWYG Parity');
+        wProj.settings.width = 320;
+        wProj.settings.height = 180;
+        wProj.settings.fps = 10;
+        wProj.assets[asset.id] = asset;
+        server.registeredAssets.set(asset.id, asset);
+
+        const mainTrackId = wProj.tracks.find((t) => t.isMain)?.id ?? 'track_main';
+        const overlayTrackId = wProj.tracks.find((t) => t.type === 'overlay')?.id ?? 'track_overlay_1';
+        const textTrackId = wProj.tracks.find((t) => t.type === 'text')?.id ?? 'track_text_1';
+
+        wProj.clips.c_vid = {
+          id: 'c_vid',
+          trackId: mainTrackId,
+          assetId: asset.id,
+          kind: 'video',
+          name: 'Source Video',
+          timelineStartUs: 0,
+          durationUs: 1_000_000,
+          sourceStartUs: 0,
+          sourceDurationUs: 1_000_000,
+          locked: false,
+          disabled: false,
+          transform: createDefaultTransform(),
+          colorGrade: createDefaultColorGrade(),
+          chromaKey: createDefaultChromaKey(),
+          mask: createDefaultMask(),
+          speed: createDefaultSpeed(),
+          audio: createDefaultAudioState(),
+          keyframes: {},
+          effects: [{ id: 'fx_1', shaderId: 'glitch', name: 'Cyber Glitch', intensity: 0.5, speed: 1, enabled: true }],
+          aiMattingEnabled: false,
+          autoReframeEnabled: false,
+        };
+        const gifStickerFile = fs
+          .readdirSync(path.join(server.presetsAssetsDir, 'stickers'))
+          .find((f) => f.toLowerCase().endsWith('.gif'));
+        if (gifStickerFile) {
+          wProj.clips.c_gif = {
+            id: 'c_gif',
+            trackId: overlayTrackId,
+            assetId: null,
+            kind: 'sticker',
+            name: 'Animated GIF Sticker',
+            timelineStartUs: 0,
+            durationUs: 1_000_000,
+            sourceStartUs: 0,
+            sourceDurationUs: 1_000_000,
+            locked: false,
+            disabled: false,
+            transform: { ...createDefaultTransform(), x: 0.25, y: -0.2, scaleX: 0.5, scaleY: 0.5 },
+            colorGrade: createDefaultColorGrade(),
+            chromaKey: createDefaultChromaKey(),
+            mask: createDefaultMask(),
+            speed: createDefaultSpeed(),
+            audio: createDefaultAudioState(),
+            keyframes: {},
+            effects: [],
+            sticker: {
+              presetId: 'stk_cc_test',
+              category: 'badge',
+              name: 'Animated GIF',
+              imageFilename: gifStickerFile,
+              primaryColor: '#ffffff',
+              secondaryColor: '#000000',
+            },
+            aiMattingEnabled: false,
+            autoReframeEnabled: false,
+          };
+        }
+        wProj.clips.c_txt = {
+          id: 'c_txt',
+          trackId: textTrackId,
+          assetId: null,
+          kind: 'text',
+          name: 'Karaoke Title',
+          timelineStartUs: 0,
+          durationUs: 1_000_000,
+          sourceStartUs: 0,
+          sourceDurationUs: 1_000_000,
+          locked: false,
+          disabled: false,
+          transform: { ...createDefaultTransform(), y: 0.3 },
+          colorGrade: createDefaultColorGrade(),
+          chromaKey: createDefaultChromaKey(),
+          mask: createDefaultMask(),
+          speed: createDefaultSpeed(),
+          audio: createDefaultAudioState(),
+          keyframes: {},
+          effects: [],
+          text: { ...createDefaultTextStyle('T-CAPCUT V9 WYSIWYG'), karaokeEnabled: true, karaokePreset: 'hormozi-pop' },
+          aiMattingEnabled: false,
+          autoReframeEnabled: false,
+        };
+        server.db.applyProjectSnapshot(wProj.id, 'Build WYSIWYG parity project', wProj);
+
+        const headlessOut = path.join(tmpDir, 'exports', 'mcp_headless_wysiwyg.mp4');
+        const mcpRenderRes = await fetch(`${url}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 909,
+            method: 'tools/call',
+            params: {
+              name: 'tcapcut_render_project',
+              arguments: {
+                projectId: wProj.id,
+                mode: 'auto',
+                width: 320,
+                height: 180,
+                fps: 10,
+                outputPath: headlessOut,
+              },
+            },
+          }),
+        });
+        assert.equal(mcpRenderRes.status, 200);
+        const mcpRenderJson = (await mcpRenderRes.json()) as {
+          result: {
+            isError?: boolean;
+            structuredContent?: {
+              outputPath: string;
+              modeUsed: string;
+              parityAssessment?: { required: boolean; reasons: string[] };
+              headlessFallbackReason?: string;
+            };
+            content: Array<{ text: string }>;
+          };
+        };
+        assert.ok(!mcpRenderJson.result.isError, `Headless WYSIWYG render failed: ${mcpRenderJson.result.content[0]?.text}`);
+        assert.equal(mcpRenderJson.result.structuredContent?.parityAssessment?.required, true);
+        assert.ok(
+          mcpRenderJson.result.structuredContent?.modeUsed === 'wysiwyg-headless-webcodecs' ||
+            mcpRenderJson.result.structuredContent?.modeUsed === 'wysiwyg-headless',
+          `Expected wysiwyg-headless[-webcodecs], got ${mcpRenderJson.result.structuredContent?.modeUsed} (fallback=${mcpRenderJson.result.structuredContent?.headlessFallbackReason})`
+        );
+        assert.ok(fs.existsSync(headlessOut) && fs.statSync(headlessOut).size > 2000);
+        const probed = await probeMedia(headlessOut, 'headless_out');
+        assert.equal(probed.kind, 'video');
+        assert.equal(probed.width, 320);
+        assert.equal(probed.height, 180);
+
+        // Regression: Headless WYSIWYG custom output resolution (project 640x360 -> render 320x180) with explicit RGBA fallback (preferWebCodecs: false)
+        wProj.settings.width = 640;
+        wProj.settings.height = 360;
+        wProj.clips.c_vid.durationUs = 1_500_000;
+        wProj.clips.c_vid.sourceDurationUs = 1_500_000;
+        server.db.applyProjectSnapshot(wProj.id, 'Resize project to 640x360', wProj);
+
+        const resizedOut = path.join(tmpDir, 'exports', 'mcp_headless_resized.mp4');
+        const resizedRes = await server.renderProjectHeadless(wProj, {
+          outputPath: resizedOut,
+          width: 320,
+          height: 180,
+          fps: 10,
+          preferWebCodecs: false,
+        });
+        assert.equal(resizedRes.modeUsed, 'wysiwyg-headless');
+        const probedResized = await probeMedia(resizedOut, 'headless_resized');
+        assert.equal(probedResized.width, 320);
+        assert.equal(probedResized.height, 180);
+        assert.ok(probedResized.durationUs >= 1_300_000, `Resized headless render duration must be ~1.5s, got ${probedResized.durationUs}`);
+
+        // Real Headless Chrome default WebCodecs H.264 Annex-B negotiation verification (preferWebCodecs defaults to true for H.264)
+        const webCodecsOut = path.join(tmpDir, 'exports', 'mcp_headless_webcodecs.mp4');
+        const wcRes = await server.renderProjectHeadless(wProj, {
+          outputPath: webCodecsOut,
+          width: 320,
+          height: 180,
+          fps: 10,
+        });
+        assert.equal(wcRes.modeUsed, 'wysiwyg-headless-webcodecs');
+        const probedWc = await probeMedia(webCodecsOut, 'headless_wc');
+        assert.equal(probedWc.kind, 'video');
+        assert.equal(probedWc.width, 320);
+        assert.equal(probedWc.height, 180);
+        assert.ok(probedWc.durationUs >= 1_300_000, `WebCodecs H.264 render duration must be ~1.5s, got ${probedWc.durationUs}`);
+
+        // Regression: Headless negotiation fallback when preferWebCodecs=true but codec is HEVC (non-H.264) -> cleanly negotiates RGBA
+        const hevcFallbackOut = path.join(tmpDir, 'exports', 'mcp_headless_hevc_rgba.mp4');
+        const hevcRes = await server.renderProjectHeadless(wProj, {
+          outputPath: hevcFallbackOut,
+          codec: 'hevc',
+          width: 320,
+          height: 180,
+          fps: 10,
+          preferWebCodecs: true,
+        });
+        assert.equal(hevcRes.modeUsed, 'wysiwyg-headless');
+        const probedHevc = await probeMedia(hevcFallbackOut, 'headless_hevc');
+        assert.equal(probedHevc.width, 320);
+        assert.equal(probedHevc.height, 180);
+
+        // Regression: Direct /api/export/:jobId/attach-pipe deferred negotiation (preferWebCodecs=true job receiving Chrome RGBA fallback without FFmpeg mismatch)
+        const { startWysiwygPipeExport } = await import('../exporter.js');
+        const negOut = path.join(tmpDir, 'exports', 'negotiated_rgba_fallback.mp4');
+        const negJobId = 'hwys_neg_fallback_test';
+        const negAbort = new AbortController();
+        const negJob: {
+          id: string;
+          status: 'running' | 'done' | 'error' | 'cancelled';
+          progress: { percent: number; outTimeUs: number; fps: number; speed: string; totalSizeBytes: number };
+          abortController: AbortController;
+          listeners: Set<(_ev: string, _data: unknown) => void>;
+          pipeSession?: ReturnType<typeof startWysiwygPipeExport>;
+          pipeInputFormat?: 'rgba' | 'h264';
+          attachPipe: (requested: 'rgba' | 'h264') => { inputFormat: 'rgba' | 'h264'; outputPath: string };
+        } = {
+          id: negJobId,
+          status: 'running',
+          progress: { percent: 0, outTimeUs: 0, fps: 0, speed: '0x', totalSizeBytes: 0 },
+          abortController: negAbort,
+          listeners: new Set(),
+          attachPipe: (requested: 'rgba' | 'h264') => {
+            const eff: 'rgba' | 'h264' = requested === 'h264' ? 'h264' : 'rgba';
+            if (!negJob.pipeSession) {
+              negJob.pipeInputFormat = eff;
+              negJob.pipeSession = startWysiwygPipeExport(wProj, {
+                mode: 'wysiwyg-pipe',
+                inputFormat: eff,
+                codec: 'h264',
+                width: 320,
+                height: 180,
+                fps: 2,
+                loudnorm: false,
+                outputPath: negOut,
+                abortSignal: negAbort.signal,
+              });
+            }
+            return { inputFormat: negJob.pipeInputFormat!, outputPath: negOut };
+          },
+        };
+        server.exportJobs.set(negJobId, negJob);
+
+        // Simulate Chrome failing canUseWebCodecsH264() and attaching 'rgba' instead of 'h264'
+        const attachRes = await fetch(`${url}/api/export/${encodeURIComponent(negJobId)}/attach-pipe`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inputFormat: 'rgba' }),
+        });
+        assert.equal(attachRes.status, 200);
+        const attachJson = (await attachRes.json()) as { ok: boolean; inputFormat: string };
+        assert.equal(attachJson.ok, true);
+        assert.equal(attachJson.inputFormat, 'rgba');
+        assert.equal(negJob.pipeInputFormat, 'rgba');
+
+        const rgbaBuf = new Uint8Array(320 * 180 * 4).fill(180);
+        for (let f = 0; f < 4; f++) {
+          const fr = await fetch(`${url}/api/export/${encodeURIComponent(negJobId)}/frames`, {
+            method: 'POST',
+            headers: { ...authHeaders, 'Content-Type': 'application/octet-stream' },
+            body: rgbaBuf,
+          });
+          assert.equal(fr.status, 200);
+        }
+        const negFinish = await fetch(`${url}/api/export/${encodeURIComponent(negJobId)}/finish-frames`, {
+          method: 'POST',
+          headers: authHeaders,
+        });
+        assert.equal(negFinish.status, 200);
+        const probedNeg = await probeMedia(negOut, 'neg_rgba_out');
+        assert.equal(probedNeg.width, 320);
+        assert.equal(probedNeg.height, 180);
+
+        // Verify server-side clamp when a deferred job disallows WebCodecs and client asks for 'h264'
+        const clampJobId = 'hwys_clamp_rgba_test';
+        server.exportJobs.set(clampJobId, {
+          id: clampJobId,
+          status: 'running',
+          progress: { percent: 0, outTimeUs: 0, fps: 0, speed: '0x', totalSizeBytes: 0 },
+          abortController: new AbortController(),
+          listeners: new Set(),
+          attachPipe: () => ({ inputFormat: 'rgba', outputPath: path.join(tmpDir, 'exports', 'clamped.mp4') }),
+        });
+        const clampRes = await fetch(`${url}/api/export/${encodeURIComponent(clampJobId)}/attach-pipe`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inputFormat: 'h264' }),
+        });
+        assert.equal(clampRes.status, 200);
+        const clampJson = (await clampRes.json()) as { ok: boolean; inputFormat: string };
+        assert.equal(clampJson.inputFormat, 'rgba');
+
+        // Verify 404 on unknown job attach-pipe
+        const missingAttach = await fetch(`${url}/api/export/nonexistent_job_99/attach-pipe`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inputFormat: 'h264' }),
+        });
+        assert.equal(missingAttach.status, 404);
+
+        // Regression: Cancelling an active WYSIWYG pipe export mid-stream must NOT cause an UnhandledPromiseRejection
+        // and custom error payloads sent to /cancel must propagate to job.status='error' & job.error
+        const unhandledErrors: unknown[] = [];
+        const onUnhandled = (err: unknown) => unhandledErrors.push(err);
+        process.on('unhandledRejection', onUnhandled);
+        try {
+          const cancelJobId = 'hwys_cancel_safe_test';
+          const cancelOut = path.join(tmpDir, 'exports', 'cancelled_pipe.mp4');
+          const cancelPipe = startWysiwygPipeExport(wProj, {
+            mode: 'wysiwyg-pipe',
+            inputFormat: 'rgba',
+            codec: 'h264',
+            width: 321,
+            height: 181,
+            fps: 10,
+            loudnorm: false,
+            outputPath: cancelOut,
+          });
+          let emittedEv = '';
+          let emittedErr = '';
+          const cancelJob = {
+            id: cancelJobId,
+            status: 'running' as const,
+            progress: { percent: 0, outTimeUs: 0, fps: 0, speed: '0x', totalSizeBytes: 0 },
+            abortController: new AbortController(),
+            listeners: new Set<(_ev: string, _data: unknown) => void>([
+              (ev, data) => {
+                emittedEv = ev;
+                emittedErr = (data as { error?: string }).error ?? '';
+              },
+            ]),
+            pipeSession: cancelPipe,
+            pipeInputFormat: 'rgba' as const,
+          };
+          server.exportJobs.set(cancelJobId, cancelJob);
+          // Write 1 even-rounded frame (320x180x4) matching FFmpeg's masked 320x180 stride, then cancel with custom error
+          await cancelPipe.writeFrame(Buffer.alloc(320 * 180 * 4, 128));
+          const cancelRes = await fetch(`${url}/api/export/${encodeURIComponent(cancelJobId)}/cancel`, {
+            method: 'POST',
+            headers: { ...authHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ error: 'Simulated WebGL context lost' }),
+          });
+          assert.equal(cancelRes.status, 200);
+          await new Promise((r) => setTimeout(r, 250));
+          assert.equal(unhandledErrors.length, 0, `Cancel must not trigger unhandledRejection: ${String(unhandledErrors[0])}`);
+          assert.equal(emittedEv, 'error');
+          assert.equal(emittedErr, 'Simulated WebGL context lost');
+        } finally {
+          process.off('unhandledRejection', onUnhandled);
+        }
+
+        // Hardware FFmpeg compositor with Active Speaker keyframes.x expression must render cleanly
+        wProj.clips.c_vid.keyframes = {
+          x: [
+            { id: 'kf_0', timeUs: 0, value: -0.2, easing: [0, 0, 1, 1] },
+            { id: 'kf_1', timeUs: 1_500_000, value: 0.2, easing: [0, 0, 1, 1] },
+          ],
+        };
+        const hwKfOut = path.join(tmpDir, 'exports', 'hw_kf_pan.mp4');
+        const hwKfRes = await exportProject(
+          wProj,
+          { outputPath: hwKfOut, mode: 'hardware', codec: 'h264', width: 320, height: 180, fps: 10, burnSubtitles: false, loudnorm: false },
+          path.join(tmpDir, 'tmp'),
+          server.db
+        );
+        assert.ok(hwKfRes.fileSizeBytes > 1000);
+        const probedHwKf = await probeMedia(hwKfOut, 'hw_kf');
+        assert.equal(probedHwKf.width, 320);
+        assert.equal(probedHwKf.height, 180);
+      }
+    } finally {
+      await server.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

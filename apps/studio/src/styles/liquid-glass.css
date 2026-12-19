@@ -34,8 +34,8 @@
   --cta-hover: #3B82F6;
   --cta-border: rgba(255, 255, 255, 0.18);
   --cta-text: #FFFFFF;
-  --accent: #0A84FF;
-  --accent-s: rgba(10, 132, 255, 0.14);
+  --accent: #389BFF;
+  --accent-s: rgba(56, 155, 255, 0.14);
 
   --green: #34D399;
   --green-s: rgba(52, 211, 153, 0.12);
@@ -93,23 +93,23 @@ body.light {
   --muted: #474D61;
   --dim: #646B80;
 
-  --cta-bg: #0071E3;
-  --cta-hover: #0077ED;
-  --cta-border: rgba(0, 113, 227, 0.32);
+  --cta-bg: #0066CC;
+  --cta-hover: #0071E3;
+  --cta-border: rgba(0, 102, 204, 0.34);
   --cta-text: #FFFFFF;
-  --accent: #0071E3;
-  --accent-s: rgba(0, 113, 227, 0.10);
+  --accent: #0052A3;
+  --accent-s: rgba(0, 82, 163, 0.11);
 
-  --green: #059669;
-  --green-s: rgba(5, 150, 105, 0.10);
+  --green: #065F46;
+  --green-s: rgba(6, 95, 70, 0.11);
   --indigo: #6D28D9;
-  --indigo-s: rgba(109, 40, 217, 0.09);
-  --amber: #B45309;
-  --amber-s: rgba(180, 83, 9, 0.10);
-  --cyan: #0284C7;
-  --cyan-s: rgba(2, 132, 199, 0.11);
-  --rose: #E11D48;
-  --rose-s: rgba(225, 29, 72, 0.09);
+  --indigo-s: rgba(109, 40, 217, 0.10);
+  --amber: #92400E;
+  --amber-s: rgba(146, 64, 14, 0.11);
+  --cyan: #0369A1;
+  --cyan-s: rgba(3, 105, 161, 0.12);
+  --rose: #BE123C;
+  --rose-s: rgba(190, 18, 60, 0.10);
   --track: rgba(15, 23, 42, 0.10);
 
   --pop: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 16px 40px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.07);

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveTCapCutMcpPort } from './mcp/muse-remote.js';
 import { TCapCutEngineServer } from './server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -7,8 +8,7 @@ const projectRoot = path.resolve(__dirname, '..', '..', '..');
 const dataDir = process.env.TCAPCUT_DATA_DIR || path.join(projectRoot, '.tcapcut-data');
 const studioDistDir = process.env.TCAPCUT_STUDIO_DIST || path.join(projectRoot, 'apps', 'studio', 'dist');
 const presetsAssetsDir = process.env.TCAPCUT_PRESETS_ASSETS || path.join(projectRoot, 'packages', 'presets', 'assets');
-const rawPort = process.env.TCAPCUT_PORT;
-const port = rawPort !== undefined ? Number(rawPort) : 47890;
+const port = resolveTCapCutMcpPort(process.env);
 
 const server = new TCapCutEngineServer({ projectRoot, dataDir, studioDistDir, presetsAssetsDir });
 const info = await server.start(port);

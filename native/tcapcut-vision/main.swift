@@ -16,6 +16,9 @@ struct FaceTrackPoint: Codable {
     let width: Double
     let height: Double
     let confidence: Float
+    let mouthActivity: Double?
+    let faceCount: Int?
+    let speakerIndex: Int?
 }
 
 struct FaceTrackReport: Codable {
@@ -129,7 +132,10 @@ func runFaceTrack(inputPath: String, outputPath: String, sampleIntervalSec: Doub
                     centerY: Double(1.0 - box.midY),
                     width: Double(box.width),
                     height: Double(box.height),
-                    confidence: best.confidence
+                    confidence: best.confidence,
+                    mouthActivity: nil,
+                    faceCount: faceRequest.results?.count ?? 1,
+                    speakerIndex: 0
                 ))
             }
         }
@@ -143,6 +149,161 @@ func runFaceTrack(inputPath: String, outputPath: String, sampleIntervalSec: Doub
         points: points
     )
 
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted]
+    let data = try encoder.encode(report)
+    try data.write(to: URL(fileURLWithPath: outputPath))
+    print("{\"ok\":true,\"points\":\(points.count)}")
+}
+
+/// Active Speaker Tracking for Long-to-Shorts 9:16 Auto-Reframe:
+/// Uses Apple Vision VNDetectFaceLandmarksRequest to measure lip aperture motion across multiple faces
+/// with temporal hysteresis so 9:16 crop follows whoever is actively speaking without camera jitter.
+func runActiveSpeakerTrack(
+    inputPath: String,
+    outputPath: String,
+    startSec: Double = 0,
+    endSec: Double? = nil,
+    sampleIntervalSec: Double = 0.20
+) throws {
+    let url = URL(fileURLWithPath: inputPath)
+    let asset = AVURLAsset(url: url)
+    let sem = DispatchSemaphore(value: 0)
+    var videoTrack: AVAssetTrack?
+    var durationSec: Double = 0
+
+    Task {
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        videoTrack = tracks?.first
+        let dur = try? await asset.load(.duration)
+        durationSec = dur?.seconds ?? 0
+        sem.signal()
+    }
+    sem.wait()
+
+    guard let track = videoTrack else {
+        throw NSError(domain: "tcapcut-vision", code: 1, userInfo: [NSLocalizedDescriptionKey: "No video track found"])
+    }
+
+    var naturalSize = CGSize(width: 1920, height: 1080)
+    let sem2 = DispatchSemaphore(value: 0)
+    Task {
+        if let sz = try? await track.load(.naturalSize) {
+            naturalSize = sz
+        }
+        sem2.signal()
+    }
+    sem2.wait()
+
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.requestedTimeToleranceBefore = CMTime(seconds: 0.06, preferredTimescale: 600)
+    generator.requestedTimeToleranceAfter = CMTime(seconds: 0.06, preferredTimescale: 600)
+    generator.maximumSize = CGSize(width: 640, height: 640)
+
+    let clampedStart = max(0, min(durationSec, startSec))
+    let clampedEnd = max(clampedStart, min(durationSec, endSec ?? durationSec))
+    let interval = max(0.08, min(1.0, sampleIntervalSec))
+
+    let landmarksReq = VNDetectFaceLandmarksRequest()
+    var prevApertures: [(x: Double, aperture: Double)] = []
+    var lastChosenX: Double? = nil
+    var switchVotes = 0
+    var points: [FaceTrackPoint] = []
+
+    func computeMouthAperture(_ face: VNFaceObservation) -> Double {
+        let lips = face.landmarks?.innerLips ?? face.landmarks?.outerLips
+        guard let region = lips, region.pointCount >= 4 else { return 0.0 }
+        let pts = region.normalizedPoints
+        var minY = Double.greatestFiniteMagnitude
+        var maxY = -Double.greatestFiniteMagnitude
+        var minX = Double.greatestFiniteMagnitude
+        var maxX = -Double.greatestFiniteMagnitude
+        for p in pts {
+            minY = min(minY, Double(p.y))
+            maxY = max(maxY, Double(p.y))
+            minX = min(minX, Double(p.x))
+            maxX = max(maxX, Double(p.x))
+        }
+        let w = max(0.01, maxX - minX)
+        let h = max(0.0, maxY - minY)
+        return h / w
+    }
+
+    var t = clampedStart
+    while t <= clampedEnd + 0.001 {
+        let cmTime = CMTime(seconds: min(durationSec, t), preferredTimescale: 600)
+        if let cgImg = try? generator.copyCGImage(at: cmTime, actualTime: nil) {
+            let handler = VNImageRequestHandler(cgImage: cgImg, options: [:])
+            try? handler.perform([landmarksReq])
+            let faces = landmarksReq.results ?? []
+            if !faces.isEmpty {
+                var curApertures: [(x: Double, aperture: Double)] = []
+                var scored: [(idx: Int, face: VNFaceObservation, activity: Double, score: Double)] = []
+
+                for (fi, face) in faces.enumerated() {
+                    let box = face.boundingBox
+                    let cx = Double(box.midX)
+                    let aperture = computeMouthAperture(face)
+                    curApertures.append((x: cx, aperture: aperture))
+
+                    // Find closest face in previous frame to compute lip motion delta
+                    let prevMatch = prevApertures.min(by: { abs($0.x - cx) < abs($1.x - cx) })
+                    let lipDelta = (prevMatch != nil && abs(prevMatch!.x - cx) < 0.22)
+                        ? abs(aperture - prevMatch!.aperture)
+                        : 0.0
+                    let activity = min(1.0, lipDelta * 4.5 + max(0.0, aperture - 0.14) * 1.4)
+                    let area = Double(box.width * box.height)
+                    let centrality = 1.0 - min(1.0, abs(cx - 0.5) * 1.5)
+                    let continuityBonus = (lastChosenX != nil && abs(lastChosenX! - cx) < 0.18) ? 0.14 : 0.0
+                    let score = activity * 2.4 + area * 1.3 + centrality * 0.12 + continuityBonus
+                    scored.append((idx: fi, face: face, activity: activity, score: score))
+                }
+                prevApertures = curApertures
+
+                if let winner = scored.max(by: { $0.score < $1.score }) {
+                    var chosen = winner
+                    if let prevX = lastChosenX, abs(Double(winner.face.boundingBox.midX) - prevX) > 0.18 {
+                        // Hysteresis: hold current speaker for 1 tick unless winner is decisively louder/moving
+                        if let currentHold = scored.first(where: { abs(Double($0.face.boundingBox.midX) - prevX) <= 0.18 }) {
+                            if winner.score < currentHold.score * 1.25 && switchVotes < 1 {
+                                chosen = currentHold
+                                switchVotes += 1
+                            } else {
+                                switchVotes = 0
+                            }
+                        } else {
+                            switchVotes = 0
+                        }
+                    } else {
+                        switchVotes = 0
+                    }
+
+                    let box = chosen.face.boundingBox
+                    lastChosenX = Double(box.midX)
+                    points.append(FaceTrackPoint(
+                        timeUs: Int64(t * 1_000_000.0),
+                        centerX: Double(box.midX),
+                        centerY: Double(1.0 - box.midY),
+                        width: Double(box.width),
+                        height: Double(box.height),
+                        confidence: chosen.face.confidence,
+                        mouthActivity: chosen.activity,
+                        faceCount: faces.count,
+                        speakerIndex: chosen.idx
+                    ))
+                }
+            }
+        }
+        t += interval
+    }
+
+    let report = FaceTrackReport(
+        width: Int(naturalSize.width),
+        height: Int(naturalSize.height),
+        durationUs: Int64(durationSec * 1_000_000.0),
+        points: points
+    )
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted]
     let data = try encoder.encode(report)
@@ -652,6 +813,15 @@ do {
             exit(1)
         }
         try runFaceTrack(inputPath: args[2], outputPath: args[3])
+    case "active-speaker-track":
+        guard args.count >= 4 else {
+            fputs("Usage: tcapcut-vision active-speaker-track <input> <output.json> [startSec] [endSec] [intervalSec]\n", stderr)
+            exit(1)
+        }
+        let sSec = args.count >= 5 ? (Double(args[4]) ?? 0) : 0
+        let eSec = args.count >= 6 ? Double(args[5]) : nil
+        let ivSec = args.count >= 7 ? (Double(args[6]) ?? 0.2) : 0.2
+        try runActiveSpeakerTrack(inputPath: args[2], outputPath: args[3], startSec: sSec, endSec: eSec, sampleIntervalSec: ivSec)
     case "person-matting":
         guard args.count >= 4 else {
             fputs("Usage: tcapcut-vision person-matting <input> <output_mask.mp4> [balanced|accurate]\n", stderr)

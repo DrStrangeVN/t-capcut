@@ -8,7 +8,7 @@ import {
   type Project,
   type ShaderEffectInstance,
 } from '@t-capcut/schema';
-import { TRANSITION_BY_ID, VFX_BY_ID } from '@t-capcut/presets';
+import { TRANSITION_BY_ID, VFX_BY_ID } from '@t-capcut/presets/core';
 
 export interface LoadedLutTexture {
   id: string;

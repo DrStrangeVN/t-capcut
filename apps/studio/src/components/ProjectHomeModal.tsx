@@ -11,7 +11,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets';
+import { VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets/templates';
 import { useEditorStore } from '../store/useEditorStore';
 
 export const ProjectHomeModal: React.FC = () => {
@@ -48,7 +48,7 @@ export const ProjectHomeModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Home size={16} style={{ color: 'var(--accent)' }} />
             <div>
-              <div style={{ fontSize: 15, fontWeight: 700 }}>Không Gian Dự Án T-CapCut v7.0</div>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>Không Gian Dự Án T-CapCut v9.0</div>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                 Khởi tạo nhanh từ mẫu, AI kịch bản hoặc quản lý toàn bộ dự án SQLite cục bộ
               </div>

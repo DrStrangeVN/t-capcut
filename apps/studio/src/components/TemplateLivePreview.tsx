@@ -1,8 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { US_PER_SEC } from '@t-capcut/schema';
-import { TEXT_CATALOG, type VideoTemplatePreset } from '@t-capcut/presets';
+import type { VideoTemplatePreset } from '@t-capcut/presets';
 
-const TEXT_Y_BY_ID: Record<string, number> = Object.fromEntries(TEXT_CATALOG.map((t) => [t.id, t.defaultY]));
+function guessTextY(presetId: string, karaoke?: boolean): number {
+  const id = presetId.toLowerCase();
+  if (karaoke || id.includes('karaoke') || id.includes('sub') || id.includes('lower') || id.includes('caption')) return 0.28;
+  if (id.includes('badge') || id.includes('top') || id.includes('tag')) return -0.32;
+  return 0;
+}
 
 interface TemplateLivePreviewProps {
   template: VideoTemplatePreset;
@@ -178,7 +183,7 @@ export const TemplateLivePreview: React.FC<TemplateLivePreviewProps> = ({
       if (activeText) {
         const txLocal = (curUs - activeText.startUs) / Math.max(1, activeText.durationUs);
         const pop = txLocal < 0.14 ? 0.8 + (txLocal / 0.14) * 0.24 : 1;
-        const textY = TEXT_Y_BY_ID[activeText.presetId] ?? (activeText.karaoke ? 0.28 : 0);
+        const textY = guessTextY(activeText.presetId, activeText.karaoke);
         ctx.save();
         ctx.translate(fx + fw * 0.5, fy + fh * (0.5 + textY * 0.42));
         ctx.scale(pop, pop);

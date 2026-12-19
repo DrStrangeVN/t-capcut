@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   Command,
   Cpu,
   Download,
+  Flame,
   FolderPlus,
   History,
   Home,
@@ -20,28 +21,33 @@ import {
   Redo2,
   Sun,
   Undo2,
+  Wand2,
   Zap,
 } from 'lucide-react';
 import type { AspectRatioPreset } from '@t-capcut/schema';
-import { CAPCUT_FONTS_CATALOG } from '@t-capcut/presets';
+import { CAPCUT_FONTS_CATALOG } from '@t-capcut/presets/core';
 import { presetFontUrl } from './engine/api';
-import { ChatCutModal } from './components/ChatCutModal';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
-import { ExportModal } from './components/ExportModal';
-import { HistoryDrawer } from './components/HistoryDrawer';
 import { LeftStudioPanel } from './components/LeftStudioPanel';
-import { McpConnectModal } from './components/McpConnectModal';
 import { PlayerViewport } from './components/PlayerViewport';
-import { ProjectHomeModal } from './components/ProjectHomeModal';
-import { QuickCreateModal } from './components/QuickCreateModal';
-import { RetentionAuditModal } from './components/RetentionAuditModal';
 import { RightInspector } from './components/RightInspector';
-import { ShortcutsModal } from './components/ShortcutsModal';
-import { TemplateHubModal } from './components/TemplateHubModal';
-import { TemplateModal } from './components/TemplateModal';
 import { TimelineCanvas } from './components/TimelineCanvas';
 import { playbackClock } from './engine/PlaybackClock';
 import { useEditorStore } from './store/useEditorStore';
+
+const ChatCutModal = lazy(() => import('./components/ChatCutModal').then((m) => ({ default: m.ChatCutModal })));
+const CommandPaletteModal = lazy(() => import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })));
+const ExportModal = lazy(() => import('./components/ExportModal').then((m) => ({ default: m.ExportModal })));
+const HistoryDrawer = lazy(() => import('./components/HistoryDrawer').then((m) => ({ default: m.HistoryDrawer })));
+const McpConnectModal = lazy(() => import('./components/McpConnectModal').then((m) => ({ default: m.McpConnectModal })));
+const ProjectHomeModal = lazy(() => import('./components/ProjectHomeModal').then((m) => ({ default: m.ProjectHomeModal })));
+const QuickCreateModal = lazy(() => import('./components/QuickCreateModal').then((m) => ({ default: m.QuickCreateModal })));
+const RetentionAuditModal = lazy(() => import('./components/RetentionAuditModal').then((m) => ({ default: m.RetentionAuditModal })));
+const ShortcutsModal = lazy(() => import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })));
+const TemplateHubModal = lazy(() => import('./components/TemplateHubModal').then((m) => ({ default: m.TemplateHubModal })));
+const TemplateModal = lazy(() => import('./components/TemplateModal').then((m) => ({ default: m.TemplateModal })));
+const ViralClipperModal = lazy(() => import('./components/ViralClipperModal').then((m) => ({ default: m.ViralClipperModal })));
+const BatchFactoryModal = lazy(() => import('./components/BatchFactoryModal').then((m) => ({ default: m.BatchFactoryModal })));
+const AiMediaBridgeModal = lazy(() => import('./components/AiMediaBridgeModal').then((m) => ({ default: m.AiMediaBridgeModal })));
 
 const RATIOS: Array<Exclude<AspectRatioPreset, 'custom'>> = ['16:9', '9:16', '1:1', '4:3', '2.35:1'];
 
@@ -94,10 +100,23 @@ export const App: React.FC = () => {
   const mcpToolCount = useEditorStore((s) => s.mcpToolCount);
   const setMcpModalOpen = useEditorStore((s) => s.setMcpModalOpen);
   const setHomeHubOpen = useEditorStore((s) => s.setHomeHubOpen);
+  const homeHubOpen = useEditorStore((s) => s.homeHubOpen);
   const retentionModalOpen = useEditorStore((s) => s.retentionModalOpen);
   const retentionReport = useEditorStore((s) => s.retentionReport);
   const setRetentionModalOpen = useEditorStore((s) => s.setRetentionModalOpen);
+  const shortcutsOpen = useEditorStore((s) => s.shortcutsOpen);
   const setShortcutsOpen = useEditorStore((s) => s.setShortcutsOpen);
+  const chatCutOpen = useEditorStore((s) => s.chatCutOpen);
+  const exportModalOpen = useEditorStore((s) => s.exportModalOpen);
+  const commandPaletteOpen = useEditorStore((s) => s.commandPaletteOpen);
+  const templateModalPreset = useEditorStore((s) => s.templateModalPreset);
+  const importReport = useEditorStore((s) => s.importReport);
+  const viralClipperOpen = useEditorStore((s) => s.viralClipperOpen);
+  const setViralClipperOpen = useEditorStore((s) => s.setViralClipperOpen);
+  const batchFactoryOpen = useEditorStore((s) => s.batchFactoryOpen);
+  const setBatchFactoryOpen = useEditorStore((s) => s.setBatchFactoryOpen);
+  const aiMediaBridgeOpen = useEditorStore((s) => s.aiMediaBridgeOpen);
+  const setAiMediaBridgeOpen = useEditorStore((s) => s.setAiMediaBridgeOpen);
 
   const headerRef = useRef<HTMLElement | null>(null);
   const headerRectRef = useRef<DOMRect | null>(null);
@@ -355,7 +374,7 @@ export const App: React.FC = () => {
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
             <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
-            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v7</span>
+            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v9</span>
           </div>
 
           <div style={{ width: 1, height: 18, background: 'var(--line2)', margin: '0 2px', flexShrink: 0 }} />
@@ -405,7 +424,7 @@ export const App: React.FC = () => {
             className={`glass-btn ${quickCreateOpen ? 'glass-btn-active' : ''}`}
             style={{ padding: '5px 8px', fontSize: 11.5 }}
             onClick={() => setQuickCreateOpen(true, 'templates')}
-            title="Quick Create Studio: 84 Mẫu Làm Nhanh + AI Kịch Bản → Video (Cmd+Shift+N)"
+            title="Quick Create Studio: 344+ Mẫu Làm Nhanh + AI Kịch Bản → Video (Cmd+Shift+N)"
           >
             <Zap size={12} style={{ color: 'var(--accent)' }} /> Làm Nhanh
           </button>
@@ -481,6 +500,16 @@ export const App: React.FC = () => {
               }}
               onClick={() => setMoreMenuOpen(false)}
             >
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setViralClipperOpen(true)}>
+                <Flame size={13} style={{ color: 'var(--amber)' }} /> Viral Clipper 9:16 (OpusClip)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setBatchFactoryOpen(true)}>
+                <Layers size={13} style={{ color: 'var(--green)' }} /> Batch Factory (CSV / JSON)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setAiMediaBridgeOpen(true)}>
+                <Wand2 size={13} style={{ color: 'var(--indigo)' }} /> Generative B-Roll (Veo / ComfyUI)
+              </button>
+              <div style={{ height: 1, background: 'var(--line2)', margin: '2px 0' }} />
               <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => void createProject(`Dự án ${projectsList.length + 1}`)}>
                 <FolderPlus size={13} /> Tạo dự án mới
               </button>
@@ -589,17 +618,22 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <HistoryDrawer />
-      <ProjectHomeModal />
-      <QuickCreateModal />
-      <RetentionAuditModal />
-      <McpConnectModal />
-      <ShortcutsModal />
-      <TemplateHubModal />
-      <TemplateModal />
-      <CommandPaletteModal />
-      <ChatCutModal />
-      <ExportModal />
+      <Suspense fallback={null}>
+        {historyDrawerOpen && <HistoryDrawer />}
+        {homeHubOpen && <ProjectHomeModal />}
+        {quickCreateOpen && <QuickCreateModal />}
+        {retentionModalOpen && <RetentionAuditModal />}
+        {mcpModalOpen && <McpConnectModal />}
+        {shortcutsOpen && <ShortcutsModal />}
+        {templateHubOpen && <TemplateHubModal />}
+        {(templateModalPreset || importReport) && <TemplateModal />}
+        {commandPaletteOpen && <CommandPaletteModal />}
+        {chatCutOpen && <ChatCutModal />}
+        {exportModalOpen && <ExportModal />}
+        {viralClipperOpen && <ViralClipperModal />}
+        {batchFactoryOpen && <BatchFactoryModal />}
+        {aiMediaBridgeOpen && <AiMediaBridgeModal />}
+      </Suspense>
     </div>
   );
 };

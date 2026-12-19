@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileCode, FolderOpen, Image, ListPlus, Rocket, Sparkles, X, Zap } from 'lucide-react';
-import { US_PER_SEC } from '@t-capcut/schema';
+import { US_PER_SEC, projectRequiresWysiwyg } from '@t-capcut/schema';
 import { engineApi } from '../engine/api';
 import { exportCoverFramePng, runWysiwygClientExport } from '../engine/WysiwygExporter';
 import { playbackClock } from '../engine/PlaybackClock';
@@ -15,6 +15,7 @@ export const ExportModal: React.FC = () => {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [mode, setMode] = useState<'hardware' | 'wysiwyg-pipe' | 'lossless-hybrid' | 'audio-only' | 'subtitle-only'>('hardware');
+  const [userPickedMode, setUserPickedMode] = useState(false);
   const [codec, setCodec] = useState<'h264' | 'hevc' | 'prores'>('h264');
   const [tenBitHevc, setTenBitHevc] = useState(false);
   const [fps, setFps] = useState<number>(30);
@@ -34,6 +35,21 @@ export const ExportModal: React.FC = () => {
   const cancelFlagRef = useRef(false);
   const unsubSseRef = useRef<(() => void) | null>(null);
 
+  const parityAssessment = useMemo(
+    () => (project ? projectRequiresWysiwyg(project) : { required: false, reasons: [], recommendedMode: 'hardware' as const }),
+    [project]
+  );
+
+  useEffect(() => {
+    if (!open) {
+      setUserPickedMode(false);
+      return;
+    }
+    if (!userPickedMode) {
+      setMode(parityAssessment.required ? 'wysiwyg-pipe' : 'hardware');
+    }
+  }, [open, parityAssessment.required, userPickedMode]);
+
   if (!open || !project) return null;
 
   const hasRange =
@@ -41,19 +57,7 @@ export const ExportModal: React.FC = () => {
     project.outPointUs != null &&
     project.outPointUs > project.inPointUs + 100_000;
 
-  const requiresWysiwygGpu =
-    project.settings.canvasBackground?.mode === 'blur' ||
-    Object.values(project.clips).some(
-      (c) =>
-        c.kind === 'sticker' ||
-        c.kind === 'effect' ||
-        c.effects.length > 0 ||
-        Boolean(c.transitionIn && c.transitionIn.type !== 'none') ||
-        c.speed.mode === 'curve' ||
-        c.mask.shape !== 'none' ||
-        Boolean(c.animation && ((c.animation.in && c.animation.in !== 'none') || (c.animation.out && c.animation.out !== 'none') || (c.animation.combo && c.animation.combo !== 'none'))) ||
-        Boolean(c.text?.karaokeEnabled)
-    );
+  const requiresWysiwygGpu = parityAssessment.required;
 
   const handleExport = async () => {
     setExporting(true);
@@ -196,27 +200,33 @@ export const ExportModal: React.FC = () => {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button className={`glass-btn ${mode === 'hardware' ? 'glass-btn-active' : ''}`} onClick={() => setMode('hardware')}>
+          <button className={`glass-btn ${mode === 'hardware' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('hardware'); }}>
             <Rocket size={13} /> Hardware VideoToolbox (Nhanh)
           </button>
-          <button className={`glass-btn ${mode === 'wysiwyg-pipe' ? 'glass-btn-active' : ''}`} onClick={() => setMode('wysiwyg-pipe')}>
-            <Sparkles size={13} color="#a78bfa" /> Exact 100% WYSIWYG GPU Pipe {requiresWysiwygGpu ? '★' : ''}
+          <button className={`glass-btn ${mode === 'wysiwyg-pipe' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('wysiwyg-pipe'); }}>
+            <Sparkles size={13} color="#a78bfa" /> Exact 100% WYSIWYG GPU {requiresWysiwygGpu ? '★ Auto' : ''}
           </button>
-          <button className={`glass-btn ${mode === 'lossless-hybrid' ? 'glass-btn-active' : ''}`} onClick={() => setMode('lossless-hybrid')}>
+          <button className={`glass-btn ${mode === 'lossless-hybrid' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('lossless-hybrid'); }}>
             <Zap size={13} color="#fbbf24" /> Smart Lossless Copy
           </button>
-          <button className={`glass-btn ${mode === 'audio-only' ? 'glass-btn-active' : ''}`} onClick={() => setMode('audio-only')}>
+          <button className={`glass-btn ${mode === 'audio-only' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('audio-only'); }}>
             Audio Multi-Track Mix (.WAV)
           </button>
-          <button className={`glass-btn ${mode === 'subtitle-only' ? 'glass-btn-active' : ''}`} style={{ gridColumn: '1 / -1' }} onClick={() => setMode('subtitle-only')}>
+          <button className={`glass-btn ${mode === 'subtitle-only' ? 'glass-btn-active' : ''}`} style={{ gridColumn: '1 / -1' }} onClick={() => { setUserPickedMode(true); setMode('subtitle-only'); }}>
             Subtitles Only (.SRT / .ASS Karaoke / .VTT)
           </button>
         </div>
 
+        {requiresWysiwygGpu && mode === 'wysiwyg-pipe' && (
+          <div style={{ padding: '7px 10px', borderRadius: 10, background: 'rgba(139, 92, 246, 0.14)', border: '1px solid rgba(167, 139, 250, 0.4)', fontSize: 11, color: 'var(--text)' }}>
+            <strong>Auto-Parity 100%:</strong> Đã tự chọn WYSIWYG GPU Pipe (WebCodecs + WS tăng tốc) vì dự án có: {parityAssessment.reasons.join(' · ')}.
+          </div>
+        )}
+
         {requiresWysiwygGpu && mode !== 'wysiwyg-pipe' && mode !== 'audio-only' && mode !== 'subtitle-only' && (
           <div style={{ padding: '7px 10px', borderRadius: 10, background: 'var(--indigo-s)', border: '1px solid var(--indigo)', fontSize: 11, color: 'var(--text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span>Timeline có Shader VFX / Chuyển cảnh / Sticker / Karaoke động — khuyên dùng GPU WYSIWYG Pipe để giống Preview 100%.</span>
-            <button className="glass-btn" style={{ fontSize: 10.5, padding: '4px 8px', flexShrink: 0 }} onClick={() => setMode('wysiwyg-pipe')}>
+            <span>Timeline có {parityAssessment.reasons.slice(0, 3).join(', ')} — khuyên dùng GPU WYSIWYG Pipe để giống Preview 100%.</span>
+            <button className="glass-btn" style={{ fontSize: 10.5, padding: '4px 8px', flexShrink: 0 }} onClick={() => { setUserPickedMode(true); setMode('wysiwyg-pipe'); }}>
               Chọn WYSIWYG
             </button>
           </div>
@@ -261,13 +271,13 @@ export const ExportModal: React.FC = () => {
             Chuẩn hóa âm lượng -14 LUFS
           </label>
           {codec === 'hevc' && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#a78bfa' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--indigo)' }}>
               <input type="checkbox" checked={tenBitHevc} onChange={(e) => setTenBitHevc(e.target.checked)} />
               10-bit HEVC (p010le)
             </label>
           )}
           {hasRange && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#22d3ee' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--cyan)' }}>
               <input type="checkbox" checked={useInOutRange} onChange={(e) => setUseInOutRange(e.target.checked)} />
               Xuất vùng In/Out ({(project.inPointUs! / US_PER_SEC).toFixed(1)}s → {(project.outPointUs! / US_PER_SEC).toFixed(1)}s)
             </label>
@@ -276,10 +286,10 @@ export const ExportModal: React.FC = () => {
 
         {/* Live Progress Bar */}
         {exporting && (
-          <div style={{ padding: 10, borderRadius: 12, background: 'rgba(34, 211, 238, 0.08)', border: '1px solid rgba(34, 211, 238, 0.3)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ padding: 10, borderRadius: 12, background: 'var(--cyan-s)', border: '1px solid var(--cyan)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
               <span>Đang render phần cứng...</span>
-              <span className="mono" style={{ color: '#22d3ee' }}>{progressPct}% {progressSpeed ? `· ${progressSpeed}` : ''}</span>
+              <span className="mono" style={{ color: 'var(--cyan)' }}>{progressPct}% {progressSpeed ? `· ${progressSpeed}` : ''}</span>
             </div>
             <div style={{ height: 6, borderRadius: 99, background: 'var(--track)', overflow: 'hidden' }}>
               <div style={{ width: `${progressPct}%`, height: '100%', background: 'var(--accent)', transition: 'width 120ms linear' }} />
@@ -293,7 +303,7 @@ export const ExportModal: React.FC = () => {
               <Download size={14} /> Xuất Ngay
             </button>
           ) : (
-            <button className="glass-btn" style={{ flex: 1, borderColor: '#fb7185', color: '#fb7185' }} onClick={() => void handleCancel()}>
+            <button className="glass-btn" style={{ flex: 1, borderColor: 'var(--rose)', color: 'var(--rose)' }} onClick={() => void handleCancel()}>
               <X size={14} /> Hủy Xuất Video
             </button>
           )}

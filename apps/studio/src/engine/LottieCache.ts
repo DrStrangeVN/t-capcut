@@ -1,4 +1,6 @@
-import lottie from 'lottie-web/build/player/lottie_canvas.min.js';
+interface LottieModule {
+  loadAnimation: (cfg: Record<string, unknown>) => CachedLottie['anim'];
+}
 
 interface CachedLottie {
   canvas: HTMLCanvasElement;
@@ -11,6 +13,39 @@ interface CachedLottie {
 }
 
 const lottieCache = new Map<string, CachedLottie>();
+let lottieLib: LottieModule | null = null;
+let lottieLoadPromise: Promise<LottieModule | null> | null = null;
+const lottieReadyListeners = new Set<() => void>();
+
+export function subscribeLottieReady(listener: () => void): () => void {
+  lottieReadyListeners.add(listener);
+  return () => {
+    lottieReadyListeners.delete(listener);
+  };
+}
+
+/**
+ * Lazily loads lottie-web canvas player (~280KB) only when a Lottie sticker is actually rendered or exported.
+ */
+export async function preloadLottieEngine(): Promise<void> {
+  if (lottieLib) return;
+  if (!lottieLoadPromise) {
+    lottieLoadPromise = import('lottie-web/build/player/lottie_canvas.min.js')
+      .then((mod) => {
+        lottieLib = (mod.default ?? mod) as unknown as LottieModule;
+        for (const cb of lottieReadyListeners) {
+          try {
+            cb();
+          } catch {
+            // ignore listener error
+          }
+        }
+        return lottieLib;
+      })
+      .catch(() => null);
+  }
+  await lottieLoadPromise;
+}
 
 function hashKey(str: string): string {
   let h = 2166136261;
@@ -26,6 +61,10 @@ export function renderLottieFrameToCanvas(
   tSec: number,
   overrideDurSec?: number
 ): HTMLCanvasElement | null {
+  if (!lottieLib) {
+    void preloadLottieEngine();
+    return null;
+  }
   const key = hashKey(lottieJson);
   let entry = lottieCache.get(key);
   if (!entry) {
@@ -40,9 +79,7 @@ export function renderLottieFrameToCanvas(
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
-      const anim = (lottie as unknown as {
-        loadAnimation: (cfg: Record<string, unknown>) => CachedLottie['anim'];
-      }).loadAnimation({
+      const anim = lottieLib.loadAnimation({
         renderer: 'canvas',
         loop: true,
         autoplay: false,

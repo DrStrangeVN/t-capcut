@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { US_PER_SEC, type MediaAsset, type TranscriptSegment } from '@t-capcut/schema';
 
@@ -25,8 +27,20 @@ export interface FaceTrackResult {
     width: number;
     height: number;
     confidence: number;
+    mouthActivity?: number;
+    faceCount?: number;
+    speakerIndex?: number;
   }>;
 }
+
+export type WhisperModelVariant =
+  | 'tiny'
+  | 'base'
+  | 'small'
+  | 'medium'
+  | 'large-v3-turbo'
+  | 'large-v3-turbo-q5_0'
+  | 'large-v3-turbo-q8_0';
 
 export interface AiCapabilities {
   visionBinaryPath: string | null;
@@ -34,6 +48,7 @@ export interface AiCapabilities {
   appleSpeechAvailable: boolean;
   whisperCliPath: string | null;
   whisperModelPath: string | null;
+  whisperCoreMlAvailable?: boolean;
   parakeetCliPath: string | null;
   rnnoiseModelPath: string | null;
   ffmpegPath: string | null;
@@ -62,17 +77,49 @@ function findExecutable(name: string): string | null {
   return null;
 }
 
+const WHISPER_PRIORITY_PATTERNS = [
+  'large-v3-turbo',
+  'large-v3',
+  'medium',
+  'small',
+  'base',
+  'tiny',
+];
+
 export function findWhisperModel(modelsDir: string): string | null {
   const dirs = [
     modelsDir,
     path.join(os.homedir(), '.cache', 'whisper'),
     '/opt/homebrew/share/whisper-cpp',
   ];
+  const found: string[] = [];
   for (const dir of dirs) {
     if (!fs.existsSync(dir)) continue;
     const files = fs.readdirSync(dir);
-    const model = files.find((f) => f.endsWith('.bin') && (f.includes('ggml') || f.includes('whisper')));
-    if (model) return path.join(dir, model);
+    for (const f of files) {
+      if (f.endsWith('.bin') && (f.includes('ggml') || f.includes('whisper'))) {
+        found.push(path.join(dir, f));
+      }
+    }
+  }
+  if (found.length === 0) return null;
+  found.sort((a, b) => {
+    const ba = path.basename(a).toLowerCase();
+    const bb = path.basename(b).toLowerCase();
+    const ra = WHISPER_PRIORITY_PATTERNS.findIndex((p) => ba.includes(p));
+    const rb = WHISPER_PRIORITY_PATTERNS.findIndex((p) => bb.includes(p));
+    return (ra === -1 ? 99 : ra) - (rb === -1 ? 99 : rb);
+  });
+  return found[0] ?? null;
+}
+
+export function findWhisperCoreMlEncoder(modelsDir: string): string | null {
+  const dirs = [modelsDir, path.join(os.homedir(), '.cache', 'whisper'), '/opt/homebrew/share/whisper-cpp'];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    const entries = fs.readdirSync(dir);
+    const enc = entries.find((e) => e.endsWith('-encoder.mlmodelc'));
+    if (enc) return path.join(dir, enc);
   }
   return null;
 }
@@ -99,6 +146,7 @@ export function getAiCapabilities(projectRoot: string, modelsDir: string): AiCap
     appleSpeechAvailable: Boolean(visionPath),
     whisperCliPath: findExecutable('whisper-cli'),
     whisperModelPath: findWhisperModel(modelsDir),
+    whisperCoreMlAvailable: Boolean(findWhisperCoreMlEncoder(modelsDir)),
     parakeetCliPath: findExecutable('parakeet-cli'),
     rnnoiseModelPath: findRnnoiseModel(modelsDir),
     ffmpegPath: findExecutable('ffmpeg'),
@@ -418,28 +466,117 @@ export async function transcribeMedia(
   return { engine: 'vad-fallback', segments };
 }
 
+async function streamResponseToFile(res: Response, destPath: string): Promise<number> {
+  const partPath = `${destPath}.part_${Date.now()}`;
+  try {
+    if (res.body && typeof (res.body as unknown as { getReader?: unknown }).getReader === 'function') {
+      const nodeStream = Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream);
+      await pipeline(nodeStream, fs.createWriteStream(partPath));
+    } else {
+      const arr = new Uint8Array(await res.arrayBuffer());
+      fs.writeFileSync(partPath, arr);
+    }
+    fs.renameSync(partPath, destPath);
+    return fs.statSync(destPath).size;
+  } catch (err) {
+    if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+    throw err;
+  }
+}
+
 /**
- * Download an official Whisper GGML model (tiny or base) into modelsDir for full offline Vietnamese/English ASR.
+ * Download an official Whisper GGML model (tiny, base, small, medium, large-v3-turbo, q5_0, q8_0)
+ * + optional Apple Silicon CoreML encoder (.mlmodelc.zip) into modelsDir for fast Vietnamese/English ASR.
+ * Streams directly to disk via atomic `.part` rename (never buffers 1.6GB models in V8 heap).
  */
 export async function downloadWhisperModel(
   modelsDir: string,
-  variant: 'tiny' | 'base' = 'base'
-): Promise<{ modelPath: string; bytes: number }> {
+  variant: WhisperModelVariant = 'large-v3-turbo-q5_0',
+  options?: { includeCoreMl?: boolean; fetchImpl?: typeof fetch }
+): Promise<{ modelPath: string; bytes: number; coreMlPath?: string | null; whisperCliInstalled: boolean; installHint?: string }> {
   fs.mkdirSync(modelsDir, { recursive: true });
   const fileName = `ggml-${variant}.bin`;
   const destPath = path.join(modelsDir, fileName);
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  let bytes = 0;
   if (fs.existsSync(destPath) && fs.statSync(destPath).size > 1_000_000) {
-    return { modelPath: destPath, bytes: fs.statSync(destPath).size };
+    bytes = fs.statSync(destPath).size;
+  } else {
+    const url = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${fileName}`;
+    const res = await fetchFn(url, { redirect: 'follow' });
+    if (!res.ok) {
+      throw new Error(`Failed to download Whisper model (${res.status}): ${url}`);
+    }
+    bytes = await streamResponseToFile(res, destPath);
   }
 
-  const url = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${fileName}`;
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) {
-    throw new Error(`Failed to download Whisper model (${res.status}): ${url}`);
+  let coreMlPath: string | null = findWhisperCoreMlEncoder(modelsDir);
+  if (options?.includeCoreMl) {
+    const baseVariant = variant.replace(/-q[0-9]_[0-9]$/, '');
+    const coreMlDirName = `ggml-${baseVariant}-encoder.mlmodelc`;
+    const coreMlTarget = path.join(modelsDir, coreMlDirName);
+    if (fs.existsSync(coreMlTarget)) {
+      coreMlPath = coreMlTarget;
+    } else {
+      const coreMlZipUrl = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${coreMlDirName}.zip`;
+      try {
+        const res = await fetchFn(coreMlZipUrl, { redirect: 'follow' });
+        if (res.ok) {
+          const zipPath = path.join(modelsDir, `${coreMlDirName}.zip`);
+          try {
+            await streamResponseToFile(res, zipPath);
+            await execFileAsync('unzip', ['-o', '-q', zipPath, '-d', modelsDir], EXEC_OPTS);
+            if (fs.existsSync(coreMlTarget)) coreMlPath = coreMlTarget;
+          } finally {
+            if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+          }
+        }
+      } catch {
+        // CoreML encoder is optional; Metal GPU acceleration in whisper-cli still runs without it
+      }
+    }
+    // For quantized variants (e.g. large-v3-turbo-q5_0), symlink quantized encoder name so all whisper-cli builds detect CoreML
+    if (coreMlPath && variant !== baseVariant) {
+      const quantEncoderLink = path.join(modelsDir, `ggml-${variant}-encoder.mlmodelc`);
+      if (!fs.existsSync(quantEncoderLink)) {
+        try {
+          fs.symlinkSync(coreMlDirName, quantEncoderLink, 'dir');
+        } catch {
+          // non-fatal
+        }
+      }
+    }
   }
-  const arr = new Uint8Array(await res.arrayBuffer());
-  fs.writeFileSync(destPath, arr);
-  return { modelPath: destPath, bytes: arr.byteLength };
+
+  const whisperCliInstalled = Boolean(findExecutable('whisper-cli'));
+  return {
+    modelPath: destPath,
+    bytes,
+    coreMlPath,
+    whisperCliInstalled,
+    ...(whisperCliInstalled ? {} : { installHint: 'brew install whisper-cpp' }),
+  };
+}
+
+/**
+ * Run Apple Vision Active Speaker Tracking (lip motion + multi-face hysteresis) on an optional time window.
+ */
+export async function runAppleVisionActiveSpeakerTrack(
+  asset: MediaAsset,
+  cacheDir: string,
+  visionBinPath: string,
+  opts?: { startSec?: number; endSec?: number; intervalSec?: number }
+): Promise<FaceTrackResult> {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const tag = opts?.startSec != null ? `_${Math.round(opts.startSec * 10)}_${Math.round((opts.endSec ?? 0) * 10)}` : '';
+  const outPath = path.join(cacheDir, `${asset.id}_activespeaker${tag}.json`);
+  const args = ['active-speaker-track', asset.sourcePath, outPath];
+  if (opts?.startSec != null) args.push(String(opts.startSec));
+  if (opts?.endSec != null) args.push(String(opts.endSec));
+  if (opts?.intervalSec != null) args.push(String(opts.intervalSec));
+  await execFileAsync(visionBinPath, args, EXEC_OPTS);
+  return JSON.parse(fs.readFileSync(outPath, 'utf8')) as FaceTrackResult;
 }
 
 /**

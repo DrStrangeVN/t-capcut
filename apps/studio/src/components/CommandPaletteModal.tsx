@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Command, Palette, Sparkles, X } from 'lucide-react';
-import { LUTS_CATALOG, TRANSITIONS_CATALOG, VFX_CATALOG, VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets';
+import { TRANSITIONS_CATALOG, VFX_CATALOG } from '@t-capcut/presets/core';
+import { useLazyLutsCatalog, useLazyTemplatesCatalog } from '../engine/lazyCatalogs';
 import { useEditorStore } from '../store/useEditorStore';
 
 interface PaletteAction {
@@ -33,27 +34,37 @@ export const CommandPaletteModal: React.FC = () => {
   const setRetentionModalOpen = useEditorStore((s) => s.setRetentionModalOpen);
   const setHomeHubOpen = useEditorStore((s) => s.setHomeHubOpen);
   const setShortcutsOpen = useEditorStore((s) => s.setShortcutsOpen);
+  const setViralClipperOpen = useEditorStore((s) => s.setViralClipperOpen);
+  const setBatchFactoryOpen = useEditorStore((s) => s.setBatchFactoryOpen);
+  const setAiMediaBridgeOpen = useEditorStore((s) => s.setAiMediaBridgeOpen);
   const themeMode = useEditorStore((s) => s.themeMode);
   const setThemeMode = useEditorStore((s) => s.setThemeMode);
   const downloadSubtitles = useEditorStore((s) => s.downloadSubtitles);
 
+  const lutsBundle = useLazyLutsCatalog(open);
+  const tplsBundle = useLazyTemplatesCatalog(open);
   const [query, setQuery] = useState('');
 
   const actions = useMemo<PaletteAction[]>(() => {
+    const lutsCatalog = lutsBundle?.catalog ?? [];
+    const templatesCatalog = tplsBundle?.catalog ?? [];
     const base: PaletteAction[] = [
-      { id: 'cmd_qc_tpl', group: 'Quick Create', label: `Mở Quick Create Studio (${VIDEO_TEMPLATES_CATALOG.length} Mẫu Làm Nhanh)`, hint: '⌘⇧N', run: () => setQuickCreateOpen(true, 'templates') },
+      { id: 'cmd_viral_clipper', group: 'AI v9.0', label: 'Long-to-Shorts Viral Clipper 9:16 (OpusClip Local)', hint: 'Shorts', run: () => setViralClipperOpen(true) },
+      { id: 'cmd_batch_factory', group: 'AI v9.0', label: 'Batch Video Factory (Sản Xuất Hàng Loạt từ CSV/JSON)', hint: 'Batch', run: () => setBatchFactoryOpen(true) },
+      { id: 'cmd_ai_broll', group: 'AI v9.0', label: 'Generative B-Roll AI (Veo / Kling / Runway / ComfyUI)', hint: 'B-Roll', run: () => setAiMediaBridgeOpen(true) },
+      { id: 'cmd_qc_tpl', group: 'Quick Create', label: `Mở Quick Create Studio (${templatesCatalog.length || '380+'} Mẫu Làm Nhanh)`, hint: '⌘⇧N', run: () => setQuickCreateOpen(true, 'templates') },
       { id: 'cmd_qc_script', group: 'AI Director', label: 'AI Kịch Bản → Video (Giọng Đọc + Karaoke Tự Động)', hint: 'Script', run: () => setQuickCreateOpen(true, 'script') },
       { id: 'cmd_qc_montage', group: 'Quick Create', label: 'Auto-Beat Montage (6 Phong Cách Cắt Theo Nhịp)', hint: 'Beat', run: () => setQuickCreateOpen(true, 'montage') },
       { id: 'cmd_audit', group: 'AI Director', label: 'AI Kiểm Toán Điểm Giữ Chân & Tối Ưu 1-Click', hint: '⌘⇧A', run: () => setRetentionModalOpen(true, 'audit') },
       { id: 'cmd_brandkit', group: 'Brand Kit', label: 'Quản Lý & Áp Dụng Brand Kit Thương Hiệu', hint: 'Brand', run: () => setRetentionModalOpen(true, 'brandkit') },
       { id: 'cmd_slots', group: 'Template', label: 'Sửa Hàng Loạt Chữ & Đổi Slot Video Nhanh', hint: 'Slots', run: () => setRetentionModalOpen(true, 'slots') },
-      { id: 'cmd_mcp', group: 'MCP AI', label: 'Mở MCP AI Bridge Hub (36 Công Cụ · Antigravity / Claude / Cursor)', hint: '⌘⇧M', run: () => setMcpModalOpen(true) },
+      { id: 'cmd_mcp', group: 'MCP AI', label: 'Mở MCP AI Bridge Hub (42 Công Cụ · Antigravity / Claude / Cursor)', hint: '⌘⇧M', run: () => setMcpModalOpen(true) },
       { id: 'cmd_home', group: 'Studio', label: 'Mở Không Gian Dự Án (Project Home Hub)', hint: 'Home', run: () => setHomeHubOpen(true) },
       { id: 'cmd_theme', group: 'UI/UX', label: `Chuyển Giao Diện Sáng / Tối (Đang là ${themeMode === 'dark' ? 'Tối' : 'Sáng'})`, hint: 'Theme', run: () => setThemeMode(themeMode === 'dark' ? 'light' : 'dark') },
       { id: 'cmd_export', group: 'Studio', label: 'Mở Hộp Thoại Xuất Video WYSIWYG / 4K / GIF', hint: 'Export', run: () => setExportModalOpen(true) },
       { id: 'cmd_sub_srt', group: 'Subtitles', label: 'Xuất Phụ Đề Tiếng Việt (.SRT)', hint: 'SRT', run: () => void downloadSubtitles('srt') },
       { id: 'cmd_sub_vtt', group: 'Subtitles', label: 'Xuất Phụ Đề WebVTT (.VTT)', hint: 'VTT', run: () => void downloadSubtitles('vtt') },
-      { id: 'cmd_chatcut', group: 'AI', label: 'Mở T-ChatCut v7 Agentic Director', hint: '⌘K', run: () => setChatCutOpen(true) },
+      { id: 'cmd_chatcut', group: 'AI', label: 'Mở T-ChatCut Agentic Director', hint: '⌘K', run: () => setChatCutOpen(true) },
       { id: 'cmd_shortcuts', group: 'UI/UX', label: 'Xem Bảng Phím Tắt Chuyên Nghiệp', hint: '?', run: () => setShortcutsOpen(true) },
       { id: 'cmd_full', group: 'View', label: 'Bật/Tắt Toàn Màn Hình Preview', hint: '⌘⇧F', run: () => setFullscreenPreview(!fullscreenPreview) },
       { id: 'cmd_beatcut', group: 'Timeline', label: 'Beat-Cut: Tự cắt clip khớp Beat Markers', run: () => void autoCutSelectedClipToBeats() },
@@ -63,10 +74,10 @@ export const CommandPaletteModal: React.FC = () => {
       { id: 'cmd_tpl_pack', group: 'Template', label: 'Lưu Dự Án Thành Gói Mẫu (.tcapcut-tpl)', run: () => void exportCurrentAsTemplatePack() },
     ];
 
-    VIDEO_TEMPLATES_CATALOG.forEach((tpl) => {
+    templatesCatalog.forEach((tpl) => {
       base.push({ id: `tpl_${tpl.id}`, group: 'Template', label: `Mẫu: ${tpl.name}`, hint: tpl.aspectRatio, run: () => setTemplateModalPreset(tpl) });
     });
-    LUTS_CATALOG.forEach((lut) => {
+    lutsCatalog.forEach((lut) => {
       base.push({ id: `lut_${lut.id}`, group: '3D LUT', label: `Áp LUT: ${lut.title}`, hint: '17³ CUBE', run: () => void applyBuiltinLut(lut) });
     });
     VFX_CATALOG.forEach((vfx) => {
@@ -78,7 +89,7 @@ export const CommandPaletteModal: React.FC = () => {
       });
     }
     return base;
-  }, [selectedClipId, fullscreenPreview, themeMode, setQuickCreateOpen, setMcpModalOpen, setRetentionModalOpen, setHomeHubOpen, setShortcutsOpen, setThemeMode, downloadSubtitles, setExportModalOpen, setChatCutOpen, setFullscreenPreview, autoCutSelectedClipToBeats, autoSyncSfxAtCuts, smartRemixSelectedMusic, autoColorMatchToPreviousClip, exportCurrentAsTemplatePack, setTemplateModalPreset, applyBuiltinLut, addVfxPreset, setClipTransition]);
+  }, [lutsBundle, tplsBundle, selectedClipId, fullscreenPreview, themeMode, setViralClipperOpen, setBatchFactoryOpen, setAiMediaBridgeOpen, setQuickCreateOpen, setMcpModalOpen, setRetentionModalOpen, setHomeHubOpen, setShortcutsOpen, setThemeMode, downloadSubtitles, setExportModalOpen, setChatCutOpen, setFullscreenPreview, autoCutSelectedClipToBeats, autoSyncSfxAtCuts, smartRemixSelectedMusic, autoColorMatchToPreviousClip, exportCurrentAsTemplatePack, setTemplateModalPreset, applyBuiltinLut, addVfxPreset, setClipTransition]);
 
   if (!open) return null;
 

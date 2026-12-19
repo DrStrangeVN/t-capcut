@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Film, Sparkles, Type, Upload, Wand2, X, Zap, ZoomIn } from 'lucide-react';
 import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
-import { AUDIO_BY_ID, LUT_BY_ID } from '@t-capcut/presets';
+import { AUDIO_BY_ID } from '@t-capcut/presets/core';
+import { LUT_BY_ID } from '@t-capcut/presets/luts';
 import { useEditorStore } from '../store/useEditorStore';
 import { TemplateLivePreview } from './TemplateLivePreview';
 
@@ -85,13 +86,13 @@ export const TemplateModal: React.FC = () => {
           <div className="glass-scroll" style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
             {importReport.mappedItems.length > 0 && (
               <div style={{ padding: 10, borderRadius: 12, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.28)', fontSize: 11.5 }}>
-                <div style={{ fontWeight: 700, color: '#34d399', marginBottom: 4 }}>✓ Đã ánh xạ 1:1 ({importReport.mappedItems.length})</div>
+                <div style={{ fontWeight: 700, color: 'var(--green)', marginBottom: 4 }}>✓ Đã ánh xạ 1:1 ({importReport.mappedItems.length})</div>
                 <div style={{ color: 'var(--text-secondary)' }}>{importReport.mappedItems.slice(0, 8).join(' · ')}</div>
               </div>
             )}
             {importReport.fallbackItems.length > 0 && (
               <div style={{ padding: 10, borderRadius: 12, background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.28)', fontSize: 11.5 }}>
-                <div style={{ fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>⚠ Fallback ({importReport.fallbackItems.length})</div>
+                <div style={{ fontWeight: 700, color: 'var(--amber)', marginBottom: 4 }}>⚠ Fallback ({importReport.fallbackItems.length})</div>
                 <div>{importReport.fallbackItems.join(' · ')}</div>
               </div>
             )}
@@ -434,7 +435,7 @@ export const TemplateModal: React.FC = () => {
                       gap: 6,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#fbbf24', fontWeight: 700 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--amber)', fontWeight: 700 }}>
                       <span>Dòng chữ #{ti + 1} {ts.karaoke ? '· Karaoke Pop' : '· Tiêu đề'}</span>
                       <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                         {(ts.startUs / US_PER_SEC).toFixed(1)}s → {((ts.startUs + ts.durationUs) / US_PER_SEC).toFixed(1)}s

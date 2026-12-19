@@ -30,15 +30,8 @@ import {
   type Track,
   type TrackType,
 } from '@t-capcut/schema';
-import {
-  TRANSITIONS_CATALOG,
-  type AudioPreset,
-  type ComposedTextTemplate,
-  type StickerPreset,
-  type StockMediaPreset,
-  type TextPreset,
-  type VfxPreset,
-} from '@t-capcut/presets';
+import { TRANSITIONS_CATALOG } from '@t-capcut/presets/core';
+import type { AudioPreset, ComposedTextTemplate, StickerPreset, StockMediaPreset, TextPreset, VfxPreset } from '@t-capcut/presets';
 import { assetMediaUrl } from '../engine/api';
 import { playbackClock } from '../engine/PlaybackClock';
 import {
@@ -1304,7 +1297,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
               gap: 6,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 700, color: '#67e8f9' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 700, color: 'var(--cyan)' }}>
               <span>⇄ Chuyển cảnh nhanh tại vết cắt</span>
               <button
                 className="glass-btn"
@@ -1400,7 +1393,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
             )}
             <button
               className="glass-btn"
-              style={{ fontSize: 11, justifyContent: 'flex-start', color: '#fb7185' }}
+              style={{ fontSize: 11, justifyContent: 'flex-start', color: 'var(--rose)' }}
               onClick={() => {
                 void rippleDeleteClip(contextMenu.clipId);
                 setContextMenu(null);

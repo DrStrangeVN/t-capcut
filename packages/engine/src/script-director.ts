@@ -28,7 +28,7 @@ import {
   buildTextStyleFromPreset,
   parseScriptToScenes,
 } from '@t-capcut/presets';
-import { generateLocalTtsVoiceover } from './ai.js';
+import { generateNeuralTtsVoiceover, type TtsConfig, type TtsProvider } from './tts.js';
 import { probeMedia } from './media.js';
 
 export interface ScriptToVideoOptions {
@@ -38,6 +38,8 @@ export interface ScriptToVideoOptions {
   aspectRatio?: Exclude<AspectRatioPreset, 'custom'>;
   language?: 'vi' | 'en';
   voiceName?: string;
+  ttsProvider?: TtsProvider;
+  ttsConfig?: TtsConfig;
   generateVoiceover?: boolean;
   lutId?: string | null;
   musicId?: string | null;
@@ -160,11 +162,16 @@ export async function buildScriptToVideoProject(opts: ScriptToVideoOptions): Pro
     let sceneDurUs = Math.round(sc.durationSec * US_PER_SEC);
     let wordsTiming: Array<{ text: string; startUs: number; endUs: number }> | undefined;
 
-    // Optional real offline macOS TTS synthesis per scene
+    // Optional real Neural TTS (Edge-TTS / OpenAI / ElevenLabs / Kokoro / F5-TTS / macOS Say fallback) per scene
     if (opts.generateVoiceover) {
       try {
         fs.mkdirSync(opts.mediaDir, { recursive: true });
-        const tts = await generateLocalTtsVoiceover(sc.narration, lang, opts.mediaDir, opts.voiceName);
+        const tts = await generateNeuralTtsVoiceover(sc.narration, opts.mediaDir, {
+          ...(opts.ttsConfig ?? {}),
+          provider: opts.ttsProvider ?? opts.ttsConfig?.provider ?? 'edge-tts',
+          language: lang,
+          voice: opts.voiceName ?? opts.ttsConfig?.voice,
+        });
         sceneDurUs = Math.max(1_800_000, tts.durationUs + 220_000);
         const voAsset = await probeMedia(tts.audioPath, `vo_${stamp}_${i}`);
         voAsset.name = `Voiceover #${i + 1}`;

@@ -12,7 +12,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { LUTS_CATALOG } from '@t-capcut/presets';
+import { LUTS_CATALOG } from '@t-capcut/presets/luts';
 import { US_PER_SEC, type BrandKitRecord } from '@t-capcut/schema';
 import { useEditorStore } from '../store/useEditorStore';
 

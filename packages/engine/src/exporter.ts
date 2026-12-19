@@ -22,6 +22,7 @@ const execFileAsync = promisify(execFile);
 export interface ExportOptions {
   outputPath: string;
   mode: 'hardware' | 'lossless-hybrid' | 'audio-only' | 'subtitle-only' | 'wysiwyg-pipe';
+  inputFormat?: 'rgba' | 'h264';
   codec?: 'h264' | 'hevc' | 'prores';
   tenBitHevc?: boolean;
   width?: number;
@@ -375,8 +376,8 @@ export function startWysiwygPipeExport(
   const t0 = Date.now();
   fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
 
-  const outW = options.width ?? project.settings.width;
-  const outH = options.height ?? project.settings.height;
+  const outW = Math.max(2, (options.width ?? project.settings.width) & ~1);
+  const outH = Math.max(2, (options.height ?? project.settings.height) & ~1);
   const outFps = options.fps ?? project.settings.fps;
   const { clips: allClips, totalDurationUs } = getEffectiveClipsInRange(project, options);
   const totalSec = (totalDurationUs / US_PER_SEC).toFixed(3);
@@ -385,9 +386,10 @@ export function startWysiwygPipeExport(
     .filter((c) => (c.kind === 'audio' || (c.kind === 'video' && project.assets[c.assetId ?? '']?.hasAudio)) && c.assetId && isClipAudioAudible(c, project))
     .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
 
-  const inputs: string[] = [
-    '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${outW}x${outH}`, '-r', String(outFps), '-i', 'pipe:0',
-  ];
+  const isAnnexBH264 = options.inputFormat === 'h264';
+  const inputs: string[] = isAnnexBH264
+    ? ['-fflags', '+genpts', '-r', String(outFps), '-f', 'h264', '-i', 'pipe:0']
+    : ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${outW}x${outH}`, '-r', String(outFps), '-i', 'pipe:0'];
   const { filterChains, audioOutLabel } = buildAudioFilterGraph(
     project,
     audioClips,
@@ -413,11 +415,15 @@ export function startWysiwygPipeExport(
     ...(filterChains.length > 0 ? ['-filter_complex', filterChains.join(';')] : []),
     '-map', '0:v',
     ...(audioOutLabel ? ['-map', audioOutLabel, '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
-    '-c:v', encoderName,
-    ...(options.codec === 'prores' ? [] : ['-b:v', `${options.bitrateKbps ?? 12000}k`]),
-    ...(options.codec === 'hevc' && options.tenBitHevc
-      ? ['-profile:v', 'main10', '-pix_fmt', 'p010le']
-      : ['-pix_fmt', 'yuv420p']),
+    ...(isAnnexBH264
+      ? ['-c:v', 'copy']
+      : [
+          '-c:v', encoderName,
+          ...(options.codec === 'prores' ? [] : ['-b:v', `${options.bitrateKbps ?? 12000}k`]),
+          ...(options.codec === 'hevc' && options.tenBitHevc
+            ? ['-profile:v', 'main10', '-pix_fmt', 'p010le']
+            : ['-pix_fmt', 'yuv420p']),
+        ]),
     '-movflags', '+faststart',
     '-t', totalSec,
     options.outputPath,
@@ -426,23 +432,45 @@ export function startWysiwygPipeExport(
   const proc: ChildProcess = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
   let errLog = '';
   let framesWritten = 0;
+  let cancelled = false;
+  let exited = false;
+  let exitErr: Error | null = null;
   const expectedFrames = Math.max(1, Math.round((totalDurationUs / US_PER_SEC) * outFps));
+
+  // Prevent unhandled EPIPE/stream errors on stdin if FFmpeg terminates early or is cancelled
+  proc.stdin?.on('error', (err) => {
+    if (!exitErr) exitErr = err instanceof Error ? err : new Error(String(err));
+  });
 
   proc.stderr?.on('data', (d: Buffer) => {
     errLog = (errLog + d.toString('utf8')).slice(-4096);
   });
 
   const exitPromise = new Promise<void>((resolve, reject) => {
-    proc.on('error', reject);
+    proc.on('error', (err) => {
+      exited = true;
+      exitErr = err instanceof Error ? err : new Error(String(err));
+      if (cancelled) resolve();
+      else reject(exitErr);
+    });
     proc.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`WYSIWYG ffmpeg exited (${code}): ${errLog.trim()}`));
+      exited = true;
+      if (code === 0 || cancelled) {
+        resolve();
+      } else {
+        exitErr = new Error(`WYSIWYG ffmpeg exited (${code}): ${errLog.trim()}`);
+        reject(exitErr);
+      }
     });
   });
+  // Attach a no-op rejection handler so cancelling/aborting before finish() never causes an UnhandledPromiseRejection crash
+  exitPromise.catch(() => {});
 
   return {
     async writeFrame(rgba: Buffer) {
-      if (!proc.stdin || proc.killed) throw new Error('Pipe closed');
+      if (!proc.stdin || proc.killed || exited || cancelled) {
+        throw exitErr ?? new Error('Pipe closed');
+      }
       framesWritten++;
       options.onProgress?.({
         percent: Math.min(98, Math.round((framesWritten / expectedFrames) * 100)),
@@ -452,12 +480,38 @@ export function startWysiwygPipeExport(
         totalSizeBytes: 0,
       });
       if (!proc.stdin.write(rgba)) {
-        await new Promise<void>((resolve) => proc.stdin!.once('drain', resolve));
+        await new Promise<void>((resolve, reject) => {
+          const stdin = proc.stdin!;
+          const cleanup = () => {
+            stdin.off('drain', onDrain);
+            stdin.off('error', onFail);
+            stdin.off('close', onClose);
+            proc.off('close', onClose);
+          };
+          const onDrain = () => {
+            cleanup();
+            resolve();
+          };
+          const onFail = (err: Error) => {
+            cleanup();
+            reject(err);
+          };
+          const onClose = () => {
+            cleanup();
+            reject(exitErr ?? new Error('Pipe closed while draining'));
+          };
+          stdin.once('drain', onDrain);
+          stdin.once('error', onFail);
+          stdin.once('close', onClose);
+          proc.once('close', onClose);
+        });
       }
     },
     async finish(): Promise<ExportResult> {
+      if (cancelled) throw new Error('Export cancelled');
       proc.stdin?.end();
       await exitPromise;
+      if (cancelled) throw new Error('Export cancelled');
       options.onProgress?.({
         percent: 100,
         outTimeUs: totalDurationUs,
@@ -467,13 +521,25 @@ export function startWysiwygPipeExport(
       });
       return {
         outputPath: options.outputPath,
-        modeUsed: `wysiwyg-${encoderName}`,
+        modeUsed: isAnnexBH264 ? 'wysiwyg-webcodecs-h264' : `wysiwyg-${encoderName}`,
         durationMs: Date.now() - t0,
         fileSizeBytes: fs.statSync(options.outputPath).size,
       };
     },
     cancel() {
-      proc.kill('SIGTERM');
+      cancelled = true;
+      try {
+        proc.stdin?.destroy();
+      } catch {
+        // ignore
+      }
+      if (!exited && !proc.killed) {
+        try {
+          proc.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+      }
     },
   };
 }
@@ -606,8 +672,8 @@ export async function exportProject(
   }
 
   // Full Hardware Compositor Pipeline (VideoToolbox + Filtergraph + Word Karaoke + LUT3D + Chroma + Matting + Audio)
-  const outW = options.width ?? project.settings.width;
-  const outH = options.height ?? project.settings.height;
+  const outW = Math.max(2, (options.width ?? project.settings.width) & ~1);
+  const outH = Math.max(2, (options.height ?? project.settings.height) & ~1);
   const outFps = options.fps ?? project.settings.fps;
 
   const visualClips = allClips
@@ -747,8 +813,41 @@ export async function exportProject(
       filterChains.push(`[${idx}:v]${vFilters.join(',')}${vPrepLabel}`);
     }
 
-    const posX = `(W-w)/2+${Math.round(clip.transform.x * outW * 0.5)}`;
-    const posY = `(H-h)/2+${Math.round(clip.transform.y * outH * 0.5)}`;
+    const buildKeyframeOffsetExpr = (
+      axis: 'x' | 'y',
+      baseNorm: number,
+      dimPx: number,
+      clipStartSec: number
+    ): string => {
+      const pts = clip.keyframes?.[axis];
+      if (!pts || pts.length < 2) {
+        return String(Math.round(baseNorm * dimPx * 0.5));
+      }
+      const sorted = [...pts].sort((a, b) => a.timeUs - b.timeUs).slice(0, 32);
+      const pxOf = (v: number) => (v * dimPx * 0.5).toFixed(1);
+      // Piecewise-linear FFmpeg expression over local time lt = (t - clipStartSec)
+      const lt = `(t-${clipStartSec.toFixed(3)})`;
+      let expr = pxOf(sorted[sorted.length - 1]!.value);
+      for (let ki = sorted.length - 2; ki >= 0; ki--) {
+        const a = sorted[ki]!;
+        const b = sorted[ki + 1]!;
+        const ta = (a.timeUs / US_PER_SEC).toFixed(3);
+        const tb = (b.timeUs / US_PER_SEC).toFixed(3);
+        const dt = Math.max(0.001, (b.timeUs - a.timeUs) / US_PER_SEC).toFixed(3);
+        const pa = pxOf(a.value);
+        const pb = pxOf(b.value);
+        const segExpr = `(${pa}+(${pb}-${pa})*(${lt}-${ta})/${dt})`;
+        expr = `if(lt(${lt},${tb}),${segExpr},${expr})`;
+      }
+      const firstT = (sorted[0]!.timeUs / US_PER_SEC).toFixed(3);
+      return `if(lt(${lt},${firstT}),${pxOf(sorted[0]!.value)},${expr})`;
+    };
+
+    const clipStartSecNum = clip.timelineStartUs / US_PER_SEC;
+    const xOffExpr = buildKeyframeOffsetExpr('x', clip.transform.x, outW, clipStartSecNum);
+    const yOffExpr = buildKeyframeOffsetExpr('y', clip.transform.y, outH, clipStartSecNum);
+    const posX = `'((W-w)/2)+(${xOffExpr})'`;
+    const posY = `'((H-h)/2)+(${yOffExpr})'`;
     const enableEnd = ((clip.timelineStartUs + clip.durationUs) / US_PER_SEC).toFixed(3);
 
     const vOutLabel = `[vout_${i}]`;
