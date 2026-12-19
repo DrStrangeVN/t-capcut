@@ -67,6 +67,7 @@ impl AppState {
             Arc::clone(&catalogs),
             bridge,
             config.data_dir.clone(),
+            config.presets_assets_dir.clone(),
             events_tx.clone(),
         ));
         let tool_index = Arc::new(build_tool_index(&catalogs.mcp_tools));

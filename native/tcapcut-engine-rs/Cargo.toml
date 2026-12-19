@@ -1,6 +1,6 @@
 [package]
 name = "tcapcut-engine-rs"
-version = "9.0.0"
+version = "10.0.0"
 edition = "2024"
 description = "T-CapCut Phase-1 Rust Native Engine & 24/7 Muse Remote MCP Daemon"
 license = "MIT"

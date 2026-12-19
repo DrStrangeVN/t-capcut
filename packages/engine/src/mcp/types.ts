@@ -1,6 +1,7 @@
 import type { MediaAsset, Project } from '@t-capcut/schema';
 import type { ProjectDatabase } from '../db.js';
 import type { ExportResult } from '../exporter.js';
+import type { WatchFolderManager } from '../watch-folder.js';
 import type { McpAsyncJobManager } from './async-jobs.js';
 
 export interface McpJsonRpcRequest {
@@ -59,6 +60,7 @@ export interface McpCoreOptions {
   onProjectMutated?: (projectId: string, project: Project, label: string, source: string) => void;
   onAssetRegistered?: (asset: MediaAsset) => void;
   renderProjectHeadless?: (project: Project, options: HeadlessRenderRequestOptions) => Promise<ExportResult>;
+  watchFolders?: WatchFolderManager;
 }
 
 export interface McpToolContext {

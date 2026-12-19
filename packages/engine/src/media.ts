@@ -83,6 +83,21 @@ export async function probeMedia(filePath: string, assetId: string): Promise<Med
 }
 
 /**
+ * Determines whether an imported video benefits from background 720p GOP-15 VideoToolbox proxy
+ * (4K/1440p, 60fps 1080p, or large high-bitrate files > 80 MB).
+ */
+export function shouldAutoGenerateProxy(asset: MediaAsset): boolean {
+  if (asset.kind !== 'video') return false;
+  if (asset.proxyStatus === 'ready' && asset.proxyPath && fs.existsSync(asset.proxyPath)) return false;
+  return (
+    asset.width >= 2560 ||
+    asset.height >= 1440 ||
+    (asset.width >= 1920 && asset.fps >= 59) ||
+    asset.fileSizeBytes >= 80 * 1024 * 1024
+  );
+}
+
+/**
  * Generate a fast GOP-15 720p H.264 proxy using macOS VideoToolbox (with libx264 fallback).
  */
 export async function generateProxy(asset: MediaAsset, cacheDir: string): Promise<string> {

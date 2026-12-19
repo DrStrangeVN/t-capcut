@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Crosshair, Trash2 } from 'lucide-react';
 import { US_PER_SEC, computeDurationFromSpeed } from '@t-capcut/schema';
+import { engineApi } from '../../engine/api';
+import { useEditorStore } from '../../store/useEditorStore';
 import {
   ANIM_COMBO_LIST,
   ANIM_IN_LIST,
@@ -275,74 +277,148 @@ export const TrackingTab: React.FC<
       task: 'silence' | 'scenes' | 'beats' | 'transcribe' | 'matting' | 'face-track' | 'object-matting' | 'highlights' | 'remove-fillers' | 'stabilize' | 'upscale' | 'stem-separate'
     ) => Promise<void>;
   }
-> = ({ clip, updateSelectedClip, playheadUs, runAiTask }) => (
-  <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)', display: 'flex', alignItems: 'center', gap: 6 }}>
-      <Crosshair size={13} /> Motion Tracking (Bám Chuyển Động)
-    </div>
-    <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-      Tạo điểm bám chuyển động cho Sticker / Text hoặc dùng Apple Vision Auto-Reframe.
-    </div>
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-      <button
-        className="glass-btn glass-btn-primary"
-        style={{ fontSize: 10.5 }}
-        onClick={() => {
-          const localUs = Math.max(0, Math.min(clip.durationUs, playheadUs - clip.timelineStartUs));
-          void updateSelectedClip('Thêm điểm Motion Track', (c) => {
-            const list = [...(c.motionTrackPoints ?? [])];
-            list.push({ timeUs: localUs, x: 0.5, y: 0.5, scale: 1 });
-            list.sort((a, b) => a.timeUs - b.timeUs);
-            c.motionTrackPoints = list;
-          });
-        }}
-      >
-        + Thêm Điểm Track
-      </button>
-      <button
-        className="glass-btn"
-        style={{ fontSize: 10.5 }}
-        disabled={!clip.assetId}
-        onClick={() => clip.assetId && void runAiTask(clip.assetId, 'face-track')}
-      >
-        Auto Face Track
-      </button>
-    </div>
-    {(clip.motionTrackPoints ?? []).length === 0 ? (
-      <div style={{ padding: 12, textAlign: 'center', fontSize: 11, color: 'var(--text-secondary)' }}>
-        Chưa có điểm Track trên clip này.
+> = ({ clip, updateSelectedClip, playheadUs, runAiTask }) => {
+  const project = useEditorStore((s) => s.project);
+  const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+  const [targetClipId, setTargetClipId] = useState('');
+  const [followScale, setFollowScale] = useState(false);
+  const [trackingBusy, setTrackingBusy] = useState(false);
+
+  const pinTargets = project
+    ? Object.values(project.clips).filter((c) => c.id !== clip.id && (c.kind === 'text' || c.kind === 'sticker' || c.kind === 'image'))
+    : [];
+
+  const handleVisionTrackPin = async () => {
+    if (!project || !clip.assetId || trackingBusy) return;
+    const chosenTarget = targetClipId || pinTargets[0]?.id;
+    if (!chosenTarget) {
+      setStatusMessage('Hãy thêm ít nhất 1 clip Text hoặc Sticker trên timeline để ghim theo vật thể.');
+      return;
+    }
+    setTrackingBusy(true);
+    try {
+      const res = await engineApi.runVisionMotionTrack({
+        projectId: project.id,
+        sourceClipId: clip.id,
+        targetClipId: chosenTarget,
+        width: 0,
+        height: 0,
+        followScale,
+        fps: 15,
+      });
+      useEditorStore.setState({ project: res.project, history: res.history });
+      setStatusMessage(
+        `Apple Vision Motion Track xong: ${res.keyframesWritten} keyframe (${res.autoFaceLocked ? 'Auto-Face Lock' : 'Object Box'})`
+      );
+    } catch (err) {
+      setStatusMessage(`Lỗi Vision Tracking: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTrackingBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Crosshair size={13} /> Apple Vision Motion Tracking (VNTrackObjectRequest)
       </div>
-    ) : (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-        {(clip.motionTrackPoints ?? []).map((pt, idx) => (
-          <div key={idx} style={{ padding: 7, borderRadius: 8, background: 'var(--raised)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 10.5 }}>
-            <span className="mono" style={{ color: 'var(--cyan)' }}>{(pt.timeUs / US_PER_SEC).toFixed(2)}s</span>
-            <span className="mono">X:{pt.x.toFixed(2)} Y:{pt.y.toFixed(2)}</span>
-            <button
-              className="glass-btn"
-              style={{ padding: '2px 5px' }}
-              onClick={() =>
-                void updateSelectedClip('Xóa điểm Track', (c) => {
-                  c.motionTrackPoints = (c.motionTrackPoints ?? []).filter((_, i) => i !== idx);
-                })
-              }
-            >
-              <Trash2 size={10} color="#fb7185" />
-            </button>
-          </div>
-        ))}
+      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+        Tự động bám khuôn mặt/vật thể từng khung hình bằng Apple Vision và ghi keyframe X/Y/Scale thật lên Text hoặc Sticker.
+      </div>
+      {pinTargets.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <select
+            className="glass-select"
+            style={{ fontSize: 11 }}
+            value={targetClipId || pinTargets[0]?.id || ''}
+            onChange={(e) => setTargetClipId(e.target.value)}
+          >
+            {pinTargets.map((tc) => (
+              <option key={tc.id} value={tc.id}>
+                Ghim: {tc.name} ({tc.kind})
+              </option>
+            ))}
+          </select>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+            <input type="checkbox" checked={followScale} onChange={(e) => setFollowScale(e.target.checked)} />
+            Co giãn Scale theo kích thước vật thể
+          </label>
+          <button
+            className="glass-btn glass-btn-primary"
+            style={{ fontSize: 11 }}
+            disabled={trackingBusy || !clip.assetId}
+            onClick={() => void handleVisionTrackPin()}
+          >
+            <Crosshair size={12} /> {trackingBusy ? 'Đang chạy Apple Vision Track...' : 'Bám Chuyển Động AI → Ghi Keyframe'}
+          </button>
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
         <button
           className="glass-btn"
           style={{ fontSize: 10.5 }}
-          onClick={() =>
-            void updateSelectedClip('Reset Tracking', (c) => {
-              c.motionTrackPoints = [];
-            })
-          }
+          onClick={() => {
+            const localUs = Math.max(0, Math.min(clip.durationUs, playheadUs - clip.timelineStartUs));
+            void updateSelectedClip('Thêm điểm Motion Track', (c) => {
+              const list = [...(c.motionTrackPoints ?? [])];
+              list.push({ timeUs: localUs, x: 0.5, y: 0.5, scale: 1 });
+              list.sort((a, b) => a.timeUs - b.timeUs);
+              c.motionTrackPoints = list;
+            });
+          }}
         >
-          Xóa Toàn Bộ Điểm Track
+          + Điểm thủ công
+        </button>
+        <button
+          className="glass-btn"
+          style={{ fontSize: 10.5 }}
+          disabled={!clip.assetId}
+          onClick={() => clip.assetId && void runAiTask(clip.assetId, 'face-track')}
+        >
+          Auto Face Track
         </button>
       </div>
-    )}
-  </div>
-);
+      {(clip.motionTrackPoints ?? []).length === 0 ? (
+        <div style={{ padding: 10, textAlign: 'center', fontSize: 11, color: 'var(--text-secondary)' }}>
+          Chưa có điểm Track trên clip này.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          {(clip.motionTrackPoints ?? []).slice(0, 12).map((pt, idx) => (
+            <div key={idx} style={{ padding: 7, borderRadius: 8, background: 'var(--raised)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 10.5 }}>
+              <span className="mono" style={{ color: 'var(--cyan)' }}>{(pt.timeUs / US_PER_SEC).toFixed(2)}s</span>
+              <span className="mono">X:{pt.x.toFixed(2)} Y:{pt.y.toFixed(2)}</span>
+              <button
+                className="glass-btn"
+                style={{ padding: '2px 5px' }}
+                onClick={() =>
+                  void updateSelectedClip('Xóa điểm Track', (c) => {
+                    c.motionTrackPoints = (c.motionTrackPoints ?? []).filter((_, i) => i !== idx);
+                  })
+                }
+              >
+                <Trash2 size={10} color="#fb7185" />
+              </button>
+            </div>
+          ))}
+          {(clip.motionTrackPoints ?? []).length > 12 && (
+            <div style={{ fontSize: 10, color: 'var(--text-secondary)', textAlign: 'center' }}>
+              …và {(clip.motionTrackPoints ?? []).length - 12} điểm khác
+            </div>
+          )}
+          <button
+            className="glass-btn"
+            style={{ fontSize: 10.5 }}
+            onClick={() =>
+              void updateSelectedClip('Reset Tracking', (c) => {
+                c.motionTrackPoints = [];
+              })
+            }
+          >
+            Xóa Toàn Bộ Điểm Track
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

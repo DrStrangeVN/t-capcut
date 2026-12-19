@@ -14,7 +14,7 @@ export const ExportModal: React.FC = () => {
   const setExportModalOpen = useEditorStore((s) => s.setExportModalOpen);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
-  const [mode, setMode] = useState<'hardware' | 'wysiwyg-pipe' | 'lossless-hybrid' | 'audio-only' | 'subtitle-only'>('hardware');
+  const [mode, setMode] = useState<'native-metal' | 'hardware' | 'wysiwyg-pipe' | 'lossless-hybrid' | 'audio-only' | 'subtitle-only'>('native-metal');
   const [userPickedMode, setUserPickedMode] = useState(false);
   const [codec, setCodec] = useState<'h264' | 'hevc' | 'prores'>('h264');
   const [tenBitHevc, setTenBitHevc] = useState(false);
@@ -46,7 +46,7 @@ export const ExportModal: React.FC = () => {
       return;
     }
     if (!userPickedMode) {
-      setMode(parityAssessment.required ? 'wysiwyg-pipe' : 'hardware');
+      setMode(parityAssessment.required ? 'wysiwyg-pipe' : 'native-metal');
     }
   }, [open, parityAssessment.required, userPickedMode]);
 
@@ -200,11 +200,14 @@ export const ExportModal: React.FC = () => {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button className={`glass-btn ${mode === 'hardware' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('hardware'); }}>
-            <Rocket size={13} /> Hardware VideoToolbox (Nhanh)
+          <button className={`glass-btn ${mode === 'native-metal' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('native-metal'); }}>
+            <Zap size={13} color="#22d3ee" /> Native Metal GPU (Siêu nhanh 4–6×)
           </button>
           <button className={`glass-btn ${mode === 'wysiwyg-pipe' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('wysiwyg-pipe'); }}>
             <Sparkles size={13} color="#a78bfa" /> Exact 100% WYSIWYG GPU {requiresWysiwygGpu ? '★ Auto' : ''}
+          </button>
+          <button className={`glass-btn ${mode === 'hardware' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('hardware'); }}>
+            <Rocket size={13} /> FFmpeg VideoToolbox
           </button>
           <button className={`glass-btn ${mode === 'lossless-hybrid' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('lossless-hybrid'); }}>
             <Zap size={13} color="#fbbf24" /> Smart Lossless Copy
@@ -212,8 +215,8 @@ export const ExportModal: React.FC = () => {
           <button className={`glass-btn ${mode === 'audio-only' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('audio-only'); }}>
             Audio Multi-Track Mix (.WAV)
           </button>
-          <button className={`glass-btn ${mode === 'subtitle-only' ? 'glass-btn-active' : ''}`} style={{ gridColumn: '1 / -1' }} onClick={() => { setUserPickedMode(true); setMode('subtitle-only'); }}>
-            Subtitles Only (.SRT / .ASS Karaoke / .VTT)
+          <button className={`glass-btn ${mode === 'subtitle-only' ? 'glass-btn-active' : ''}`} onClick={() => { setUserPickedMode(true); setMode('subtitle-only'); }}>
+            Subtitles (.SRT / .ASS / .VTT)
           </button>
         </div>
 
@@ -232,7 +235,7 @@ export const ExportModal: React.FC = () => {
           </div>
         )}
 
-        {(mode === 'hardware' || mode === 'lossless-hybrid' || mode === 'wysiwyg-pipe') && (
+        {(mode === 'native-metal' || mode === 'hardware' || mode === 'lossless-hybrid' || mode === 'wysiwyg-pipe') && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
               <label style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Codec Phần Cứng</label>

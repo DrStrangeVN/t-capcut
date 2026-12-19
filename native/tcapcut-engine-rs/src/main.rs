@@ -5,6 +5,7 @@ mod config;
 mod db;
 mod jobs;
 mod mcp;
+mod media;
 mod security;
 mod server;
 

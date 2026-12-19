@@ -797,6 +797,733 @@ func runObjectMatting(inputPath: String, outputPath: String, normX: Double, norm
     print("{\"ok\":true,\"frames\":\(frameCount),\"output\":\"\(outputPath)\"}")
 }
 
+// MARK: - Mũi 2: Real Apple Vision Object Motion Tracker (VNTrackObjectRequest)
+
+struct ObjectTrackPoint: Codable {
+    let timeUs: Int64
+    let x: Double          // Top-left normalized center [0..1]
+    let y: Double          // Top-left normalized center [0..1]
+    let width: Double      // Normalized width [0..1]
+    let height: Double     // Normalized height [0..1]
+    let scale: Double      // Relative scale vs initial box
+    let confidence: Float
+}
+
+struct ObjectTrackReport: Codable {
+    let width: Int
+    let height: Int
+    let durationUs: Int64
+    let fps: Double
+    let autoFaceLocked: Bool
+    let points: [ObjectTrackPoint]
+}
+
+func runObjectTrack(
+    inputPath: String,
+    outputPath: String,
+    boxX: Double,
+    boxY: Double,
+    boxW: Double,
+    boxH: Double,
+    startSec: Double = 0,
+    endSec: Double? = nil,
+    targetFps: Double = 15.0
+) throws {
+    let url = URL(fileURLWithPath: inputPath)
+    let asset = AVURLAsset(url: url)
+
+    let sem = DispatchSemaphore(value: 0)
+    var videoTrack: AVAssetTrack?
+    var naturalSize = CGSize(width: 1920, height: 1080)
+    var durationSec: Double = 0
+    var preferredTransform = CGAffineTransform.identity
+
+    Task {
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        videoTrack = tracks?.first
+        let dur = try? await asset.load(.duration)
+        durationSec = dur?.seconds ?? 0
+        if let vt = videoTrack {
+            naturalSize = (try? await vt.load(.naturalSize)) ?? naturalSize
+            preferredTransform = (try? await vt.load(.preferredTransform)) ?? .identity
+        }
+        sem.signal()
+    }
+    sem.wait()
+
+    guard let track = videoTrack else {
+        throw NSError(domain: "tcapcut-vision", code: 30, userInfo: [NSLocalizedDescriptionKey: "No video track found"])
+    }
+
+    let clampedStart = max(0.0, min(startSec, max(0.0, durationSec - 0.05)))
+    let clampedEnd = min(durationSec, max(clampedStart + 0.05, endSec ?? durationSec))
+    let fps = max(4.0, min(30.0, targetFps))
+    let minStepSec = 1.0 / fps
+
+    let reader = try AVAssetReader(asset: asset)
+    reader.timeRange = CMTimeRange(
+        start: CMTime(seconds: clampedStart, preferredTimescale: 600),
+        duration: CMTime(seconds: clampedEnd - clampedStart, preferredTimescale: 600)
+    )
+    let readerOutput = AVAssetReaderTrackOutput(
+        track: track,
+        outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    )
+    readerOutput.alwaysCopiesSampleData = false
+    guard reader.canAdd(readerOutput) else {
+        throw NSError(domain: "tcapcut-vision", code: 31, userInfo: [NSLocalizedDescriptionKey: "Cannot add reader output"])
+    }
+    reader.add(readerOutput)
+    guard reader.startReading() else {
+        throw NSError(domain: "tcapcut-vision", code: 32, userInfo: [NSLocalizedDescriptionKey: "Reader failed to start"])
+    }
+
+    let seqHandler = VNSequenceRequestHandler()
+    var lastObservation: VNDetectedObjectObservation?
+    var initArea: Double = 0.09
+    var autoFaceLocked = false
+    var points: [ObjectTrackPoint] = []
+    var lastRecordedSec: Double = -999.0
+
+    let transformedSize = naturalSize.applying(preferredTransform)
+    let outW = max(2, Int(abs(transformedSize.width)))
+    let outH = max(2, Int(abs(transformedSize.height)))
+
+    while reader.status == .reading {
+        guard let sampleBuffer = readerOutput.copyNextSampleBuffer() else { break }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { continue }
+        let ptsSec = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        if ptsSec - lastRecordedSec < minStepSec * 0.85 && lastObservation != nil {
+            continue
+        }
+
+        if lastObservation == nil {
+            var initialVisionRect: CGRect
+            if boxW > 0.01 && boxH > 0.01 {
+                // Convert top-left normalized (x, y, w, h) to Vision bottom-left CGRect
+                let vx = max(0.0, min(0.98, boxX))
+                let vw = max(0.02, min(1.0 - vx, boxW))
+                let vyTop = max(0.0, min(0.98, boxY))
+                let vh = max(0.02, min(1.0 - vyTop, boxH))
+                initialVisionRect = CGRect(x: vx, y: max(0.0, 1.0 - vyTop - vh), width: vw, height: vh)
+            } else {
+                // Auto-lock onto largest face in the first frame
+                let faceReq = VNDetectFaceRectanglesRequest()
+                let imgHandler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
+                try? imgHandler.perform([faceReq])
+                if let bestFace = faceReq.results?.max(by: { ($0.boundingBox.width * $0.boundingBox.height) < ($1.boundingBox.width * $1.boundingBox.height) }) {
+                    initialVisionRect = bestFace.boundingBox
+                    autoFaceLocked = true
+                } else {
+                    initialVisionRect = CGRect(x: 0.35, y: 0.35, width: 0.30, height: 0.30)
+                }
+            }
+            initArea = max(0.0004, Double(initialVisionRect.width * initialVisionRect.height))
+            lastObservation = VNDetectedObjectObservation(boundingBox: initialVisionRect)
+            points.append(ObjectTrackPoint(
+                timeUs: Int64(max(0.0, ptsSec - clampedStart) * 1_000_000.0),
+                x: Double(initialVisionRect.midX),
+                y: Double(1.0 - initialVisionRect.midY),
+                width: Double(initialVisionRect.width),
+                height: Double(initialVisionRect.height),
+                scale: 1.0,
+                confidence: 1.0
+            ))
+            lastRecordedSec = ptsSec
+            continue
+        }
+
+        if let prevObs = lastObservation {
+            let trackReq = VNTrackObjectRequest(detectedObjectObservation: prevObs)
+            trackReq.trackingLevel = .accurate
+            do {
+                try seqHandler.perform([trackReq], on: pixelBuffer)
+                if let res = trackReq.results?.first as? VNDetectedObjectObservation {
+                    let bb = res.boundingBox
+                    if res.confidence >= 0.25 && bb.width > 0.005 && bb.height > 0.005 {
+                        lastObservation = res
+                        let area = max(0.0004, Double(bb.width * bb.height))
+                        let relScale = max(0.25, min(4.0, sqrt(area / initArea)))
+                        points.append(ObjectTrackPoint(
+                            timeUs: Int64(max(0.0, ptsSec - clampedStart) * 1_000_000.0),
+                            x: Double(bb.midX),
+                            y: Double(1.0 - bb.midY),
+                            width: Double(bb.width),
+                            height: Double(bb.height),
+                            scale: (relScale * 1000.0).rounded() / 1000.0,
+                            confidence: res.confidence
+                        ))
+                        lastRecordedSec = ptsSec
+                    } else if autoFaceLocked {
+                        // Re-acquire face if tracking lost confidence
+                        let faceReq = VNDetectFaceRectanglesRequest()
+                        let imgHandler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
+                        try? imgHandler.perform([faceReq])
+                        if let bestFace = faceReq.results?.max(by: { ($0.boundingBox.width * $0.boundingBox.height) < ($1.boundingBox.width * $1.boundingBox.height) }) {
+                            let bb2 = bestFace.boundingBox
+                            lastObservation = VNDetectedObjectObservation(boundingBox: bb2)
+                            let area = max(0.0004, Double(bb2.width * bb2.height))
+                            let relScale = max(0.25, min(4.0, sqrt(area / initArea)))
+                            points.append(ObjectTrackPoint(
+                                timeUs: Int64(max(0.0, ptsSec - clampedStart) * 1_000_000.0),
+                                x: Double(bb2.midX),
+                                y: Double(1.0 - bb2.midY),
+                                width: Double(bb2.width),
+                                height: Double(bb2.height),
+                                scale: (relScale * 1000.0).rounded() / 1000.0,
+                                confidence: bestFace.confidence
+                            ))
+                            lastRecordedSec = ptsSec
+                        }
+                    }
+                }
+            } catch {
+                // Skip isolated frame decode glitches
+            }
+        }
+    }
+
+    let report = ObjectTrackReport(
+        width: outW,
+        height: outH,
+        durationUs: Int64((clampedEnd - clampedStart) * 1_000_000.0),
+        fps: fps,
+        autoFaceLocked: autoFaceLocked,
+        points: points
+    )
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted]
+    let data = try encoder.encode(report)
+    try data.write(to: URL(fileURLWithPath: outputPath))
+    let avgConf = points.isEmpty ? 0.0 : points.reduce(0.0) { $0 + Double($1.confidence) } / Double(points.count)
+    print("{\"ok\":true,\"points\":\(points.count),\"autoFaceLocked\":\(autoFaceLocked ? "true" : "false"),\"avgConfidence\":\(String(format: "%.3f", avgConf))}")
+}
+
+// MARK: - Mũi 3: Native Apple Metal / CoreImage + AVAssetWriter Headless GPU Renderer
+
+struct MetalRenderWord: Codable {
+    let text: String
+    let startUs: Int64
+    let endUs: Int64
+}
+
+struct MetalRenderVideoClip: Codable {
+    let sourcePath: String
+    let kind: String // "video" | "image"
+    let timelineStartUs: Int64
+    let durationUs: Int64
+    let sourceStartUs: Int64
+    let speedRate: Double?
+    let x: Double?
+    let y: Double?
+    let scaleX: Double?
+    let scaleY: Double?
+    let rotationDeg: Double?
+    let opacity: Double?
+    let fillMode: String?
+    let brightness: Double?
+    let contrast: Double?
+    let saturation: Double?
+    let exposure: Double?
+    let lutCubePath: String?
+    let lutIntensity: Double?
+    let zIndex: Int?
+}
+
+struct MetalRenderTextOverlay: Codable {
+    let text: String
+    let timelineStartUs: Int64
+    let durationUs: Int64
+    let x: Double?
+    let y: Double?
+    let scaleX: Double?
+    let scaleY: Double?
+    let fontSize: Double?
+    let fontFamily: String?
+    let colorHex: String?
+    let strokeColorHex: String?
+    let strokeWidth: Double?
+    let bgColorHex: String?
+    let bgRadius: Double?
+    let karaokeEnabled: Bool?
+    let karaokeActiveColorHex: String?
+    let words: [MetalRenderWord]?
+}
+
+struct MetalRenderManifest: Codable {
+    let width: Int
+    let height: Int
+    let fps: Double
+    let durationUs: Int64
+    let codec: String?
+    let bitrateKbps: Int?
+    let backgroundHex: String?
+    let videoClips: [MetalRenderVideoClip]
+    let textOverlays: [MetalRenderTextOverlay]?
+}
+
+func parseHexColor(_ hex: String?, fallback: (CGFloat, CGFloat, CGFloat, CGFloat) = (1, 1, 1, 1)) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
+    guard let raw = hex?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+        return fallback
+    }
+    if raw.hasPrefix("rgba(") && raw.hasSuffix(")") {
+        let inner = raw.dropFirst(5).dropLast(1).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if inner.count >= 4,
+           let r = Double(inner[0]), let g = Double(inner[1]), let b = Double(inner[2]), let a = Double(inner[3]) {
+            return (CGFloat(r / 255.0), CGFloat(g / 255.0), CGFloat(b / 255.0), CGFloat(a))
+        }
+    }
+    let clean = raw.hasPrefix("#") ? String(raw.dropFirst()) : raw
+    var val: UInt64 = 0
+    guard Scanner(string: clean).scanHexInt64(&val) else { return fallback }
+    if clean.count == 6 {
+        return (
+            CGFloat((val >> 16) & 0xFF) / 255.0,
+            CGFloat((val >> 8) & 0xFF) / 255.0,
+            CGFloat(val & 0xFF) / 255.0,
+            1.0
+        )
+    }
+    if clean.count == 8 {
+        return (
+            CGFloat((val >> 24) & 0xFF) / 255.0,
+            CGFloat((val >> 16) & 0xFF) / 255.0,
+            CGFloat((val >> 8) & 0xFF) / 255.0,
+            CGFloat(val & 0xFF) / 255.0
+        )
+    }
+    return fallback
+}
+
+struct ParsedCubeLut {
+    let dimension: Int
+    let data: Data
+}
+
+func loadCubeLut(_ path: String) -> ParsedCubeLut? {
+    guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+    var dim = 0
+    var floats: [Float] = []
+    for rawLine in content.split(whereSeparator: \.isNewline) {
+        let line = rawLine.trimmingCharacters(in: .whitespaces)
+        if line.isEmpty || line.hasPrefix("#") { continue }
+        if line.hasPrefix("LUT_3D_SIZE") {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            if parts.count >= 2, let d = Int(parts[1]) {
+                dim = d
+                floats.reserveCapacity(d * d * d * 4)
+            }
+            continue
+        }
+        if line.hasPrefix("TITLE") || line.hasPrefix("DOMAIN_") || line.hasPrefix("LUT_1D_") {
+            continue
+        }
+        let parts = line.split(whereSeparator: \.isWhitespace)
+        if parts.count >= 3, let r = Float(parts[0]), let g = Float(parts[1]), let b = Float(parts[2]) {
+            floats.append(max(0, min(1, r)))
+            floats.append(max(0, min(1, g)))
+            floats.append(max(0, min(1, b)))
+            floats.append(1.0)
+        }
+    }
+    guard dim >= 2, floats.count == dim * dim * dim * 4 else { return nil }
+    let data = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+    return ParsedCubeLut(dimension: dim, data: data)
+}
+
+final class FastSequentialVideoReader {
+    let sourcePath: String
+    private let asset: AVURLAsset
+    private var reader: AVAssetReader?
+    private var output: AVAssetReaderTrackOutput?
+    private var videoTrack: AVAssetTrack?
+    private var preferredTransform: CGAffineTransform = .identity
+    private var currentPtsSec: Double = -1.0
+    private var currentImage: CIImage?
+    private var eofReached = false
+
+    init(sourcePath: String) {
+        self.sourcePath = sourcePath
+        self.asset = AVURLAsset(url: URL(fileURLWithPath: sourcePath))
+        let sem = DispatchSemaphore(value: 0)
+        Task {
+            let tracks = try? await self.asset.loadTracks(withMediaType: .video)
+            self.videoTrack = tracks?.first
+            if let vt = self.videoTrack {
+                self.preferredTransform = (try? await vt.load(.preferredTransform)) ?? .identity
+            }
+            sem.signal()
+        }
+        sem.wait()
+    }
+
+    private func openReader(fromSec: Double) {
+        reader?.cancelReading()
+        reader = nil
+        output = nil
+        eofReached = false
+        guard let vt = videoTrack else { return }
+        guard let r = try? AVAssetReader(asset: asset) else { return }
+        if fromSec > 0.01 {
+            r.timeRange = CMTimeRange(start: CMTime(seconds: fromSec, preferredTimescale: 600), duration: .positiveInfinity)
+        }
+        let out = AVAssetReaderTrackOutput(
+            track: vt,
+            outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        )
+        out.alwaysCopiesSampleData = false
+        guard r.canAdd(out) else { return }
+        r.add(out)
+        guard r.startReading() else { return }
+        self.reader = r
+        self.output = out
+        self.currentPtsSec = -1.0
+    }
+
+    func imageAt(sourceSec: Double) -> CIImage? {
+        let target = max(0.0, sourceSec)
+        if reader == nil || target < currentPtsSec - 0.15 {
+            openReader(fromSec: target)
+        }
+        while !eofReached, currentPtsSec < target - 0.008 {
+            guard let out = output, let sample = out.copyNextSampleBuffer() else {
+                eofReached = true
+                break
+            }
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            if let buf = CMSampleBufferGetImageBuffer(sample) {
+                var img = CIImage(cvPixelBuffer: buf)
+                if !preferredTransform.isIdentity {
+                    // Apply video rotation metadata (portrait iPhone clips) cleanly in CoreImage coordinates
+                    let oriented = img.transformed(by: preferredTransform.inverted())
+                    img = oriented.transformed(by: CGAffineTransform(translationX: -oriented.extent.origin.x, y: -oriented.extent.origin.y))
+                }
+                currentImage = img
+                currentPtsSec = pts
+            }
+        }
+        return currentImage
+    }
+}
+
+func renderMetalTextOverlayImage(
+    overlay: MetalRenderTextOverlay,
+    playheadUs: Int64,
+    canvasW: Int,
+    canvasH: Int
+) -> CIImage? {
+    let baseScale = CGFloat(min(canvasW, canvasH)) / 1080.0
+    let fontSize = max(18.0, CGFloat(overlay.fontSize ?? 52.0) * baseScale * 1.12)
+    let fontName = (overlay.fontFamily ?? "Helvetica Neue").split(separator: ",").first.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: " '\"")) } ?? "Helvetica Neue"
+    let baseFont = CTFontCreateWithName(fontName as CFString, fontSize, nil)
+
+    let textColor = parseHexColor(overlay.colorHex, fallback: (1, 1, 1, 1))
+    let strokeColor = parseHexColor(overlay.strokeColorHex, fallback: (0, 0, 0, 1))
+    let activeColor = parseHexColor(overlay.karaokeActiveColorHex, fallback: (0.98, 0.80, 0.08, 1))
+    let bgColor = parseHexColor(overlay.bgColorHex, fallback: (0, 0, 0, 0))
+    let strokeW = CGFloat(overlay.strokeWidth ?? 3.0) * baseScale
+
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: nil,
+        width: canvasW,
+        height: canvasH,
+        bitsPerComponent: 8,
+        bytesPerRow: canvasW * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return nil }
+
+    let normX = overlay.x ?? 0.0
+    let normY = overlay.y ?? 0.65
+    let centerX = (0.5 + CGFloat(normX) * 0.5) * CGFloat(canvasW)
+    // CoreGraphics origin is bottom-left; T-CapCut normY=-1 top, +1 bottom
+    let centerY = CGFloat(canvasH) - (0.5 + CGFloat(normY) * 0.5) * CGFloat(canvasH)
+
+    let words = (overlay.karaokeEnabled == true && (overlay.words?.isEmpty == false)) ? overlay.words! : nil
+    let displayText = overlay.text
+    let activeIdx: Int? = words?.firstIndex(where: { playheadUs >= $0.startUs && playheadUs <= $0.endUs })
+
+    let attrStr = NSMutableAttributedString()
+    if let wList = words {
+        for (idx, w) in wList.enumerated() {
+            let isActive = idx == activeIdx
+            let c = isActive ? activeColor : textColor
+            let cgCol = CGColor(colorSpace: colorSpace, components: [c.0, c.1, c.2, c.3])!
+            let f = isActive ? CTFontCreateWithName(fontName as CFString, fontSize * 1.12, nil) : baseFont
+            let attrs: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): f,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgCol,
+            ]
+            attrStr.append(NSAttributedString(string: (idx > 0 ? " " : "") + w.text, attributes: attrs))
+        }
+    } else {
+        let cgCol = CGColor(colorSpace: colorSpace, components: [textColor.0, textColor.1, textColor.2, textColor.3])!
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): baseFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgCol,
+        ]
+        attrStr.append(NSAttributedString(string: displayText, attributes: attrs))
+    }
+
+    let line = CTLineCreateWithAttributedString(attrStr)
+    var ascent: CGFloat = 0
+    var descent: CGFloat = 0
+    var leading: CGFloat = 0
+    let lineW = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+    let lineH = ascent + descent
+
+    let padX = max(14.0, 20.0 * baseScale)
+    let padY = max(8.0, 12.0 * baseScale)
+    if bgColor.3 > 0.02 {
+        let rect = CGRect(
+            x: centerX - lineW * 0.5 - padX,
+            y: centerY - lineH * 0.5 - padY,
+            width: lineW + padX * 2,
+            height: lineH + padY * 2
+        )
+        let rad = CGFloat(overlay.bgRadius ?? 12.0) * baseScale
+        let path = CGPath(roundedRect: rect, cornerWidth: rad, cornerHeight: rad, transform: nil)
+        ctx.setFillColor(red: bgColor.0, green: bgColor.1, blue: bgColor.2, alpha: bgColor.3)
+        ctx.addPath(path)
+        ctx.fillPath()
+    }
+
+    let drawX = centerX - lineW * 0.5
+    let drawY = centerY - lineH * 0.5 + descent
+    ctx.setShadow(offset: CGSize(width: 0, height: -2 * baseScale), blur: 6 * baseScale, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.72))
+
+    if strokeW > 0.5 {
+        ctx.saveGState()
+        ctx.setTextDrawingMode(.stroke)
+        ctx.setLineWidth(strokeW * 2.0)
+        ctx.setLineJoin(.round)
+        ctx.setStrokeColor(red: strokeColor.0, green: strokeColor.1, blue: strokeColor.2, alpha: strokeColor.3)
+        ctx.textPosition = CGPoint(x: drawX, y: drawY)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    ctx.setTextDrawingMode(.fill)
+    ctx.textPosition = CGPoint(x: drawX, y: drawY)
+    CTLineDraw(line, ctx)
+
+    guard let cgImg = ctx.makeImage() else { return nil }
+    return CIImage(cgImage: cgImg)
+}
+
+func runMetalRender(manifestPath: String, outputPath: String) throws {
+    let t0 = Date()
+    let data = try Data(contentsOf: URL(fileURLWithPath: manifestPath))
+    let manifest = try JSONDecoder().decode(MetalRenderManifest.self, from: data)
+
+    let width = max(2, manifest.width & ~1)
+    let height = max(2, manifest.height & ~1)
+    let fps = max(12.0, min(120.0, manifest.fps))
+    let totalDurationSec = max(0.1, Double(manifest.durationUs) / 1_000_000.0)
+    let totalFrames = max(1, Int(round(totalDurationSec * fps)))
+    let useHevc = (manifest.codec ?? "h264").lowercased() == "hevc"
+    let bitrateBps = max(1_000_000, (manifest.bitrateKbps ?? 12_000) * 1000)
+
+    let outUrl = URL(fileURLWithPath: outputPath)
+    if FileManager.default.fileExists(atPath: outputPath) {
+        try FileManager.default.removeItem(at: outUrl)
+    }
+
+    let writer = try AVAssetWriter(outputURL: outUrl, fileType: .mp4)
+    let writerSettings: [String: Any] = [
+        AVVideoCodecKey: useHevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+        AVVideoWidthKey: width,
+        AVVideoHeightKey: height,
+        AVVideoCompressionPropertiesKey: [
+            AVVideoAverageBitRateKey: bitrateBps,
+            AVVideoExpectedSourceFrameRateKey: Float(fps),
+            AVVideoMaxKeyFrameIntervalKey: Int(fps * 2)
+        ]
+    ]
+    let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: writerSettings)
+    writerInput.expectsMediaDataInRealTime = false
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: writerInput,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true
+        ]
+    )
+    guard writer.canAdd(writerInput) else {
+        throw NSError(domain: "tcapcut-vision", code: 40, userInfo: [NSLocalizedDescriptionKey: "Cannot add AVAssetWriterInput"])
+    }
+    writer.add(writerInput)
+    guard writer.startWriting() else {
+        throw NSError(domain: "tcapcut-vision", code: 41, userInfo: [NSLocalizedDescriptionKey: "AVAssetWriter failed to start"])
+    }
+    writer.startSession(atSourceTime: .zero)
+
+    let mtlDevice = MTLCreateSystemDefaultDevice()
+    let ciContext: CIContext
+    if let dev = mtlDevice {
+        ciContext = CIContext(mtlDevice: dev, options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
+    } else {
+        ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    }
+
+    let bgCol = parseHexColor(manifest.backgroundHex, fallback: (0, 0, 0, 1))
+    let canvasRect = CGRect(x: 0, y: 0, width: width, height: height)
+    let baseBgImage = CIImage(color: CIColor(red: bgCol.0, green: bgCol.1, blue: bgCol.2, alpha: 1.0)).cropped(to: canvasRect)
+
+    // Preload static images, LUT cubes, and sequential video readers
+    var imageCache: [String: CIImage] = [:]
+    var lutCache: [String: ParsedCubeLut] = [:]
+    var videoReaders: [Int: FastSequentialVideoReader] = [:]
+    let sortedClips = manifest.videoClips.enumerated().sorted { ($0.element.zIndex ?? 0) < ($1.element.zIndex ?? 0) }
+    for (idx, clip) in sortedClips {
+        if clip.kind == "image" {
+            if imageCache[clip.sourcePath] == nil, let img = CIImage(contentsOf: URL(fileURLWithPath: clip.sourcePath)) {
+                imageCache[clip.sourcePath] = img
+            }
+        } else {
+            videoReaders[idx] = FastSequentialVideoReader(sourcePath: clip.sourcePath)
+        }
+        if let lp = clip.lutCubePath, !lp.isEmpty, lutCache[lp] == nil, let parsed = loadCubeLut(lp) {
+            lutCache[lp] = parsed
+        }
+    }
+
+    let overlays = manifest.textOverlays ?? []
+    let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+    let timescale: CMTimeScale = 600
+    var renderedFrames = 0
+
+    for frameIdx in 0..<totalFrames {
+        autoreleasepool {
+            let playheadSec = Double(frameIdx) / fps
+            let playheadUs = Int64(round(playheadSec * 1_000_000.0))
+            var composed = baseBgImage
+
+            for (idx, clip) in sortedClips {
+                if playheadUs < clip.timelineStartUs || playheadUs >= clip.timelineStartUs + clip.durationUs {
+                    continue
+                }
+                let localSec = Double(playheadUs - clip.timelineStartUs) / 1_000_000.0
+                let speed = max(0.1, clip.speedRate ?? 1.0)
+                let srcSec = Double(clip.sourceStartUs) / 1_000_000.0 + localSec * speed
+
+                var layerOpt: CIImage?
+                if clip.kind == "image" {
+                    layerOpt = imageCache[clip.sourcePath]
+                } else {
+                    layerOpt = videoReaders[idx]?.imageAt(sourceSec: srcSec)
+                }
+                guard var layer = layerOpt, layer.extent.width > 0, layer.extent.height > 0 else { continue }
+
+                // Fit or Cover scaling to canvas
+                let srcW = layer.extent.width
+                let srcH = layer.extent.height
+                let fitScale = (clip.fillMode == "cover")
+                    ? max(CGFloat(width) / srcW, CGFloat(height) / srcH)
+                    : min(CGFloat(width) / srcW, CGFloat(height) / srcH)
+                let sx = fitScale * CGFloat(clip.scaleX ?? 1.0)
+                let sy = fitScale * CGFloat(clip.scaleY ?? 1.0)
+                let rotRad = -CGFloat(clip.rotationDeg ?? 0.0) * .pi / 180.0
+                let cx = (0.5 + CGFloat(clip.x ?? 0.0) * 0.5) * CGFloat(width)
+                let cy = CGFloat(height) - (0.5 + CGFloat(clip.y ?? 0.0) * 0.5) * CGFloat(height)
+
+                var xform = CGAffineTransform(translationX: -layer.extent.midX, y: -layer.extent.midY)
+                xform = xform.concatenating(CGAffineTransform(scaleX: sx, y: sy))
+                if abs(rotRad) > 0.0001 {
+                    xform = xform.concatenating(CGAffineTransform(rotationAngle: rotRad))
+                }
+                xform = xform.concatenating(CGAffineTransform(translationX: cx, y: cy))
+                layer = layer.transformed(by: xform)
+
+                // Color Grade (Metal GPU CoreImage filters)
+                let br = clip.brightness ?? 0.0
+                let ct = clip.contrast ?? 0.0
+                let st = clip.saturation ?? 0.0
+                if abs(br) > 0.001 || abs(ct) > 0.001 || abs(st) > 0.001 {
+                    if let f = CIFilter(name: "CIColorControls") {
+                        f.setValue(layer, forKey: kCIInputImageKey)
+                        f.setValue(br * 0.5, forKey: kCIInputBrightnessKey)
+                        f.setValue(1.0 + ct * 0.6, forKey: kCIInputContrastKey)
+                        f.setValue(max(0.0, 1.0 + st), forKey: kCIInputSaturationKey)
+                        if let out = f.outputImage { layer = out }
+                    }
+                }
+                if let exp = clip.exposure, abs(exp) > 0.001, let f = CIFilter(name: "CIExposureAdjust") {
+                    f.setValue(layer, forKey: kCIInputImageKey)
+                    f.setValue(exp * 2.0, forKey: kCIInputEVKey)
+                    if let out = f.outputImage { layer = out }
+                }
+
+                // 3D LUT GPU pass (CIColorCubeWithColorSpace)
+                if let lp = clip.lutCubePath, let lut = lutCache[lp], let f = CIFilter(name: "CIColorCubeWithColorSpace") {
+                    let intensity = max(0.0, min(1.0, clip.lutIntensity ?? 1.0))
+                    f.setValue(lut.dimension, forKey: "inputCubeDimension")
+                    f.setValue(lut.data, forKey: "inputCubeData")
+                    f.setValue(rgbColorSpace, forKey: "inputColorSpace")
+                    f.setValue(layer, forKey: kCIInputImageKey)
+                    if let lutOut = f.outputImage {
+                        if intensity >= 0.99 {
+                            layer = lutOut
+                        } else if let blend = CIFilter(name: "CIDissolveTransition") {
+                            blend.setValue(layer, forKey: kCIInputImageKey)
+                            blend.setValue(lutOut, forKey: kCIInputTargetImageKey)
+                            blend.setValue(intensity, forKey: kCIInputTimeKey)
+                            if let bOut = blend.outputImage { layer = bOut }
+                        }
+                    }
+                }
+
+                // Opacity multiply
+                let alpha = max(0.0, min(1.0, clip.opacity ?? 1.0))
+                if alpha < 0.999, let f = CIFilter(name: "CIColorMatrix") {
+                    f.setValue(layer, forKey: kCIInputImageKey)
+                    f.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(alpha)), forKey: "inputAVector")
+                    if let out = f.outputImage { layer = out }
+                }
+
+                composed = layer.composited(over: composed).cropped(to: canvasRect)
+            }
+
+            // Text / Karaoke overlays
+            for ov in overlays {
+                if playheadUs < ov.timelineStartUs || playheadUs >= ov.timelineStartUs + ov.durationUs {
+                    continue
+                }
+                if let txtImg = renderMetalTextOverlayImage(overlay: ov, playheadUs: playheadUs, canvasW: width, canvasH: height) {
+                    composed = txtImg.composited(over: composed).cropped(to: canvasRect)
+                }
+            }
+
+            while !writerInput.isReadyForMoreMediaData {
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            if let pool = adaptor.pixelBufferPool {
+                var dstBuf: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dstBuf)
+                if let dst = dstBuf {
+                    ciContext.render(composed, to: dst, bounds: canvasRect, colorSpace: rgbColorSpace)
+                    let pts = CMTime(value: CMTimeValue(round(playheadSec * Double(timescale))), timescale: timescale)
+                    if adaptor.append(dst, withPresentationTime: pts) {
+                        renderedFrames += 1
+                    }
+                }
+            }
+        }
+    }
+
+    writerInput.markAsFinished()
+    let finishSem = DispatchSemaphore(value: 0)
+    writer.finishWriting { finishSem.signal() }
+    finishSem.wait()
+
+    let elapsedMs = Int(Date().timeIntervalSince(t0) * 1000.0)
+    let devName = mtlDevice?.name ?? "Software"
+    print("{\"ok\":true,\"frames\":\(renderedFrames),\"durationMs\":\(elapsedMs),\"codec\":\"\(useHevc ? "hevc" : "h264")\",\"metalDevice\":\"\(devName)\",\"output\":\"\(outputPath)\"}")
+}
+
 let args = CommandLine.arguments
 if args.count < 2 {
     fputs("Usage: tcapcut-vision <benchmark|face-track|person-matting> ...\n", stderr)
@@ -852,6 +1579,31 @@ do {
             normX: Double(args[4]) ?? 0.5,
             normY: Double(args[5]) ?? 0.5
         )
+    case "track-object":
+        guard args.count >= 8 else {
+            fputs("Usage: tcapcut-vision track-object <input> <output.json> <x> <y> <w> <h> [startSec] [endSec] [fps]\n", stderr)
+            exit(1)
+        }
+        let sSec = args.count >= 9 ? (Double(args[8]) ?? 0.0) : 0.0
+        let eSec = args.count >= 10 ? Double(args[9]) : nil
+        let fpsVal = args.count >= 11 ? (Double(args[10]) ?? 15.0) : 15.0
+        try runObjectTrack(
+            inputPath: args[2],
+            outputPath: args[3],
+            boxX: Double(args[4]) ?? 0.35,
+            boxY: Double(args[5]) ?? 0.35,
+            boxW: Double(args[6]) ?? 0.0,
+            boxH: Double(args[7]) ?? 0.0,
+            startSec: sSec,
+            endSec: eSec,
+            targetFps: fpsVal
+        )
+    case "metal-render":
+        guard args.count >= 4 else {
+            fputs("Usage: tcapcut-vision metal-render <manifest.json> <output.mp4>\n", stderr)
+            exit(1)
+        }
+        try runMetalRender(manifestPath: args[2], outputPath: args[3])
     case "fonts":
         runListFonts()
     default:

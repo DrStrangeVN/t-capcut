@@ -40,6 +40,7 @@ import { handleAiV9Routes } from './routes/routes-ai-v9.js';
 import { handleExportInteropRoutes } from './routes/routes-export-interop.js';
 import { handleMediaPresetsRoutes } from './routes/routes-media-presets.js';
 import { handleProjectRoutes } from './routes/routes-projects.js';
+import { WatchFolderManager } from './watch-folder.js';
 
 export interface EnginePaths {
   projectRoot: string;
@@ -71,6 +72,7 @@ export class TCapCutEngineServer {
   studioEventListeners: Set<StudioEventListener> = new Set();
   registeredAssets: Map<string, MediaAsset> = new Map();
   exportJobs: Map<string, ExportJobRecord> = new Map();
+  watchFolders: WatchFolderManager;
   server: http.Server | null = null;
 
   constructor(paths: EnginePaths, sessionToken?: string) {
@@ -103,11 +105,25 @@ export class TCapCutEngineServer {
       securityDir: paths.securityDir ?? resolveDefaultSecurityDir(paths.dataDir),
     });
 
+    this.watchFolders = new WatchFolderManager({
+      db: this.db,
+      dataDir: paths.dataDir,
+      cacheDir: this.cacheDir,
+      exportsDir: this.exportsDir,
+      tempDir: this.tempDir,
+      lutsDir: this.lutsDir,
+      presetsAssetsDir: this.presetsAssetsDir,
+      modelsDir: this.modelsDir,
+      getVisionBinaryPath: () => getAiCapabilities(this.paths.projectRoot, this.modelsDir).visionBinaryPath,
+      onEvent: (ev, data) => this.broadcastStudioEvent(ev, data),
+    });
+
     this.mcpCore = new TCapCutMcpCore({
       db: this.db,
       dataDir: paths.dataDir,
       projectRoot: paths.projectRoot,
       presetsAssetsDir: this.presetsAssetsDir,
+      watchFolders: this.watchFolders,
       onAssetRegistered: (asset) => {
         this.registeredAssets.set(asset.id, asset);
       },
@@ -263,7 +279,7 @@ export class TCapCutEngineServer {
     if (process.env.TCAPCUT_SKIP_RUNTIME_FILE === '1') return;
     const payload = JSON.stringify(
       {
-        version: '9.0.0',
+        version: '10.0.0',
         port,
         url: `http://127.0.0.1:${port}`,
         mcpUrl: `http://127.0.0.1:${port}/mcp`,
@@ -532,6 +548,7 @@ export class TCapCutEngineServer {
         job.pipeSession?.cancel();
       }
     }
+    this.watchFolders.stopAll();
     this.removeRuntimeDiscoveryFile();
     if (this.server) {
       const srv = this.server;
@@ -560,6 +577,7 @@ export class TCapCutEngineServer {
       resolveAssetVariantPath: (id, v) => this.resolveAssetVariantPath(id, v),
       isAllowedStreamPath: (p) => this.isAllowedStreamPath(p),
       renderProjectHeadless: (p, opts) => this.renderProjectHeadless(p, opts),
+      watchFolders: this.watchFolders,
     };
   }
 
@@ -852,7 +870,7 @@ export class TCapCutEngineServer {
       const authed = this.isAuthorized(req, reqUrl);
       sendJson(req, res, 200, {
         ok: true,
-        version: '9.0.0',
+        version: '10.0.0',
         port: this.activePort,
         mcpUrl: `http://127.0.0.1:${this.activePort}/mcp`,
         museMcpUrl: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -902,7 +920,7 @@ export class TCapCutEngineServer {
         }
         return sendJson(req, res, 200, {
           name: 'tcapcut-mcp-server',
-          version: '9.0.0',
+          version: '10.0.0',
           transport: 'streamable-http',
           endpoint: `http://127.0.0.1:${this.activePort}/mcp`,
           museEndpoint: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -1024,7 +1042,7 @@ export class TCapCutEngineServer {
       const headersObj = this.mcpRequireAuth ? { Authorization: `Bearer ${this.mcpBearerToken}` } : undefined;
       return sendJson(req, res, 200, {
         online: true,
-        version: '9.0.0',
+        version: '10.0.0',
         port: this.activePort,
         mcpUrl,
         requireAuth: this.mcpRequireAuth,

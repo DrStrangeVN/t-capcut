@@ -158,7 +158,7 @@ export class TCapCutMcpCore {
         },
         serverInfo: {
           name: 'tcapcut-mcp-server',
-          version: '9.0.0',
+          version: '10.0.0',
         },
         instructions: `You are connected to T-CapCut Studio v9.0 (${MCP_TOOLS_V2.length} MCP tools + CapCut Vault + Headless WYSIWYG Render + Viral Clipper + CSV/JSON Batch Factory + Generative B-Roll Bridge + Neural TTS). Use tcapcut_render_project for 100% Preview-identical GPU exports, tcapcut_viral_clipper for Long-to-Shorts Active Speaker clipping, tcapcut_batch_factory for multi-video production, and tcapcut_generate_ai_media for beat-synced AI B-roll.`,
       };

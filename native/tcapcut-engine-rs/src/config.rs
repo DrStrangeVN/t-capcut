@@ -6,7 +6,7 @@ pub const DEFAULT_MCP_PORT: u16 = 47_890;
 pub const APP_SLUG: &str = "t-capcut";
 pub const APP_FOLDER: &str = "T-CapCut";
 pub const SERVER_NAME: &str = "tcapcut-mcp-server";
-pub const ENGINE_VERSION: &str = "9.0.0-rs";
+pub const ENGINE_VERSION: &str = "10.0.0-rs";
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {

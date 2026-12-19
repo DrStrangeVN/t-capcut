@@ -259,6 +259,9 @@ export interface TextStyleState {
   glowStrength?: number;
   pinToClipId?: string | null;
   templateId?: string;
+  autoEmoji?: boolean;
+  autoKeywordHighlight?: boolean;
+  wordPopSpring?: boolean;
 }
 
 export interface StickerState {
@@ -316,6 +319,8 @@ export interface AudioClipState {
   compressorEnabled?: boolean;
   noiseGateEnabled?: boolean;
   pitchSemitones?: number; // -12..+12
+  voiceIsolation?: boolean;
+  voiceIsolationStrength?: number; // 0..1
 }
 
 export interface MotionTrackPoint {
@@ -463,6 +468,7 @@ export interface ProjectSettings {
   coloristMode: boolean;
   ambientGlow: boolean;
   proxyEnabled: boolean;
+  autoProxy4k?: boolean;
   prerenderEnabled: boolean;
   loudnessTargetLufs: number;
   previewScale?: 1 | 0.5 | 0.25;

@@ -6,6 +6,7 @@ import {
   Command,
   Cpu,
   Download,
+  FileText,
   Flame,
   FolderPlus,
   History,
@@ -19,6 +20,7 @@ import {
   PanelRightClose,
   Plug,
   Redo2,
+  Rocket,
   Sun,
   Undo2,
   Wand2,
@@ -48,6 +50,8 @@ const TemplateModal = lazy(() => import('./components/TemplateModal').then((m) =
 const ViralClipperModal = lazy(() => import('./components/ViralClipperModal').then((m) => ({ default: m.ViralClipperModal })));
 const BatchFactoryModal = lazy(() => import('./components/BatchFactoryModal').then((m) => ({ default: m.BatchFactoryModal })));
 const AiMediaBridgeModal = lazy(() => import('./components/AiMediaBridgeModal').then((m) => ({ default: m.AiMediaBridgeModal })));
+const TranscriptEditModal = lazy(() => import('./components/TranscriptEditModal').then((m) => ({ default: m.TranscriptEditModal })));
+const HookWatchModal = lazy(() => import('./components/HookWatchModal').then((m) => ({ default: m.HookWatchModal })));
 
 const RATIOS: Array<Exclude<AspectRatioPreset, 'custom'>> = ['16:9', '9:16', '1:1', '4:3', '2.35:1'];
 
@@ -127,6 +131,8 @@ export const App: React.FC = () => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [hookWatchOpen, setHookWatchOpen] = useState(false);
 
   const nativeInsetLeft =
     typeof window !== 'undefined'
@@ -500,6 +506,12 @@ export const App: React.FC = () => {
               }}
               onClick={() => setMoreMenuOpen(false)}
             >
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setTranscriptOpen(true)}>
+                <FileText size={13} style={{ color: 'var(--cyan)' }} /> Transcript Editor (Kiểu Descript)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setHookWatchOpen(true)}>
+                <Rocket size={13} style={{ color: 'var(--green)' }} /> A/B/C Hooks · Smart Template · Watch-Folder
+              </button>
               <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setViralClipperOpen(true)}>
                 <Flame size={13} style={{ color: 'var(--amber)' }} /> Viral Clipper 9:16 (OpusClip)
               </button>
@@ -633,6 +645,8 @@ export const App: React.FC = () => {
         {viralClipperOpen && <ViralClipperModal />}
         {batchFactoryOpen && <BatchFactoryModal />}
         {aiMediaBridgeOpen && <AiMediaBridgeModal />}
+        {transcriptOpen && <TranscriptEditModal open={transcriptOpen} onClose={() => setTranscriptOpen(false)} />}
+        {hookWatchOpen && <HookWatchModal open={hookWatchOpen} onClose={() => setHookWatchOpen(false)} />}
       </Suspense>
     </div>
   );

@@ -14,7 +14,7 @@ import {
   projectRequiresWysiwyg,
   type Project,
 } from '@t-capcut/schema';
-import { scanLocalCapCutDrafts } from '../ai.js';
+import { getAiCapabilities, scanLocalCapCutDrafts } from '../ai.js';
 import {
   exportAnimatedGifOrWebp,
   exportCoverFrame,
@@ -152,6 +152,7 @@ export async function handleExportInteropRoutes(
       lutsDir: ctx.lutsDir,
       presetsAssetsDir: ctx.presetsAssetsDir,
       modelsDir: ctx.modelsDir,
+      visionBinaryPath: getAiCapabilities(ctx.projectRoot, ctx.modelsDir).visionBinaryPath,
       outputPath: outPath,
       abortSignal: abortController.signal,
       onProgress: (ev: ExportProgressEvent) => {
@@ -332,6 +333,7 @@ export async function handleExportInteropRoutes(
       lutsDir: ctx.lutsDir,
       presetsAssetsDir: ctx.presetsAssetsDir,
       modelsDir: ctx.modelsDir,
+      visionBinaryPath: getAiCapabilities(ctx.projectRoot, ctx.modelsDir).visionBinaryPath,
       outputPath: outPath,
     }, ctx.tempDir, ctx.db);
     sendJson(req, res, 200, { result });

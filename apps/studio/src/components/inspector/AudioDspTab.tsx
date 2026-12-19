@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Volume2 } from 'lucide-react';
+import { engineApi } from '../../engine/api';
+import { useEditorStore } from '../../store/useEditorStore';
 import type { InspectorClipProps } from './InspectorShared';
 
 export const AudioDspTab: React.FC<
@@ -14,6 +16,31 @@ export const AudioDspTab: React.FC<
   smartRemixSelectedMusic,
 }) => {
   const [audioSubTab, setAudioSubTab] = useState<'basic' | 'voice' | 'eq'>('basic');
+  const [proBusy, setProBusy] = useState(false);
+  const project = useEditorStore((s) => s.project);
+  const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+
+  const runProAudioMaster = async () => {
+    if (!project || proBusy) return;
+    setProBusy(true);
+    try {
+      const res = await engineApi.enhanceAudioPro({
+        projectId: project.id,
+        voiceIsolation: true,
+        autoDucking: true,
+        duckAmountDb: -12,
+        loudnessTargetLufs: -14,
+      });
+      useEditorStore.setState({ project: res.project, history: res.history });
+      setStatusMessage(
+        `Studio Audio Pro: tách giọng ${res.voiceClipsEnhanced} clip, ducking ${res.musicClipsDucked} nhạc (${res.speechIntervalsCount} đoạn thoại, ${res.loudnessTargetLufs} LUFS)`
+      );
+    } catch (err) {
+      setStatusMessage(`Lỗi Audio Pro: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setProBusy(false);
+    }
+  };
 
   return (
     <>
@@ -118,6 +145,23 @@ export const AudioDspTab: React.FC<
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
             <input
               type="checkbox"
+              checked={Boolean(clip.audio.voiceIsolation)}
+              onChange={(e) => {
+                const vi = e.target.checked;
+                void updateSelectedClip('Studio Voice Isolation', (c) => {
+                  c.audio.voiceIsolation = vi;
+                  if (vi) {
+                    c.audio.denoise = true;
+                    c.audio.voiceIsolationStrength = c.audio.voiceIsolationStrength ?? 0.85;
+                  }
+                });
+              }}
+            />
+            Studio Voice Isolation (Tách giọng nói phòng thu)
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+            <input
+              type="checkbox"
               checked={clip.audio.denoise}
               onChange={(e) => {
                 const dn = e.target.checked;
@@ -139,8 +183,12 @@ export const AudioDspTab: React.FC<
                 });
               }}
             />
-            Auto-Ducking (Sidechain tự nhỏ nhạc)
+            Auto-Ducking (Tự nhỏ nhạc -12 dB khi có thoại)
           </label>
+
+          <button className="glass-btn glass-btn-primary" style={{ fontSize: 11 }} disabled={proBusy} onClick={() => void runProAudioMaster()}>
+            <Volume2 size={13} /> {proBusy ? 'Đang xử lý Audio Pro...' : 'Master Audio Pro (Tách Giọng + Auto-Ducking -14 LUFS)'}
+          </button>
 
           {clip.kind === 'audio' && (
             <button className="glass-btn glass-btn-primary" style={{ fontSize: 11 }} onClick={() => void smartRemixSelectedMusic()}>

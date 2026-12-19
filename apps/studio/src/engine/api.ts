@@ -871,4 +871,214 @@ export const engineApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // === v10.0 Four Pillars APIs ===
+  buildTranscriptDoc: (projectId: string, options: { language?: string; minSilenceSec?: number; autoTranscribe?: boolean } = {}) =>
+    reqJson<{
+      ok: boolean;
+      transcript: {
+        projectId: string;
+        language: string;
+        totalWords: number;
+        fillerCount: number;
+        silenceGapCount: number;
+        estimatedSavableSec: number;
+        words: Array<{
+          wordId: string;
+          clipId: string;
+          assetId: string | null;
+          text: string;
+          timelineStartUs: number;
+          timelineEndUs: number;
+          sourceStartUs: number;
+          sourceEndUs: number;
+          isFiller: boolean;
+          isSilence: boolean;
+        }>;
+      };
+    }>('/api/ai/transcript-build', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, ...options }),
+    }),
+  applyTranscriptEdits: (
+    projectId: string,
+    payload: {
+      transcript?: unknown;
+      deleteWordIds?: string[];
+      removeFillers?: boolean;
+      removeSilences?: boolean;
+      crossfadeMs?: number;
+    }
+  ) =>
+    reqJson<{
+      ok: boolean;
+      cutCount: number;
+      savedDurationSec: number;
+      crossfadeMs: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/transcript-apply', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, ...payload }),
+    }),
+  runVisionMotionTrack: (payload: {
+    projectId: string;
+    sourceClipId: string;
+    targetClipId: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    offsetX?: number;
+    offsetY?: number;
+    followScale?: boolean;
+    fps?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      autoFaceLocked: boolean;
+      trackedPoints: number;
+      keyframesWritten: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/motion-track', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  enhanceAudioPro: (payload: {
+    projectId: string;
+    voiceIsolation?: boolean;
+    voiceIsolationStrength?: number;
+    autoDucking?: boolean;
+    duckAmountDb?: number;
+    loudnessTargetLufs?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      voiceClipsEnhanced: number;
+      musicClipsDucked: number;
+      speechIntervalsCount: number;
+      loudnessTargetLufs: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/enhance-audio-pro', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  applySmartTemplate: (payload: {
+    projectId: string;
+    recipe: 'tiktok-viral' | 'cinematic-vlog' | 'product-showcase' | 'podcast-clip' | 'fast-montage';
+    hookText?: string;
+    aspectRatio?: string;
+    enableVoiceIsolation?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      recipe: string;
+      clipsCreated: number;
+      bpmUsed: number;
+      faceSafeCaptionY: number;
+      faceDetectionsUsed: number;
+      lutApplied: string | null;
+      musicApplied: string | null;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/smart-template', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  generateAbHooks: (payload: {
+    projectId: string;
+    topic?: string;
+    hookA?: string;
+    hookB?: string;
+    hookC?: string;
+    renderVariants?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      sourceProjectId: string;
+      winner: {
+        variantKey: 'A' | 'B' | 'C';
+        projectId: string;
+        name: string;
+        hookStyle: string;
+        headline: string;
+        retentionScore: number;
+        grade: string;
+        outputPath?: string;
+        summary: string;
+      };
+      variants: Array<{
+        variantKey: 'A' | 'B' | 'C';
+        projectId: string;
+        name: string;
+        hookStyle: string;
+        headline: string;
+        retentionScore: number;
+        grade: string;
+        outputPath?: string;
+        summary: string;
+      }>;
+    }>('/api/ai/ab-hooks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getWatchFolderStatus: () =>
+    reqJson<{
+      ok: boolean;
+      activeWatchers: number;
+      rules: Array<{
+        id: string;
+        name: string;
+        folderPath: string;
+        enabled: boolean;
+        recipe: string;
+        aspectRatio: string;
+        enableVoiceIsolation: boolean;
+        generateAbHooks: boolean;
+        autoRender: boolean;
+        processedFiles: string[];
+      }>;
+      recentRuns: Array<{
+        id: string;
+        ruleId: string;
+        sourceFile: string;
+        projectId?: string;
+        outputPath?: string;
+        ok: boolean;
+        error?: string;
+        timestamp: number;
+      }>;
+    }>('/api/ai/watch-folder'),
+  updateWatchFolder: (payload: Record<string, unknown>) =>
+    reqJson<{
+      ok: boolean;
+      activeWatchers: number;
+      processedCount?: number;
+      rules: Array<{
+        id: string;
+        name: string;
+        folderPath: string;
+        enabled: boolean;
+        recipe: string;
+        aspectRatio: string;
+        enableVoiceIsolation: boolean;
+        generateAbHooks: boolean;
+        autoRender: boolean;
+        processedFiles: string[];
+      }>;
+      recentRuns: Array<{
+        id: string;
+        ruleId: string;
+        sourceFile: string;
+        projectId?: string;
+        outputPath?: string;
+        ok: boolean;
+        error?: string;
+        timestamp: number;
+      }>;
+    }>('/api/ai/watch-folder', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

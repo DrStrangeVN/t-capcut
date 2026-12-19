@@ -367,6 +367,47 @@ export const TextInspectorCard: React.FC<
             Song ngữ VI/EN
           </button>
         </div>
+        <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 2 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
+            <input
+              type="checkbox"
+              checked={clip.text.wordPopSpring !== false}
+              onChange={(e) => {
+                const v = e.target.checked;
+                void updateSelectedClip('Word-Pop Spring', (c) => {
+                  if (c.text) c.text.wordPopSpring = v;
+                });
+              }}
+            />
+            Word-Pop Spring
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(clip.text.autoKeywordHighlight)}
+              onChange={(e) => {
+                const v = e.target.checked;
+                void updateSelectedClip('Tô từ khóa tự động', (c) => {
+                  if (c.text) c.text.autoKeywordHighlight = v;
+                });
+              }}
+            />
+            Tô từ khóa
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(clip.text.autoEmoji)}
+              onChange={(e) => {
+                const v = e.target.checked;
+                void updateSelectedClip('Auto Emoji Karaoke', (c) => {
+                  if (c.text) c.text.autoEmoji = v;
+                });
+              }}
+            />
+            Auto Emoji
+          </label>
+        </div>
         <div style={{ gridColumn: '1 / -1', marginTop: 2 }}>
           <button
             className="glass-btn glass-btn-primary"

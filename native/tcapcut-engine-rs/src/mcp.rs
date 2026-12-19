@@ -14,6 +14,10 @@ use crate::catalogs::CatalogRegistry;
 use crate::config::{ENGINE_VERSION, SERVER_NAME};
 use crate::db::{ProjectDatabase, aspect_ratio_dimensions, now_ms};
 use crate::jobs::AsyncJobManager;
+use crate::media::{
+    generate_proxy_native, probe_media_native, project_can_render_native_metal,
+    render_project_native_metal, resolve_vision_binary, should_auto_proxy,
+};
 
 const US_PER_SEC: f64 = 1_000_000.0;
 const MAX_LOGS: usize = 200;
@@ -74,6 +78,7 @@ pub struct McpEngine {
     pub jobs: AsyncJobManager,
     pub bridge: Arc<NodeWorkerBridge>,
     pub data_dir: PathBuf,
+    pub presets_assets_dir: PathBuf,
     logs: RwLock<VecDeque<McpCallLogEntry>>,
     events_tx: broadcast::Sender<StudioBroadcastEvent>,
 }
@@ -84,6 +89,7 @@ impl McpEngine {
         catalogs: Arc<CatalogRegistry>,
         bridge: Arc<NodeWorkerBridge>,
         data_dir: PathBuf,
+        presets_assets_dir: PathBuf,
         events_tx: broadcast::Sender<StudioBroadcastEvent>,
     ) -> Self {
         Self {
@@ -92,6 +98,7 @@ impl McpEngine {
             jobs: AsyncJobManager::new(),
             bridge,
             data_dir,
+            presets_assets_dir,
             logs: RwLock::new(VecDeque::with_capacity(MAX_LOGS)),
             events_tx,
         }
@@ -1040,6 +1047,621 @@ impl McpEngine {
                     "content": content
                 }))
             }
+            // === Rust Phase-2 Native Media, Timeline & Metal GPU Render Tools ===
+            "tcapcut_import_media" => {
+                let pid = req_str(args, "projectId")?;
+                let file_path_str = req_str(args, "filePath")?;
+                let add_to_tl = args
+                    .get("addToTimeline")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let mut project = self.require_project(pid)?;
+                let aid = format!(
+                    "asset_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..5]
+                );
+                let mut asset =
+                    probe_media_native(std::path::Path::new(file_path_str), &aid).await?;
+                let auto_proxy = should_auto_proxy(&asset);
+                if auto_proxy && let Some(o) = asset.as_object_mut() {
+                    o.insert("proxyStatus".to_string(), json!("generating"));
+                }
+                let kind = asset
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("video")
+                    .to_string();
+                let dur_us = asset
+                    .get("durationUs")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(5_000_000);
+                let name_str = asset
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Media")
+                    .to_string();
+                if let Some(assets) = project.get_mut("assets").and_then(Value::as_object_mut) {
+                    assets.insert(aid.clone(), asset.clone());
+                }
+                let mut inserted_clip_id: Option<String> = None;
+                if add_to_tl {
+                    let req_track = args
+                        .get("trackType")
+                        .and_then(Value::as_str)
+                        .unwrap_or(if kind == "audio" { "audio" } else { "video" });
+                    let track_id = find_track_id(&project, req_track)
+                        .or_else(|| find_track_id(&project, "video"))
+                        .unwrap_or_else(|| "track_v1".to_string());
+                    let start_us = match args.get("startSec").and_then(Value::as_f64) {
+                        Some(s) => secs_to_us(s),
+                        None => track_end_us(&project, &track_id),
+                    };
+                    let cid = format!(
+                        "clip_{}_{}",
+                        now_ms(),
+                        &Uuid::new_v4().simple().to_string()[..5]
+                    );
+                    let mut clip = build_base_clip(
+                        &cid, &track_id, &kind, &name_str, start_us, dur_us, 0.0, 0.0, 1.0, None,
+                    );
+                    if let Some(o) = clip.as_object_mut() {
+                        o.insert("assetId".to_string(), json!(aid));
+                    }
+                    if let Some(clips) = project.get_mut("clips").and_then(Value::as_object_mut) {
+                        clips.insert(cid.clone(), clip);
+                    }
+                    inserted_clip_id = Some(cid);
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP Native Import: {name_str}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Import Media", client);
+
+                // Kick off non-blocking VideoToolbox 720p GOP-15 proxy in background for 4K/60fps files
+                if auto_proxy {
+                    let db_bg = Arc::clone(&self.db);
+                    let cache_bg = self.data_dir.join("cache");
+                    let src_bg = PathBuf::from(file_path_str);
+                    let pid_bg = pid.to_string();
+                    let aid_bg = aid.clone();
+                    tokio::spawn(async move {
+                        if let Ok(proxy_path) =
+                            generate_proxy_native(&src_bg, &aid_bg, &cache_bg).await
+                            && let Ok(Some(mut proj)) = db_bg.get_project(&pid_bg)
+                            && let Some(a_obj) = proj
+                                .get_mut("assets")
+                                .and_then(Value::as_object_mut)
+                                .and_then(|m| m.get_mut(&aid_bg))
+                                .and_then(Value::as_object_mut)
+                        {
+                            a_obj.insert(
+                                "proxyPath".to_string(),
+                                json!(proxy_path.display().to_string()),
+                            );
+                            a_obj.insert("proxyStatus".to_string(), json!("ready"));
+                            let _ =
+                                db_bg.apply_project_snapshot(&pid_bg, "Auto-Proxy 4K Ready", proj);
+                        }
+                    });
+                }
+                Ok(json!({
+                    "ok": true,
+                    "runtime": "rust",
+                    "assetId": aid,
+                    "clipId": inserted_clip_id,
+                    "autoProxyScheduled": auto_proxy,
+                    "asset": asset
+                }))
+            }
+            "tcapcut_add_stock_media" => {
+                let pid = req_str(args, "projectId")?;
+                let preset_id = req_str(args, "presetId")?;
+                let preset = self
+                    .catalogs
+                    .catalogs
+                    .get("stock")
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|it| it.get("id").and_then(Value::as_str) == Some(preset_id))
+                    })
+                    .cloned()
+                    .ok_or_else(|| format!("Stock preset \"{preset_id}\" not found."))?;
+                let filename = preset
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("Stock preset \"{preset_id}\" missing filename."))?;
+                let stock_file = self.presets_assets_dir.join("stock").join(filename);
+                if !stock_file.exists() {
+                    return self.proxy_to_node_bridge(name, args, client).await;
+                }
+                let mut project = self.require_project(pid)?;
+                let aid = format!(
+                    "stock_{preset_id}_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+                let mut asset = probe_media_native(&stock_file, &aid).await?;
+                let label = preset
+                    .get("name")
+                    .or_else(|| preset.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(preset_id);
+                if let Some(o) = asset.as_object_mut() {
+                    o.insert("name".to_string(), json!(label));
+                }
+                let natural_dur = asset
+                    .get("durationUs")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(4_000_000);
+                let dur_us = args
+                    .get("durationSec")
+                    .and_then(Value::as_f64)
+                    .map(secs_to_us)
+                    .unwrap_or(natural_dur)
+                    .clamp(200_000, natural_dur.max(200_000));
+                let track_id =
+                    find_track_id(&project, "video").unwrap_or_else(|| "track_v1".to_string());
+                let start_us = match args.get("startSec").and_then(Value::as_f64) {
+                    Some(s) => secs_to_us(s),
+                    None => track_end_us(&project, &track_id),
+                };
+                if let Some(assets) = project.get_mut("assets").and_then(Value::as_object_mut) {
+                    assets.insert(aid.clone(), asset);
+                }
+                let cid = format!(
+                    "stkclip_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+                let mut clip = build_base_clip(
+                    &cid, &track_id, "video", label, start_us, dur_us, 0.0, 0.0, 1.0, None,
+                );
+                if let Some(o) = clip.as_object_mut() {
+                    o.insert("assetId".to_string(), json!(aid));
+                }
+                if let Some(clips) = project.get_mut("clips").and_then(Value::as_object_mut) {
+                    clips.insert(cid.clone(), clip);
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP Stock Media: {label}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Add Stock Media", client);
+                Ok(
+                    json!({ "ok": true, "runtime": "rust", "assetId": aid, "clipId": cid, "presetId": preset_id }),
+                )
+            }
+            "tcapcut_add_builtin_audio" => {
+                let pid = req_str(args, "projectId")?;
+                let preset_id = req_str(args, "presetId")?;
+                let (subdir, preset) = if let Some(m) =
+                    self.catalogs.catalogs.get("music").and_then(|arr| {
+                        arr.iter()
+                            .find(|it| it.get("id").and_then(Value::as_str) == Some(preset_id))
+                    }) {
+                    ("music", m.clone())
+                } else if let Some(s) = self.catalogs.catalogs.get("sfx").and_then(|arr| {
+                    arr.iter()
+                        .find(|it| it.get("id").and_then(Value::as_str) == Some(preset_id))
+                }) {
+                    ("sfx", s.clone())
+                } else {
+                    return Err(format!("Audio preset \"{preset_id}\" not found."));
+                };
+                let filename = preset
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("Audio preset \"{preset_id}\" missing filename."))?;
+                let audio_file = self
+                    .presets_assets_dir
+                    .join("audio")
+                    .join(subdir)
+                    .join(filename);
+                if !audio_file.exists() {
+                    return self.proxy_to_node_bridge(name, args, client).await;
+                }
+                let mut project = self.require_project(pid)?;
+                let aid = format!(
+                    "aud_{preset_id}_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+                let mut asset = probe_media_native(&audio_file, &aid).await?;
+                let label = preset
+                    .get("name")
+                    .or_else(|| preset.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(preset_id);
+                if let Some(o) = asset.as_object_mut() {
+                    o.insert("name".to_string(), json!(label));
+                }
+                let natural_dur = asset
+                    .get("durationUs")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(10_000_000);
+                let dur_us = args
+                    .get("durationSec")
+                    .and_then(Value::as_f64)
+                    .map(secs_to_us)
+                    .unwrap_or(natural_dur)
+                    .clamp(100_000, natural_dur.max(100_000));
+                let track_id =
+                    find_track_id(&project, "audio").unwrap_or_else(|| "track_a1".to_string());
+                let start_us =
+                    secs_to_us(args.get("startSec").and_then(Value::as_f64).unwrap_or(0.0));
+                let vol = args.get("volume").and_then(Value::as_f64).unwrap_or(0.55);
+                let fade_in_us =
+                    secs_to_us(args.get("fadeInSec").and_then(Value::as_f64).unwrap_or(0.0));
+                let fade_out_us = secs_to_us(
+                    args.get("fadeOutSec")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0),
+                );
+                let bpm = preset.get("bpm").and_then(Value::as_f64);
+
+                if let Some(assets) = project.get_mut("assets").and_then(Value::as_object_mut) {
+                    assets.insert(aid.clone(), asset);
+                }
+                let cid = format!(
+                    "audclip_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+                let mut clip = build_base_clip(
+                    &cid, &track_id, "audio", label, start_us, dur_us, 0.0, 0.0, 1.0, None,
+                );
+                if let Some(o) = clip.as_object_mut() {
+                    o.insert("assetId".to_string(), json!(aid));
+                    o.insert(
+                        "audio".to_string(),
+                        json!({
+                            "volume": vol,
+                            "pan": 0,
+                            "fadeInUs": fade_in_us,
+                            "fadeOutUs": fade_out_us,
+                            "muted": false,
+                            "denoise": false,
+                            "denoiseStrength": 0.5,
+                            "autoDucking": subdir == "music",
+                            "duckAmountDb": -12,
+                            "voicePreset": "none"
+                        }),
+                    );
+                }
+                if let Some(clips) = project.get_mut("clips").and_then(Value::as_object_mut) {
+                    clips.insert(cid.clone(), clip);
+                }
+                if args.get("addBeatMarkers").and_then(Value::as_bool) == Some(true)
+                    && let Some(bpm_val) = bpm
+                    && bpm_val >= 50.0
+                    && let Some(markers) = project.get_mut("markers").and_then(Value::as_array_mut)
+                {
+                    let step_us = ((60.0 / bpm_val) * US_PER_SEC).round() as i64;
+                    let mut bt = start_us;
+                    let mut bi = 0;
+                    while bt < start_us + dur_us && bi < 64 {
+                        markers.push(json!({
+                            "id": format!("beat_{}_{}", bi, bt),
+                            "timeUs": bt,
+                            "label": format!("Beat {}", bi + 1),
+                            "color": "#22d3ee",
+                            "kind": "beat"
+                        }));
+                        bt += step_us;
+                        bi += 1;
+                    }
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP Audio: {label}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Add Audio", client);
+                Ok(json!({
+                    "ok": true,
+                    "runtime": "rust",
+                    "assetId": aid,
+                    "clipId": cid,
+                    "bpm": bpm,
+                    "durationSec": (dur_us as f64 / US_PER_SEC * 100.0).round() / 100.0
+                }))
+            }
+            "tcapcut_apply_lut" => {
+                let pid = req_str(args, "projectId")?;
+                let cid = req_str(args, "clipId")?;
+                let lut_id = req_str(args, "lutId")?;
+                let intensity = args
+                    .get("intensity")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.85)
+                    .clamp(0.0, 1.0);
+                let mut project = self.require_project(pid)?;
+                let lut_name = self
+                    .catalogs
+                    .catalogs
+                    .get("luts")
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|l| l.get("id").and_then(Value::as_str) == Some(lut_id))
+                    })
+                    .and_then(|l| {
+                        l.get("title")
+                            .or_else(|| l.get("name"))
+                            .and_then(Value::as_str)
+                    })
+                    .unwrap_or(lut_id)
+                    .to_string();
+                let clip = project
+                    .get_mut("clips")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|m| m.get_mut(cid))
+                    .ok_or_else(|| format!("Clip \"{cid}\" not found."))?;
+                if let Some(cg) = clip.get_mut("colorGrade").and_then(Value::as_object_mut) {
+                    cg.insert("lutId".to_string(), json!(lut_id));
+                    cg.insert("lutName".to_string(), json!(lut_name));
+                    cg.insert("lutIntensity".to_string(), json!(intensity));
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP LUT: {lut_name}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Apply LUT", client);
+                Ok(
+                    json!({ "ok": true, "runtime": "rust", "clipId": cid, "lutId": lut_id, "lutName": lut_name, "intensity": intensity }),
+                )
+            }
+            "tcapcut_add_effect" => {
+                let pid = req_str(args, "projectId")?;
+                let cid = req_str(args, "clipId")?;
+                let fx_id = req_str(args, "effectId")?;
+                let intensity = args
+                    .get("intensity")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.75)
+                    .clamp(0.0, 1.0);
+                let speed = args
+                    .get("speed")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0)
+                    .clamp(0.1, 3.0);
+                let mut project = self.require_project(pid)?;
+                let fx_name = self
+                    .catalogs
+                    .catalogs
+                    .get("vfx")
+                    .and_then(|a| {
+                        a.iter()
+                            .find(|x| x.get("id").and_then(Value::as_str) == Some(fx_id))
+                    })
+                    .or_else(|| {
+                        self.catalogs.catalogs.get("body_fx").and_then(|a| {
+                            a.iter()
+                                .find(|x| x.get("id").and_then(Value::as_str) == Some(fx_id))
+                        })
+                    })
+                    .and_then(|x| {
+                        x.get("name")
+                            .or_else(|| x.get("title"))
+                            .and_then(Value::as_str)
+                    })
+                    .unwrap_or(fx_id)
+                    .to_string();
+                let inst_id = format!(
+                    "fx_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+                let clip = project
+                    .get_mut("clips")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|m| m.get_mut(cid))
+                    .ok_or_else(|| format!("Clip \"{cid}\" not found."))?;
+                if let Some(arr) = clip.get_mut("effects").and_then(Value::as_array_mut) {
+                    arr.push(json!({
+                        "id": inst_id,
+                        "name": fx_name,
+                        "shaderId": fx_id,
+                        "intensity": intensity,
+                        "speed": speed,
+                        "enabled": true,
+                        "scope": "clip"
+                    }));
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP Effect: {fx_name}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Add Effect", client);
+                Ok(
+                    json!({ "ok": true, "runtime": "rust", "clipId": cid, "effectInstanceId": inst_id, "shaderId": fx_id }),
+                )
+            }
+            "tcapcut_add_transition" => {
+                let pid = req_str(args, "projectId")?;
+                let cid = req_str(args, "clipId")?;
+                let tr_type = args
+                    .get("transitionId")
+                    .or_else(|| args.get("type"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "transitionId or type is required.".to_string())?;
+                let dur_us = secs_to_us(
+                    args.get("durationSec")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.4),
+                );
+                let mut project = self.require_project(pid)?;
+                let clip = project
+                    .get_mut("clips")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|m| m.get_mut(cid))
+                    .ok_or_else(|| format!("Clip \"{cid}\" not found."))?;
+                if let Some(o) = clip.as_object_mut() {
+                    o.insert(
+                        "transitionIn".to_string(),
+                        json!({
+                            "id": format!("tr_{}", now_ms()),
+                            "name": tr_type,
+                            "type": tr_type,
+                            "durationUs": dur_us,
+                            "easing": "easeInOut"
+                        }),
+                    );
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP Transition: {tr_type}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Add Transition", client);
+                Ok(
+                    json!({ "ok": true, "runtime": "rust", "clipId": cid, "transitionType": tr_type, "durationUs": dur_us }),
+                )
+            }
+            "tcapcut_add_keyframe" => {
+                let pid = req_str(args, "projectId")?;
+                let cid = req_str(args, "clipId")?;
+                let prop = req_str(args, "property")?;
+                let time_us = secs_to_us(
+                    args.get("timeSec")
+                        .and_then(Value::as_f64)
+                        .ok_or_else(|| "timeSec is required.".to_string())?,
+                );
+                let val = args
+                    .get("value")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "value is required.".to_string())?;
+                let easing = args
+                    .get("easing")
+                    .cloned()
+                    .unwrap_or_else(|| json!([0.42, 0.0, 0.58, 1.0]));
+                let mut project = self.require_project(pid)?;
+                let kid = format!(
+                    "kf_{}_{}",
+                    now_ms(),
+                    &Uuid::new_v4().simple().to_string()[..4]
+                );
+                let clip = project
+                    .get_mut("clips")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|m| m.get_mut(cid))
+                    .ok_or_else(|| format!("Clip \"{cid}\" not found."))?;
+                if let Some(kfs) = clip.get_mut("keyframes").and_then(Value::as_object_mut) {
+                    let list = kfs.entry(prop.to_string()).or_insert_with(|| json!([]));
+                    if let Some(arr) = list.as_array_mut() {
+                        arr.push(
+                            json!({ "id": kid, "timeUs": time_us, "value": val, "easing": easing }),
+                        );
+                        arr.sort_by_key(|k| k.get("timeUs").and_then(Value::as_i64).unwrap_or(0));
+                    }
+                }
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, &format!("MCP Keyframe: {prop}"), project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Add Keyframe", client);
+                Ok(
+                    json!({ "ok": true, "runtime": "rust", "clipId": cid, "keyframeId": kid, "property": prop, "timeUs": time_us, "value": val }),
+                )
+            }
+            "tcapcut_audit_timeline"
+                if args.get("autoFix").and_then(Value::as_bool) != Some(true) =>
+            {
+                let pid = req_str(args, "projectId")?;
+                let project = self.require_project(pid)?;
+                Ok(audit_timeline_native(&project))
+            }
+            "tcapcut_render_project"
+                if resolve_vision_binary().is_some()
+                    && (args.get("mode").and_then(Value::as_str) == Some("native-metal")
+                        || (args.get("mode").and_then(Value::as_str).unwrap_or("auto")
+                            == "auto"
+                            && args
+                                .get("projectId")
+                                .and_then(Value::as_str)
+                                .and_then(|pid| self.db.get_project(pid).ok().flatten())
+                                .is_some_and(|p| project_can_render_native_metal(&p)))) =>
+            {
+                let pid = req_str(args, "projectId")?;
+                let project = self.require_project(pid)?;
+                let codec = args
+                    .get("codec")
+                    .and_then(Value::as_str)
+                    .unwrap_or("h264")
+                    .to_string();
+                let out_path = args
+                    .get("outputPath")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        self.data_dir
+                            .join("exports")
+                            .join(format!("{pid}_metal_{}.mp4", now_ms()))
+                    });
+                let width = args.get("width").and_then(Value::as_u64).map(|v| v as u32);
+                let height = args.get("height").and_then(Value::as_u64).map(|v| v as u32);
+                let fps = args.get("fps").and_then(Value::as_f64);
+                let burn_subtitles = args
+                    .get("burnSubtitles")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let loudnorm = args
+                    .get("loudnorm")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let presets_dir = self.presets_assets_dir.clone();
+                let luts_dir = self.data_dir.join("luts");
+                let temp_dir = self.data_dir.join("tmp");
+
+                if args.get("async").and_then(Value::as_bool) == Some(true) {
+                    let snap = self
+                        .jobs
+                        .spawn_job(name, client, async move {
+                            render_project_native_metal(
+                                &project,
+                                &out_path,
+                                &codec,
+                                12_000,
+                                width,
+                                height,
+                                fps,
+                                burn_subtitles,
+                                loudnorm,
+                                &presets_dir,
+                                &luts_dir,
+                                &temp_dir,
+                            )
+                            .await
+                        })
+                        .await;
+                    return Ok(json!({
+                        "ok": true,
+                        "async": true,
+                        "runtime": "rust-native-metal",
+                        "jobId": snap.job_id,
+                        "status": snap.status,
+                        "pollTool": "tcapcut_get_job_status",
+                        "job": snap
+                    }));
+                }
+
+                render_project_native_metal(
+                    &project,
+                    &out_path,
+                    &codec,
+                    12_000,
+                    width,
+                    height,
+                    fps,
+                    burn_subtitles,
+                    loudnorm,
+                    &presets_dir,
+                    &luts_dir,
+                    &temp_dir,
+                )
+                .await
+            }
             _ => {
                 if args.get("async").and_then(Value::as_bool) == Some(true) {
                     let engine = Arc::clone(self);
@@ -1109,6 +1731,109 @@ fn find_track_id(project: &Value, track_type: &str) -> Option<String> {
         .and_then(|t| t.get("id"))
         .and_then(Value::as_str)
         .map(ToString::to_string)
+}
+
+fn track_end_us(project: &Value, track_id: &str) -> i64 {
+    project
+        .get("clips")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.values()
+                .filter(|c| c.get("trackId").and_then(Value::as_str) == Some(track_id))
+                .map(|c| {
+                    c.get("timelineStartUs")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        + c.get("durationUs").and_then(Value::as_i64).unwrap_or(0)
+                })
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0)
+}
+
+fn audit_timeline_native(project: &Value) -> Value {
+    let clips: Vec<&Value> = project
+        .get("clips")
+        .and_then(Value::as_object)
+        .map(|m| m.values().collect())
+        .unwrap_or_default();
+    let total_us = clips
+        .iter()
+        .map(|c| {
+            c.get("timelineStartUs")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                + c.get("durationUs").and_then(Value::as_i64).unwrap_or(0)
+        })
+        .max()
+        .unwrap_or(0);
+    let has_hook_3s = clips.iter().any(|c| {
+        c.get("kind").and_then(Value::as_str) == Some("text")
+            && c.get("timelineStartUs")
+                .and_then(Value::as_i64)
+                .unwrap_or(i64::MAX)
+                < 3_000_000
+    });
+    let has_music = clips
+        .iter()
+        .any(|c| c.get("kind").and_then(Value::as_str) == Some("audio"));
+    let video_clips: Vec<&Value> = clips
+        .iter()
+        .copied()
+        .filter(|c| {
+            let k = c.get("kind").and_then(Value::as_str).unwrap_or("");
+            k == "video" || k == "image"
+        })
+        .collect();
+    let avg_shot_sec = if video_clips.is_empty() {
+        0.0
+    } else {
+        let sum_us: i64 = video_clips
+            .iter()
+            .map(|c| c.get("durationUs").and_then(Value::as_i64).unwrap_or(0))
+            .sum();
+        ((sum_us as f64 / video_clips.len() as f64) / US_PER_SEC * 100.0).round() / 100.0
+    };
+    let mut score: i32 = 100;
+    let mut issues: Vec<Value> = Vec::new();
+    if !has_hook_3s {
+        score -= 22;
+        issues.push(json!({ "severity": "high", "code": "missing_hook_3s", "message": "Chưa có tiêu đề / hook chữ trong 3 giây đầu." }));
+    }
+    if !has_music {
+        score -= 12;
+        issues.push(json!({ "severity": "medium", "code": "missing_music", "message": "Chưa có nhạc nền hoặc SFX giữ nhịp." }));
+    }
+    if avg_shot_sec > 6.5 {
+        score -= 15;
+        issues.push(json!({ "severity": "medium", "code": "slow_pacing", "message": format!("Nhịp cắt hơi dài ({avg_shot_sec:.1}s/shot), nên cắt gọn < 4.5s.") }));
+    }
+    let clamped = score.clamp(0, 100);
+    let grade = match clamped {
+        90..=100 => "S",
+        80..=89 => "A",
+        65..=79 => "B",
+        50..=64 => "C",
+        _ => "D",
+    };
+    json!({
+        "ok": true,
+        "runtime": "rust",
+        "autoFixed": false,
+        "report": {
+            "score": clamped,
+            "grade": grade,
+            "issues": issues,
+            "metrics": {
+                "durationSec": (total_us as f64 / US_PER_SEC * 100.0).round() / 100.0,
+                "clipCount": clips.len(),
+                "avgShotLengthSec": avg_shot_sec,
+                "hasHookInFirst3s": has_hook_3s,
+                "hasMusicBed": has_music
+            }
+        }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

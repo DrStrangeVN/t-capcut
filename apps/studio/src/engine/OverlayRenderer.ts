@@ -216,6 +216,30 @@ function computeClipAnimation(
   return { alpha, dx, dy, scale, rotRad, typeFrac, blurPx, glitchPx };
 }
 
+const POWER_KEYWORD_RE =
+  /^(\d+[%x×kKmMbB]?|\$\d+|\d+k|bí|mật|ngay|miễn|phí|cảnh|báo|top|sai|lầm|thật|pro|hack|viral|free|secret|best|fast|money|tiền|giàu|triệu|tỷ|ai|tăng|gấp)[.,!?…]*$/i;
+
+function pickContextualEmoji(word: string): string | null {
+  const clean = word.trim().toLowerCase().replace(/[.,!?…]+$/g, '');
+  if (!clean) return null;
+  if (/^(tiền|money|\$|triệu|tỷ|giàu|sale|giảm|free|miễn)/.test(clean)) return '💰';
+  if (/^(cháy|viral|hot|top|đỉnh|bùng|nổ|sốc)/.test(clean)) return '🔥';
+  if (/^(bí|mật|secret|mẹo|tip|hack|ý|tưởng|ai)/.test(clean)) return '💡';
+  if (/^(nhanh|ngay|tốc|fast|tăng|gấp|scale|x\d|5x|10x)/.test(clean)) return '⚡';
+  if (/^(cảnh|báo|sai|lầm|đừng|stop|dừng|tránh)/.test(clean)) return '⚠️';
+  if (/^(mục|tiêu|chốt|kết|quả|100%|thật|chính)/.test(clean)) return '🎯';
+  if (/^(bay|lên|phóng|ship|ra|mắt|launch|pro)/.test(clean)) return '🚀';
+  return null;
+}
+
+function springWordScale(elapsedUs: number, peakBoost: number, baseActiveScale: number): number {
+  const p = clamp01(elapsedUs / 150_000);
+  if (p >= 1) return baseActiveScale;
+  // Damped spring overshoot on word attack (pops cleanly then settles)
+  const wave = Math.sin(p * Math.PI) * Math.exp(-p * 1.45);
+  return baseActiveScale + peakBoost * wave;
+}
+
 export function drawTextOverlay2D(
   ctx: CanvasRenderingContext2D,
   clip: Clip,
@@ -350,10 +374,32 @@ export function drawTextOverlay2D(
           ctx.restore();
         }
 
+        const elapsedWordUs = Math.max(0, playheadUs - wStart);
+        const useSpring = t.wordPopSpring !== false;
+        const isPowerWord =
+          Boolean(t.autoKeywordHighlight) &&
+          (POWER_KEYWORD_RE.test(wd.text.trim()) ||
+            Boolean(t.highlightKeywords?.some((kw) => wd.text.toLowerCase().includes(kw.toLowerCase()))));
+
         if (active && (preset === 'hormozi-pop' || preset === 'pop-bounce' || preset === 'comic-punch')) {
-          ctx.scale(1.16, 1.16);
+          const s = useSpring ? springWordScale(elapsedWordUs, 0.22, 1.14) : 1.16;
+          ctx.scale(s, s);
         } else if (active) {
-          ctx.scale(1.06, 1.06);
+          const s = useSpring ? springWordScale(elapsedWordUs, 0.14, 1.06) : 1.06;
+          ctx.scale(s, s);
+        }
+
+        if (active && t.autoEmoji) {
+          const emo = pickContextualEmoji(wd.text);
+          if (emo) {
+            ctx.save();
+            ctx.shadowBlur = 0;
+            ctx.font = `${Math.round(fontSize * 0.92)}px "Apple Color Emoji", sans-serif`;
+            ctx.textAlign = 'center';
+            const popY = -fontSize * 1.08 - (1 - clamp01(elapsedWordUs / 140_000)) * 10 * baseScale;
+            ctx.fillText(emo, 0, popY);
+            ctx.restore();
+          }
         }
 
         ctx.textAlign = 'center';
@@ -365,9 +411,15 @@ export function drawTextOverlay2D(
 
         const useDarkOnActivePill = active && (preset === 'classic-pill' || preset === 'word-highlight');
         if (preset === 'sweep-fill') {
-          ctx.fillStyle = past || active ? t.karaokeActiveColor : t.color;
+          ctx.fillStyle = past || active ? t.karaokeActiveColor : isPowerWord ? t.highlightColor || '#FACC15' : t.color;
         } else {
-          ctx.fillStyle = useDarkOnActivePill ? '#06111D' : active ? t.karaokeActiveColor : t.color;
+          ctx.fillStyle = useDarkOnActivePill
+            ? '#06111D'
+            : active
+              ? t.karaokeActiveColor
+              : isPowerWord
+                ? t.highlightColor || '#FACC15'
+                : t.color;
         }
         ctx.fillText(wd.text, 0, 0);
 

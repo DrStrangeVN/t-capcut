@@ -21,7 +21,7 @@ const execFileAsync = promisify(execFile);
 
 export interface ExportOptions {
   outputPath: string;
-  mode: 'hardware' | 'lossless-hybrid' | 'audio-only' | 'subtitle-only' | 'wysiwyg-pipe';
+  mode: 'hardware' | 'lossless-hybrid' | 'audio-only' | 'subtitle-only' | 'wysiwyg-pipe' | 'native-metal';
   inputFormat?: 'rgba' | 'h264';
   codec?: 'h264' | 'hevc' | 'prores';
   tenBitHevc?: boolean;
@@ -37,6 +37,7 @@ export interface ExportOptions {
   lutsDir?: string;
   presetsAssetsDir?: string;
   modelsDir?: string;
+  visionBinaryPath?: string | null;
   onProgress?: (ev: ExportProgressEvent) => void;
   abortSignal?: AbortSignal;
 }
@@ -216,11 +217,18 @@ function buildAudioFilterGraph(
     const tempo = buildAtempoChain(clip.speed.rate || 1);
     if (tempo) extraFilters.push(tempo);
 
-    if (clip.audio.denoise) {
+    if (clip.audio.voiceIsolation || clip.audio.denoise) {
+      const isoStrength = Math.max(0.2, Math.min(1, clip.audio.voiceIsolationStrength ?? clip.audio.denoiseStrength ?? 0.85));
       if (rnnoiseModel) {
         const safeModel = rnnoiseModel.replace(/'/g, "\\'");
         extraFilters.push(`arnndn=m='${safeModel}'`);
-      } else {
+      }
+      if (clip.audio.voiceIsolation) {
+        const nfDb = Math.round(-20 - isoStrength * 14); // -23 to -34 dB noise floor suppression
+        extraFilters.push(
+          `highpass=f=85,lowpass=f=14500,afftdn=nf=${nfDb}:tn=1,acompressor=threshold=-20dB:ratio=3:attack=5:release=60,equalizer=f=3200:t=q:w=1.2:g=2.4,alimiter=limit=-1.0dB`
+        );
+      } else if (!rnnoiseModel) {
         extraFilters.push('highpass=f=75,afftdn=nf=-25');
       }
     }
@@ -289,7 +297,8 @@ function buildAudioFilterGraph(
 
   let audioOutLabel = '';
   if (audioLabels.length > 0) {
-    const loudPart = loudnorm ? ',loudnorm=I=-14:TP=-1.5:LRA=11' : '';
+    const targetI = Math.max(-24, Math.min(-9, project.settings.loudnessTargetLufs ?? -14));
+    const loudPart = loudnorm ? `,loudnorm=I=${targetI}:TP=-1.0:LRA=11` : '';
     const voiceTrack = audioLabels.find((a) => a.isVoice);
     const duckTracks = audioLabels.filter((a) => a.autoDuck);
 
@@ -609,6 +618,182 @@ export async function exportProject(
       durationMs: Date.now() - t0,
       fileSizeBytes: fs.statSync(options.outputPath).size,
     };
+  }
+
+  // Native Apple Silicon Metal / CoreImage + AVAssetWriter GPU Renderer (zero Chromium, 4-6x faster headless GPU)
+  if (options.mode === 'native-metal') {
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const visionBin =
+      [
+        options.visionBinaryPath,
+        process.env.TCAPCUT_VISION_BIN,
+        '/Applications/T-CapCut.app/Contents/Resources/native/bin/tcapcut-vision',
+        path.resolve(moduleDir, '..', '..', '..', 'native', 'bin', 'tcapcut-vision'),
+        path.resolve(moduleDir, '..', '..', 'native', 'bin', 'tcapcut-vision'),
+      ].find((p): p is string => Boolean(p && fs.existsSync(p))) ?? null;
+
+    if (visionBin) {
+      const outW = (options.width ?? project.settings.width) & ~1;
+      const outH = (options.height ?? project.settings.height) & ~1;
+      const outFps = options.fps ?? project.settings.fps;
+      const trackZ = new Map<string, number>();
+      project.tracks.forEach((tr, idx) => trackZ.set(tr.id, idx));
+
+      const videoClips = allClips
+        .filter((c) => (c.kind === 'video' || c.kind === 'image') && c.assetId && project.assets[c.assetId])
+        .map((clip) => {
+          const asset = project.assets[clip.assetId!]!;
+          let lutCubePath: string | null = null;
+          if (clip.colorGrade.lutId) {
+            const lutIdClean = clip.colorGrade.lutId.replace(/\.cube$/i, '');
+            const cands = [
+              project.luts?.[clip.colorGrade.lutId]?.filePath,
+              options.lutsDir ? path.join(options.lutsDir, `${lutIdClean}.cube`) : null,
+              options.presetsAssetsDir ? path.join(options.presetsAssetsDir, 'luts', `${lutIdClean}.cube`) : null,
+            ].filter((p): p is string => Boolean(p));
+            lutCubePath = cands.find((p) => fs.existsSync(p)) ?? null;
+          }
+          return {
+            sourcePath: asset.sourcePath,
+            kind: clip.kind,
+            timelineStartUs: clip.timelineStartUs,
+            durationUs: clip.durationUs,
+            sourceStartUs: clip.sourceStartUs,
+            speedRate: clip.speed.mode === 'uniform' ? Math.max(0.1, clip.speed.rate || 1) : 1,
+            x: clip.transform.x,
+            y: clip.transform.y,
+            scaleX: clip.transform.scaleX,
+            scaleY: clip.transform.scaleY,
+            rotationDeg: clip.transform.rotation,
+            opacity: clip.transform.opacity,
+            fillMode: clip.transform.fillMode ?? 'cover',
+            brightness: clip.colorGrade.brightness,
+            contrast: clip.colorGrade.contrast,
+            saturation: clip.colorGrade.saturation,
+            exposure: clip.colorGrade.exposure,
+            lutCubePath,
+            lutIntensity: clip.colorGrade.lutIntensity ?? 1,
+            zIndex: trackZ.get(clip.trackId) ?? 0,
+          };
+        });
+
+      const textOverlays = (options.burnSubtitles ?? true)
+        ? allClips
+            .filter((c) => c.kind === 'text' && c.text)
+            .map((tc) => {
+              const t = tc.text!;
+              const rawWords = t.karaokeEnabled && t.words && t.words.length > 0 ? t.words : null;
+              const isClipLocal =
+                Boolean(rawWords && rawWords.length > 0) &&
+                tc.timelineStartUs > 50_000 &&
+                rawWords![rawWords!.length - 1]!.endUs <= tc.durationUs + 150_000 &&
+                rawWords![0]!.startUs < tc.timelineStartUs - 50_000;
+              const off = isClipLocal ? tc.timelineStartUs : 0;
+              return {
+                text: t.text,
+                timelineStartUs: tc.timelineStartUs,
+                durationUs: tc.durationUs,
+                x: tc.transform.x,
+                y: tc.transform.y,
+                scaleX: tc.transform.scaleX,
+                scaleY: tc.transform.scaleY,
+                fontSize: t.fontSize,
+                fontFamily: t.fontFamily,
+                colorHex: t.color,
+                strokeColorHex: t.strokeColor,
+                strokeWidth: t.strokeWidth,
+                bgColorHex: t.backgroundColor,
+                bgRadius: t.backgroundRadius,
+                karaokeEnabled: t.karaokeEnabled,
+                karaokeActiveColorHex: t.karaokeActiveColor,
+                words: rawWords?.map((w) => ({
+                  text: w.text,
+                  startUs: w.startUs + off,
+                  endUs: w.endUs + off,
+                })),
+              };
+            })
+        : [];
+
+      const manifestPath = path.join(tempDir, `metal_manifest_${Date.now()}.json`);
+      const videoOnlyPath = path.join(tempDir, `metal_vid_${Date.now()}.mp4`);
+      try {
+        fs.writeFileSync(
+          manifestPath,
+          JSON.stringify({
+            width: outW,
+            height: outH,
+            fps: outFps,
+            durationUs: totalDurationUs,
+            codec: options.codec === 'hevc' ? 'hevc' : 'h264',
+            bitrateKbps: options.bitrateKbps ?? 12000,
+            backgroundHex: project.settings.canvasBackground?.color ?? '#000000',
+            videoClips,
+            textOverlays,
+          }),
+          'utf8'
+        );
+        options.onProgress?.({ percent: 15, outTimeUs: 0, fps: outFps, speed: 'Metal-GPU', totalSizeBytes: 0 });
+        await execFileAsync(visionBin, ['metal-render', manifestPath, videoOnlyPath], { maxBuffer: 32 * 1024 * 1024 });
+        options.onProgress?.({ percent: 80, outTimeUs: Math.round(totalDurationUs * 0.8), fps: outFps, speed: 'Metal-GPU', totalSizeBytes: 0 });
+
+        const audioCandidates = allClips
+          .filter((c) => c.assetId && (c.kind === 'audio' || (c.kind === 'video' && project.assets[c.assetId]?.hasAudio)) && isClipAudioAudible(c, project))
+          .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
+
+        if (audioCandidates.length === 0) {
+          fs.copyFileSync(videoOnlyPath, options.outputPath);
+        } else {
+          const inputs: string[] = ['-i', videoOnlyPath];
+          const { filterChains, audioOutLabel } = buildAudioFilterGraph(
+            project,
+            audioCandidates,
+            inputs,
+            1,
+            totalSec,
+            options.loudnorm ?? true,
+            options.modelsDir
+          );
+          await execFileAsync(
+            'ffmpeg',
+            [
+              '-y',
+              ...inputs,
+              '-filter_complex',
+              filterChains.join(';'),
+              '-map',
+              '0:v:0',
+              '-map',
+              audioOutLabel,
+              '-c:v',
+              'copy',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '192k',
+              '-movflags',
+              '+faststart',
+              '-t',
+              totalSec,
+              options.outputPath,
+            ],
+            { maxBuffer: 32 * 1024 * 1024 }
+          );
+        }
+
+        const sz = fs.existsSync(options.outputPath) ? fs.statSync(options.outputPath).size : 0;
+        options.onProgress?.({ percent: 100, outTimeUs: totalDurationUs, fps: outFps, speed: 'Metal-GPU', totalSizeBytes: sz });
+        return {
+          outputPath: options.outputPath,
+          modeUsed: `native-metal-${options.codec === 'hevc' ? 'hevc' : 'h264'}`,
+          durationMs: Date.now() - t0,
+          fileSizeBytes: sz,
+        };
+      } finally {
+        if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+        if (fs.existsSync(videoOnlyPath)) fs.unlinkSync(videoOnlyPath);
+      }
+    }
   }
 
   // Smart Lossless Hybrid Fast Path (stream-copy GOP spans without re-encoding)

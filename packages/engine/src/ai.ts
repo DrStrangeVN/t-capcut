@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { US_PER_SEC, type MediaAsset, type TranscriptSegment } from '@t-capcut/schema';
+import { US_PER_SEC, type Clip, type KeyframePoint, type MediaAsset, type MotionTrackPoint, type Project, type TranscriptSegment } from '@t-capcut/schema';
 
 const execFileAsync = promisify(execFile);
 const EXEC_OPTS = { maxBuffer: 64 * 1024 * 1024 };
@@ -625,6 +625,148 @@ export async function runAppleVisionObjectMatting(
     EXEC_OPTS
   );
   return outPath;
+}
+
+export interface ObjectTrackReport {
+  width: number;
+  height: number;
+  durationUs: number;
+  fps: number;
+  autoFaceLocked: boolean;
+  points: Array<{
+    timeUs: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    scale: number;
+    confidence: number;
+  }>;
+}
+
+/**
+ * Runs Apple Vision VNTrackObjectRequest frame-by-frame to track an object or auto-locked face.
+ */
+export async function runAppleVisionObjectTrack(
+  asset: MediaAsset,
+  cacheDir: string,
+  visionBinPath: string,
+  box: { x?: number; y?: number; width?: number; height?: number } = {},
+  options: { startSec?: number; endSec?: number; fps?: number } = {}
+): Promise<ObjectTrackReport> {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const outJson = path.join(cacheDir, `${asset.id}_objtrack_${Date.now()}.json`);
+  const x = typeof box.x === 'number' ? box.x : 0.35;
+  const y = typeof box.y === 'number' ? box.y : 0.35;
+  const w = typeof box.width === 'number' ? box.width : 0;
+  const h = typeof box.height === 'number' ? box.height : 0;
+  const args = [
+    'track-object',
+    asset.sourcePath,
+    outJson,
+    x.toFixed(4),
+    y.toFixed(4),
+    w.toFixed(4),
+    h.toFixed(4),
+    (options.startSec ?? 0).toFixed(3),
+  ];
+  if (typeof options.endSec === 'number') {
+    args.push(options.endSec.toFixed(3));
+  } else {
+    args.push((asset.durationUs / US_PER_SEC).toFixed(3));
+  }
+  args.push(String(options.fps ?? 15));
+  await execFileAsync(visionBinPath, args, EXEC_OPTS);
+  const raw = fs.readFileSync(outJson, 'utf8');
+  return JSON.parse(raw) as ObjectTrackReport;
+}
+
+/**
+ * Converts Apple Vision normalized [0..1] object track points into smoothed T-CapCut canvas [-1..1]
+ * keyframes pinned onto a target text/sticker/overlay clip.
+ */
+export function applyMotionTrackToClip(
+  project: Project,
+  sourceClipId: string,
+  targetClipId: string,
+  points: ObjectTrackReport['points'],
+  options: { offsetX?: number; offsetY?: number; followScale?: boolean; smoothWindow?: number } = {}
+): { project: Project; keyframeCount: number } {
+  const next: Project = structuredClone(project);
+  const srcClip = next.clips[sourceClipId];
+  const targetClip = next.clips[targetClipId];
+  if (!srcClip || !targetClip) {
+    throw new Error(`Motion track requires valid sourceClipId (${sourceClipId}) and targetClipId (${targetClipId})`);
+  }
+
+  const offsetX = options.offsetX ?? 0;
+  const offsetY = options.offsetY ?? 0;
+  const followScale = Boolean(options.followScale);
+  const win = Math.max(1, Math.min(7, options.smoothWindow ?? 3));
+  const half = Math.floor(win / 2);
+
+  const trackPts: MotionTrackPoint[] = [];
+  const xKfs: KeyframePoint[] = [];
+  const yKfs: KeyframePoint[] = [];
+  const sxKfs: KeyframePoint[] = [];
+  const syKfs: KeyframePoint[] = [];
+
+  const baseSx = targetClip.transform.scaleX || 1;
+  const baseSy = targetClip.transform.scaleY || 1;
+
+  for (let i = 0; i < points.length; i++) {
+    let sumX = 0;
+    let sumY = 0;
+    let sumS = 0;
+    let cnt = 0;
+    for (let j = Math.max(0, i - half); j <= Math.min(points.length - 1, i + half); j++) {
+      const p = points[j]!;
+      sumX += p.x;
+      sumY += p.y;
+      sumS += p.scale || 1;
+      cnt++;
+    }
+    const avgX = sumX / Math.max(1, cnt);
+    const avgY = sumY / Math.max(1, cnt);
+    const avgS = sumS / Math.max(1, cnt);
+    const pt = points[i]!;
+
+    trackPts.push({ timeUs: pt.timeUs, x: avgX, y: avgY, scale: avgS });
+
+    const globalUs = srcClip.timelineStartUs + pt.timeUs;
+    const targetRelUs = globalUs - targetClip.timelineStartUs;
+    if (targetRelUs < -50_000 || targetRelUs > targetClip.durationUs + 50_000) continue;
+    const clampedRelUs = Math.max(0, Math.min(targetClip.durationUs, Math.round(targetRelUs)));
+
+    // Convert normalized [0..1] center to T-CapCut canvas [-1..1] coordinates
+    const canvasX = Math.max(-1.2, Math.min(1.2, (avgX - 0.5) * 2 + offsetX));
+    const canvasY = Math.max(-1.2, Math.min(1.2, (avgY - 0.5) * 2 + offsetY));
+
+    xKfs.push({ id: `mt_x_${i}`, timeUs: clampedRelUs, value: Math.round(canvasX * 1000) / 1000, easing: [0, 0, 1, 1] });
+    yKfs.push({ id: `mt_y_${i}`, timeUs: clampedRelUs, value: Math.round(canvasY * 1000) / 1000, easing: [0, 0, 1, 1] });
+    if (followScale) {
+      const sValX = Math.round(baseSx * avgS * 1000) / 1000;
+      const sValY = Math.round(baseSy * avgS * 1000) / 1000;
+      sxKfs.push({ id: `mt_sx_${i}`, timeUs: clampedRelUs, value: sValX, easing: [0, 0, 1, 1] });
+      syKfs.push({ id: `mt_sy_${i}`, timeUs: clampedRelUs, value: sValY, easing: [0, 0, 1, 1] });
+    }
+  }
+
+  srcClip.motionTrackPoints = trackPts;
+  if (xKfs.length > 0) {
+    targetClip.transform.x = xKfs[0]!.value;
+    targetClip.transform.y = yKfs[0]!.value;
+    targetClip.keyframes.x = xKfs;
+    targetClip.keyframes.y = yKfs;
+  }
+  if (followScale && sxKfs.length > 0) {
+    targetClip.keyframes.scaleX = sxKfs;
+    targetClip.keyframes.scaleY = syKfs;
+  }
+  if (targetClip.text) targetClip.text.pinToClipId = sourceClipId;
+  if (targetClip.sticker) targetClip.sticker.pinToClipId = sourceClipId;
+  next.updatedAt = Date.now();
+  return { project: next, keyframeCount: xKfs.length };
 }
 
 /**

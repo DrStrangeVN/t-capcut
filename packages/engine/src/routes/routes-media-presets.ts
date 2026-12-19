@@ -16,7 +16,7 @@ import {
 import { getAiCapabilities, listSystemFonts, smartRemixAudio } from '../ai.js';
 import { downloadRemoteAudioAsset, importLocalAudioFolder, searchRoyaltyFreeAudio } from '../audio-library.js';
 import { importCapCutTemplateFromUrl, scanAndSyncLocalCapCutVault } from '../capcut-sync.js';
-import { createDemoMediaSample, extractWaveformPeaks, generateProxy, generateThumbnailStrip, probeMedia } from '../media.js';
+import { createDemoMediaSample, extractWaveformPeaks, generateProxy, generateThumbnailStrip, probeMedia, shouldAutoGenerateProxy } from '../media.js';
 import {
   corsHeadersFor,
   readJsonBody,
@@ -130,7 +130,22 @@ export async function handleMediaPresetsRoutes(
     ]);
     asset.thumbnailStripPath = stripPath;
     asset.waveformPath = waveformPath;
-    ctx.registeredAssets.set(asset.id, asset);
+    if (shouldAutoGenerateProxy(asset)) {
+      asset.proxyStatus = 'generating';
+      ctx.registeredAssets.set(asset.id, asset);
+      void generateProxy(asset, ctx.cacheDir)
+        .then((proxyPath) => {
+          asset.proxyPath = proxyPath;
+          asset.proxyStatus = 'ready';
+          ctx.registeredAssets.set(asset.id, asset);
+          ctx.broadcastStudioEvent('proxy-ready', { assetId: asset.id, proxyPath, name: asset.name });
+        })
+        .catch(() => {
+          asset.proxyStatus = 'failed';
+        });
+    } else {
+      ctx.registeredAssets.set(asset.id, asset);
+    }
     sendJson(req, res, 200, { asset });
     return true;
   }
@@ -148,8 +163,23 @@ export async function handleMediaPresetsRoutes(
     if (body.generateProxy && asset.kind === 'video') {
       asset.proxyPath = await generateProxy(asset, ctx.cacheDir);
       asset.proxyStatus = 'ready';
+      ctx.registeredAssets.set(asset.id, asset);
+    } else if (body.autoProxy !== false && shouldAutoGenerateProxy(asset)) {
+      asset.proxyStatus = 'generating';
+      ctx.registeredAssets.set(asset.id, asset);
+      void generateProxy(asset, ctx.cacheDir)
+        .then((proxyPath) => {
+          asset.proxyPath = proxyPath;
+          asset.proxyStatus = 'ready';
+          ctx.registeredAssets.set(asset.id, asset);
+          ctx.broadcastStudioEvent('proxy-ready', { assetId: asset.id, proxyPath, name: asset.name });
+        })
+        .catch(() => {
+          asset.proxyStatus = 'failed';
+        });
+    } else {
+      ctx.registeredAssets.set(asset.id, asset);
     }
-    ctx.registeredAssets.set(asset.id, asset);
     sendJson(req, res, 200, { asset });
     return true;
   }

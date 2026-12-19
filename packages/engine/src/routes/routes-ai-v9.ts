@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { US_PER_SEC, type AspectRatioPreset, type MediaAsset } from '@t-capcut/schema';
 import {
+  applyMotionTrackToClip,
   detectBeats,
   detectScenes,
   detectSilence,
@@ -13,6 +14,7 @@ import {
   runAppleVisionFaceTrack,
   runAppleVisionMatting,
   runAppleVisionObjectMatting,
+  runAppleVisionObjectTrack,
   separateAudioStems,
   stabilizeVideoFfmpeg,
   transcribeMedia,
@@ -20,11 +22,15 @@ import {
   type WhisperModelVariant,
 } from '../ai.js';
 import { generateAiBrollMedia, probeAiMediaProviders, type AiMediaProvider } from '../ai-media-bridge.js';
+import { applyProAudioEnhancement } from '../audio-ducking.js';
 import { parseBatchCsvToItems, runBatchVideoFactory, type BatchFactoryItemSpec } from '../batch-factory.js';
 import { applyChatCutPlan, buildChatCutPlan, type ChatCutLlmConfig } from '../chatcut.js';
+import { generateAbHookVariants } from '../hook-factory.js';
 import { extractWaveformPeaks, generateThumbnailStrip, probeMedia } from '../media.js';
 import { auditTimelineRetention } from '../retention-audit.js';
 import { buildScriptToVideoProject } from '../script-director.js';
+import { applyParametricSmartTemplate, type SmartTemplateRecipeId } from '../smart-templates.js';
+import { applyTranscriptEdits, buildProjectTranscript } from '../transcript-edit.js';
 import { NEURAL_TTS_VOICES, detectLocalTtsCapabilities, generateNeuralTtsVoiceover, type TtsProvider } from '../tts.js';
 import { analyzeLongVideoForViralClips, generateViralShortsBatch, type ViralClipCandidate } from '../viral-clipper.js';
 import { readJsonBody, sendJson, type ServerRouteContext } from './http-utils.js';
@@ -455,6 +461,254 @@ export async function handleAiV9Routes(
       ...result,
       ...(savedProject ? { project: savedProject, history: ctx.db.getHistory(savedProject.id) } : {}),
     });
+    return true;
+  }
+
+  // 4. Mũi 1 — Transcript-Driven Video Editing (Descript-style)
+  if (pathname === '/api/ai/transcript-build' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const project = ctx.db.getProject(body.projectId);
+    if (!project) {
+      sendJson(req, res, 404, { error: 'Project not found' });
+      return true;
+    }
+    const caps = getAiCapabilities(ctx.projectRoot, ctx.modelsDir);
+    const doc = await buildProjectTranscript(project, ctx.tempDir, ctx.modelsDir, caps.visionBinaryPath, {
+      language: typeof body.language === 'string' ? body.language : 'vi',
+      minSilenceSec: typeof body.minSilenceSec === 'number' ? body.minSilenceSec : 0.35,
+      autoTranscribe: body.autoTranscribe !== false,
+    });
+    sendJson(req, res, 200, { ok: true, transcript: doc });
+    return true;
+  }
+
+  if (pathname === '/api/ai/transcript-apply' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const project = ctx.db.getProject(body.projectId);
+    if (!project) {
+      sendJson(req, res, 404, { error: 'Project not found' });
+      return true;
+    }
+    const caps = getAiCapabilities(ctx.projectRoot, ctx.modelsDir);
+    const doc =
+      body.transcript && Array.isArray(body.transcript.words)
+        ? body.transcript
+        : await buildProjectTranscript(project, ctx.tempDir, ctx.modelsDir, caps.visionBinaryPath, {
+            language: typeof body.language === 'string' ? body.language : 'vi',
+            minSilenceSec: typeof body.minSilenceSec === 'number' ? body.minSilenceSec : 0.35,
+            autoTranscribe: false,
+          });
+    const edited = applyTranscriptEdits(project, doc, {
+      deleteWordIds: Array.isArray(body.deleteWordIds) ? body.deleteWordIds : undefined,
+      customRanges: Array.isArray(body.customRanges) ? body.customRanges : undefined,
+      removeFillers: Boolean(body.removeFillers),
+      removeSilences: Boolean(body.removeSilences),
+      crossfadeMs: typeof body.crossfadeMs === 'number' ? body.crossfadeMs : 15,
+    });
+    const saved = ctx.db.applyProjectSnapshot(project.id, `Transcript Edit (-${edited.savedDurationSec}s)`, edited.project);
+    ctx.broadcastStudioEvent('project-updated', { projectId: saved.id, label: 'Transcript Edit', source: 'studio', project: saved });
+    sendJson(req, res, 200, {
+      ok: true,
+      cutCount: edited.cutCount,
+      savedDurationSec: edited.savedDurationSec,
+      crossfadeMs: edited.crossfadeMs,
+      removedSpans: edited.removedSpans,
+      project: saved,
+      history: ctx.db.getHistory(saved.id),
+    });
+    return true;
+  }
+
+  // 5. Mũi 2 — Apple Vision Motion Tracker (VNTrackObjectRequest)
+  if (pathname === '/api/ai/motion-track' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const project = ctx.db.getProject(body.projectId);
+    if (!project) {
+      sendJson(req, res, 404, { error: 'Project not found' });
+      return true;
+    }
+    const srcClip = project.clips[body.sourceClipId];
+    const targetClip = project.clips[body.targetClipId];
+    if (!srcClip || !srcClip.assetId || !targetClip) {
+      sendJson(req, res, 404, { error: 'Valid sourceClipId (video) and targetClipId are required' });
+      return true;
+    }
+    const asset = project.assets[srcClip.assetId];
+    if (!asset || asset.kind !== 'video') {
+      sendJson(req, res, 400, { error: 'Source clip asset must be a video' });
+      return true;
+    }
+    const caps = getAiCapabilities(ctx.projectRoot, ctx.modelsDir);
+    if (!caps.visionBinaryPath) {
+      sendJson(req, res, 503, { error: 'Apple Vision native binary not compiled' });
+      return true;
+    }
+    const track = await runAppleVisionObjectTrack(
+      asset,
+      ctx.cacheDir,
+      caps.visionBinaryPath,
+      { x: body.x, y: body.y, width: body.width ?? 0, height: body.height ?? 0 },
+      {
+        startSec: srcClip.sourceStartUs / US_PER_SEC,
+        endSec: (srcClip.sourceStartUs + srcClip.sourceDurationUs) / US_PER_SEC,
+        fps: typeof body.fps === 'number' ? body.fps : 15,
+      }
+    );
+    const applied = applyMotionTrackToClip(project, srcClip.id, targetClip.id, track.points, {
+      offsetX: typeof body.offsetX === 'number' ? body.offsetX : 0,
+      offsetY: typeof body.offsetY === 'number' ? body.offsetY : 0,
+      followScale: Boolean(body.followScale),
+    });
+    const saved = ctx.db.applyProjectSnapshot(project.id, `Vision Motion Track (${applied.keyframeCount} kfs)`, applied.project);
+    ctx.broadcastStudioEvent('project-updated', { projectId: saved.id, label: 'Vision Motion Track', source: 'studio', project: saved });
+    sendJson(req, res, 200, {
+      ok: true,
+      autoFaceLocked: track.autoFaceLocked,
+      trackedPoints: track.points.length,
+      keyframesWritten: applied.keyframeCount,
+      project: saved,
+      history: ctx.db.getHistory(saved.id),
+    });
+    return true;
+  }
+
+  // 6. Mũi 2 — Studio Voice Isolation + Auto-Ducking + True-Peak Loudnorm
+  if (pathname === '/api/ai/enhance-audio-pro' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const project = ctx.db.getProject(body.projectId);
+    if (!project) {
+      sendJson(req, res, 404, { error: 'Project not found' });
+      return true;
+    }
+    const enhanced = await applyProAudioEnhancement(project, {
+      voiceIsolation: body.voiceIsolation !== false,
+      voiceIsolationStrength: typeof body.voiceIsolationStrength === 'number' ? body.voiceIsolationStrength : 0.85,
+      autoDucking: body.autoDucking !== false,
+      duckAmountDb: typeof body.duckAmountDb === 'number' ? body.duckAmountDb : -12,
+      loudnessTargetLufs: typeof body.loudnessTargetLufs === 'number' ? body.loudnessTargetLufs : -14,
+      clipIds: Array.isArray(body.clipIds) ? body.clipIds : undefined,
+    });
+    const saved = ctx.db.applyProjectSnapshot(project.id, 'Studio Audio Pro (Voice Isolation + Ducking)', enhanced.project);
+    ctx.broadcastStudioEvent('project-updated', { projectId: saved.id, label: 'Studio Audio Pro', source: 'studio', project: saved });
+    sendJson(req, res, 200, {
+      ok: true,
+      voiceClipsEnhanced: enhanced.voiceClipsEnhanced,
+      musicClipsDucked: enhanced.musicClipsDucked,
+      speechIntervalsCount: enhanced.speechIntervalsCount,
+      loudnessTargetLufs: enhanced.loudnessTargetLufs,
+      project: saved,
+      history: ctx.db.getHistory(saved.id),
+    });
+    return true;
+  }
+
+  // 7. Mũi 4 — Parametric Smart Template (Face-Safe + BPM Sync)
+  if (pathname === '/api/ai/smart-template' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const project = ctx.db.getProject(body.projectId);
+    if (!project) {
+      sendJson(req, res, 404, { error: 'Project not found' });
+      return true;
+    }
+    const caps = getAiCapabilities(ctx.projectRoot, ctx.modelsDir);
+    const smart = await applyParametricSmartTemplate(project, {
+      recipe: (body.recipe as SmartTemplateRecipeId) ?? 'tiktok-viral',
+      filePaths: Array.isArray(body.filePaths) ? body.filePaths : undefined,
+      assetIds: Array.isArray(body.assetIds) ? body.assetIds : undefined,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      hookText: typeof body.hookText === 'string' ? body.hookText : undefined,
+      aspectRatio: body.aspectRatio as AspectRatioPreset | undefined,
+      targetDurationSec: typeof body.targetDurationSec === 'number' ? body.targetDurationSec : undefined,
+      musicPresetId: typeof body.musicPresetId === 'string' ? body.musicPresetId : undefined,
+      enableVoiceIsolation: body.enableVoiceIsolation !== false,
+      cacheDir: ctx.cacheDir,
+      presetsAssetsDir: ctx.presetsAssetsDir,
+      visionBinPath: caps.visionBinaryPath,
+    });
+    const saved = ctx.db.applyProjectSnapshot(project.id, `Smart Template (${smart.recipe})`, smart.project);
+    ctx.broadcastStudioEvent('project-updated', { projectId: saved.id, label: `Smart Template (${smart.recipe})`, source: 'studio', project: saved });
+    sendJson(req, res, 200, {
+      ok: true,
+      recipe: smart.recipe,
+      clipsCreated: smart.clipsCreated,
+      bpmUsed: smart.bpmUsed,
+      faceSafeCaptionY: smart.faceSafeCaptionY,
+      faceDetectionsUsed: smart.faceDetectionsUsed,
+      lutApplied: smart.lutApplied,
+      musicApplied: smart.musicApplied,
+      project: saved,
+      history: ctx.db.getHistory(saved.id),
+    });
+    return true;
+  }
+
+  // 8. Mũi 4 — A/B/C Viral Hook Variants Generator
+  if (pathname === '/api/ai/ab-hooks' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const project = ctx.db.getProject(body.projectId);
+    if (!project) {
+      sendJson(req, res, 404, { error: 'Project not found' });
+      return true;
+    }
+    const caps = getAiCapabilities(ctx.projectRoot, ctx.modelsDir);
+    const result = await generateAbHookVariants(ctx.db, project, {
+      topic: typeof body.topic === 'string' ? body.topic : undefined,
+      hookA: typeof body.hookA === 'string' ? body.hookA : undefined,
+      hookB: typeof body.hookB === 'string' ? body.hookB : undefined,
+      hookC: typeof body.hookC === 'string' ? body.hookC : undefined,
+      renderVariants: Boolean(body.renderVariants),
+      exportsDir: ctx.exportsDir,
+      tempDir: ctx.tempDir,
+      lutsDir: ctx.lutsDir,
+      presetsAssetsDir: ctx.presetsAssetsDir,
+      modelsDir: ctx.modelsDir,
+      visionBinaryPath: caps.visionBinaryPath,
+    });
+    sendJson(req, res, 200, { ok: true, ...result });
+    return true;
+  }
+
+  // 9. Mũi 4 — Autonomous Watch-Folder Pipeline
+  if (pathname === '/api/ai/watch-folder' && req.method === 'GET') {
+    sendJson(req, res, 200, { ok: true, ...ctx.watchFolders.getStatus() });
+    return true;
+  }
+  if (pathname === '/api/ai/watch-folder' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const action = String(body.action ?? 'status');
+    if (action === 'add') {
+      if (!body.folderPath?.trim()) {
+        sendJson(req, res, 400, { error: 'folderPath is required' });
+        return true;
+      }
+      const rule = ctx.watchFolders.addRule({
+        name: body.name,
+        folderPath: body.folderPath.trim(),
+        recipe: (body.recipe as SmartTemplateRecipeId) ?? 'tiktok-viral',
+        aspectRatio: (body.aspectRatio as AspectRatioPreset) ?? '9:16',
+        enableVoiceIsolation: body.enableVoiceIsolation !== false,
+        generateAbHooks: Boolean(body.generateAbHooks),
+        autoRender: Boolean(body.autoRender),
+      });
+      sendJson(req, res, 200, { ok: true, rule, ...ctx.watchFolders.getStatus() });
+      return true;
+    }
+    if (action === 'remove') {
+      const removed = ctx.watchFolders.removeRule(String(body.ruleId ?? ''));
+      sendJson(req, res, 200, { ok: true, removed, ...ctx.watchFolders.getStatus() });
+      return true;
+    }
+    if (action === 'start' || action === 'stop') {
+      const rule = ctx.watchFolders.toggleRule(String(body.ruleId ?? ''), action === 'start');
+      sendJson(req, res, 200, { ok: true, rule, ...ctx.watchFolders.getStatus() });
+      return true;
+    }
+    if (action === 'process_now') {
+      const records = await ctx.watchFolders.processNow(typeof body.ruleId === 'string' ? body.ruleId : undefined);
+      sendJson(req, res, 200, { ok: true, processedCount: records.length, records, ...ctx.watchFolders.getStatus() });
+      return true;
+    }
+    sendJson(req, res, 200, { ok: true, ...ctx.watchFolders.getStatus() });
     return true;
   }
 

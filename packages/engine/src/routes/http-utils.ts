@@ -5,6 +5,7 @@ import type { MediaAsset, Project } from '@t-capcut/schema';
 import type { ProjectDatabase } from '../db.js';
 import type { ExportProgressEvent, ExportResult, WysiwygPipeSession } from '../exporter.js';
 import type { HeadlessRenderRequestOptions } from '../mcp/types.js';
+import type { WatchFolderManager } from '../watch-folder.js';
 
 export const MIME_MAP: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -139,4 +140,5 @@ export interface ServerRouteContext {
   resolveAssetVariantPath: (assetId: string, variant: string) => string | null;
   isAllowedStreamPath: (candidatePath: string) => boolean;
   renderProjectHeadless: (project: Project, options: HeadlessRenderRequestOptions) => Promise<ExportResult>;
+  watchFolders: WatchFolderManager;
 }
