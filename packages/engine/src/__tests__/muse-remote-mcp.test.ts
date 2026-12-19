@@ -196,10 +196,11 @@ describe('T-CapCut Muse Remote MCP Standard', () => {
         method: 'POST',
         path: '/muse/mcp',
         headers: { Authorization: `Bearer ${initialToken}` },
-        body: { jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+        body: { jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
       });
       assert.equal(initRes.status, 200);
       assert.equal(initRes.headers['cache-control'], 'no-store');
+      assert.equal(initRes.json<{ result: { protocolVersion: string } }>().result.protocolVersion, '2025-06-18');
       const sessionId = String(initRes.headers['mcp-session-id'] ?? '');
       assert.ok(sessionId.length > 8, 'Expected Mcp-Session-Id header on initialize');
 
@@ -230,17 +231,39 @@ describe('T-CapCut Muse Remote MCP Standard', () => {
       assert.equal(listReadOnly.status, 200);
       const readOnlyNames = (listReadOnly.json<{ result: { tools: Array<{ name: string }> } }>().result.tools).map((t) => t.name);
       assert.ok(readOnlyNames.includes('tcapcut_list_projects'));
+      assert.ok(readOnlyNames.includes('tcapcut_search_presets'), 'tcapcut_search_presets must NOT be misclassified as full due to "reset" substring');
+      assert.ok(readOnlyNames.includes('tcapcut_get_job_status'));
+      assert.equal(readOnlyNames.includes('tcapcut_analyze_media_ai'), false, 'mutating AI analysis tool must require safe_control');
       assert.equal(readOnlyNames.includes('tcapcut_create_project'), false);
       assert.equal(readOnlyNames.includes('tcapcut_delete_clip'), false);
 
-      // Allowed read_only call
+      // Allowed read_only calls: list_projects + search_presets + get_job_status
       const callReadOk = await rawRequest(port, {
         method: 'POST',
         path: '/muse/mcp',
         headers: { Authorization: `Bearer ${initialToken}` },
-        body: { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'tcapcut_list_projects', arguments: {} } },
+        body: { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'tcapcut_search_presets', arguments: { catalog: 'luts', limit: 5 } } },
       });
       assert.equal(callReadOk.status, 200);
+
+      // Dual-mode mutating arguments must be blocked under read_only
+      const callAuditMutateDenied = await rawRequest(port, {
+        method: 'POST',
+        path: '/muse/mcp',
+        headers: { Authorization: `Bearer ${initialToken}` },
+        body: { jsonrpc: '2.0', id: 211, method: 'tools/call', params: { name: 'tcapcut_audit_timeline', arguments: { projectId: 'proj_default', autoFix: true } } },
+      });
+      assert.equal(callAuditMutateDenied.status, 403);
+      assert.equal(callAuditMutateDenied.json<{ error: { code: number } }>().error.code, -32003);
+
+      const callSubDiskWriteDenied = await rawRequest(port, {
+        method: 'POST',
+        path: '/muse/mcp',
+        headers: { Authorization: `Bearer ${initialToken}` },
+        body: { jsonrpc: '2.0', id: 212, method: 'tools/call', params: { name: 'tcapcut_export_subtitles', arguments: { projectId: 'proj_default', outputPath: '/tmp/out.srt' } } },
+      });
+      assert.equal(callSubDiskWriteDenied.status, 403);
+      assert.equal(callSubDiskWriteDenied.json<{ error: { code: number } }>().error.code, -32003);
 
       // Blocked safe_control call under read_only -> 403 -32003
       const callWriteDenied = await rawRequest(port, {

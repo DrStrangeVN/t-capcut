@@ -7,7 +7,7 @@ import { ProjectDatabase } from '@t-capcut/engine';
 import { MCP_TOOLS, TCapCutMcpHandler } from '../index.js';
 
 describe('@t-capcut/mcp', () => {
-  it('handles MCP v9.0 initialize, 42 tools/list, CapCut Vault search, resources, prompts, legacy aliases, and v9.0 super-workflow tools', async () => {
+  it('handles MCP v9.0 initialize, 44 tools/list, CapCut Vault search, async job status, resources, prompts, legacy aliases, and v9.0 super-workflow tools', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-mcp-'));
     const db = new ProjectDatabase(path.join(tmpDir, 'tcapcut.sqlite'));
     db.createProject('p_mcp', 'MCP Demo');
@@ -23,7 +23,17 @@ describe('@t-capcut/mcp', () => {
       const listed = (await handler.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as {
         tools: typeof MCP_TOOLS;
       };
-      assert.equal(listed.tools.length, 42);
+      assert.equal(listed.tools.length, 44);
+
+      // Async MCP job status list
+      const jobsRes = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: { name: 'tcapcut_get_job_status', arguments: {} },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!jobsRes.isError);
+      assert.ok(Array.isArray((JSON.parse(jobsRes.content[0].text) as { jobs: unknown[] }).jobs));
 
       // v8.0 CapCut Vault preset discovery via MCP (fonts & cloned 3D LUTs)
       const ccFonts = (await handler.handleRpc({

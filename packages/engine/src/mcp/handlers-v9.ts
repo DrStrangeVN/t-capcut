@@ -21,6 +21,52 @@ export async function handleV9McpTool(
   args: Record<string, unknown>,
   client: string
 ): Promise<{ handled: boolean; result?: unknown }> {
+  // 0. Async MCP Job Status & Cancel (prevents remote Tailscale/Muse timeouts on long tasks)
+  if (name === 'tcapcut_get_job_status') {
+    const jobId = typeof args.jobId === 'string' ? args.jobId.trim() : '';
+    if (jobId) {
+      const job = ctx.asyncJobs.get(jobId);
+      if (!job) throw new Error(`Async job "${jobId}" not found.`);
+      return { handled: true, result: { ok: true, job } };
+    }
+    const limit = typeof args.limit === 'number' ? args.limit : 20;
+    return { handled: true, result: { ok: true, jobs: ctx.asyncJobs.list(limit) } };
+  }
+
+  if (name === 'tcapcut_cancel_job') {
+    const jobId = String(args.jobId ?? '').trim();
+    if (!jobId) throw new Error('jobId is required.');
+    const job = ctx.asyncJobs.cancel(jobId);
+    if (!job) throw new Error(`Async job "${jobId}" not found.`);
+    return { handled: true, result: { ok: true, job } };
+  }
+
+  if (
+    args.async === true &&
+    (name === 'tcapcut_render_project' ||
+      name === 'tcapcut_viral_clipper' ||
+      name === 'tcapcut_batch_factory' ||
+      name === 'tcapcut_generate_ai_media')
+  ) {
+    const syncArgs = { ...args, async: false };
+    const snap = ctx.asyncJobs.start(name, client, async ({ updateProgress }) => {
+      updateProgress(10, `Running ${name}...`);
+      const out = await handleV9McpTool(ctx, name, syncArgs, client);
+      return out.result;
+    });
+    return {
+      handled: true,
+      result: {
+        ok: true,
+        async: true,
+        jobId: snap.jobId,
+        status: snap.status,
+        pollTool: 'tcapcut_get_job_status',
+        job: snap,
+      },
+    };
+  }
+
   // 1. Unified Preview <-> Export <-> Headless MCP Render
   if (name === 'tcapcut_render_project') {
     const project = ctx.requireProject(args.projectId);

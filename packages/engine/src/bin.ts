@@ -8,7 +8,7 @@ const projectRoot = path.resolve(__dirname, '..', '..', '..');
 const dataDir = process.env.TCAPCUT_DATA_DIR || path.join(projectRoot, '.tcapcut-data');
 const studioDistDir = process.env.TCAPCUT_STUDIO_DIST || path.join(projectRoot, 'apps', 'studio', 'dist');
 const presetsAssetsDir = process.env.TCAPCUT_PRESETS_ASSETS || path.join(projectRoot, 'packages', 'presets', 'assets');
-const port = resolveTCapCutMcpPort(process.env);
+const port = process.env.TCAPCUT_EPHEMERAL_PORT === '1' ? 0 : resolveTCapCutMcpPort(process.env);
 
 const server = new TCapCutEngineServer({ projectRoot, dataDir, studioDistDir, presetsAssetsDir });
 const info = await server.start(port);

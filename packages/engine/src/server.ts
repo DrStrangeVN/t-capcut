@@ -260,6 +260,7 @@ export class TCapCutEngineServer {
   }
 
   writeRuntimeDiscoveryFile(port: number): void {
+    if (process.env.TCAPCUT_SKIP_RUNTIME_FILE === '1') return;
     const payload = JSON.stringify(
       {
         version: '9.0.0',
@@ -282,6 +283,7 @@ export class TCapCutEngineServer {
   }
 
   removeRuntimeDiscoveryFile(): void {
+    if (process.env.TCAPCUT_SKIP_RUNTIME_FILE === '1') return;
     for (const f of [path.join(this.paths.dataDir, 'runtime.json'), path.join(os.homedir(), '.tcapcut-runtime.json')]) {
       try {
         if (fs.existsSync(f)) {
@@ -749,6 +751,11 @@ export class TCapCutEngineServer {
         const result = await this.mcpCore.handleRpc(rpcReq, clientLabel);
         createdSessionId = crypto.randomUUID();
         this.museSessions.add(createdSessionId);
+        while (this.museSessions.size > 256) {
+          const oldest = this.museSessions.values().next().value;
+          if (!oldest) break;
+          this.museSessions.delete(oldest);
+        }
         return { status: 200, payload: { jsonrpc: '2.0', id: rpcReq.id ?? null, result } };
       }
 
@@ -761,7 +768,11 @@ export class TCapCutEngineServer {
         const rawName = String(rpcReq.params?.name ?? '');
         const resolvedName = LEGACY_TOOL_ALIASES[rawName] ?? rawName;
         const toolDef = MCP_TOOLS_V2.find((t) => t.name === resolvedName) ?? { name: resolvedName };
-        const requiredTier = classifyTCapCutToolTier(toolDef);
+        const toolArgs =
+          rpcReq.params?.arguments && typeof rpcReq.params.arguments === 'object'
+            ? (rpcReq.params.arguments as Record<string, unknown>)
+            : undefined;
+        const requiredTier = classifyTCapCutToolTier(toolDef, toolArgs);
         if (!tierAllows(cfg.permission, requiredTier)) {
           return {
             status: 403,

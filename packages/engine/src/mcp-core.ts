@@ -22,6 +22,7 @@ import { getAiCapabilities } from './ai.js';
 import { findHeadlessBrowserBinary } from './headless-render.js';
 import { extractWaveformPeaks, generateThumbnailStrip, probeMedia } from './media.js';
 import { detectLocalTtsCapabilities } from './tts.js';
+import { McpAsyncJobManager, type McpAsyncJobSnapshot } from './mcp/async-jobs.js';
 import { handleAiMcpTool } from './mcp/handlers-ai.js';
 import { handleEditingMcpTool } from './mcp/handlers-editing.js';
 import { handleProjectMcpTool } from './mcp/handlers-project.js';
@@ -49,7 +50,9 @@ export {
   MCP_PROTOCOL_VERSIONS,
   MCP_RESOURCES,
   MCP_TOOLS_V2,
+  McpAsyncJobManager,
   type HeadlessRenderRequestOptions,
+  type McpAsyncJobSnapshot,
   type McpCallLogEntry,
   type McpCoreOptions,
   type McpJsonRpcRequest,
@@ -60,6 +63,7 @@ export {
 export class TCapCutMcpCore {
   opts: McpCoreOptions;
   logs: McpCallLogEntry[] = [];
+  asyncJobs = new McpAsyncJobManager();
   cacheDir: string;
   mediaDir: string;
   exportsDir: string;
@@ -126,6 +130,7 @@ export class TCapCutMcpCore {
       requireProject: (id) => this.requireProject(id),
       commitProject: (pid, label, next, client) => this.commitProject(pid, label, next, client),
       registerMediaFile: (fp, prefix, name) => this.registerMediaFile(fp, prefix, name),
+      asyncJobs: this.asyncJobs,
     };
   }
 
@@ -134,7 +139,7 @@ export class TCapCutMcpCore {
     const method = req.method;
     if (method === 'initialize') {
       const requested = typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : '2025-03-26';
-      const protocolVersion = MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : '2024-11-05';
+      const protocolVersion = MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : '2025-03-26';
       this.pushLog({
         id: `mcp_${Date.now()}`,
         timestamp: Date.now(),

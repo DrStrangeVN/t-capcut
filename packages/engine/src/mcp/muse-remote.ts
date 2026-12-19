@@ -320,14 +320,40 @@ const READ_SUFFIXES = [
   '_overview',
 ];
 
-export function classifyTCapCutToolTier(tool: Pick<McpToolDefinition, 'name' | 'annotations'>): MusePermissionTier {
+function hasMarkerToken(lowerToolName: string, marker: string): boolean {
+  const normalized = lowerToolName.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!normalized || !marker) return false;
+  if (normalized === marker) return true;
+  return (
+    normalized.startsWith(`${marker}_`) ||
+    normalized.endsWith(`_${marker}`) ||
+    normalized.includes(`_${marker}_`)
+  );
+}
+
+export function classifyTCapCutToolTier(
+  tool: Pick<McpToolDefinition, 'name' | 'annotations'>,
+  args?: Record<string, unknown>
+): MusePermissionTier {
   const lower = tool.name.trim().toLowerCase();
   const stripped = lower.startsWith('tcapcut_') ? lower.slice('tcapcut_'.length) : lower;
 
   if (tool.annotations?.destructiveHint === true) return 'full';
-  if (FULL_MARKERS.some((m) => lower.includes(m))) return 'full';
+  if (FULL_MARKERS.some((m) => hasMarkerToken(lower, m) || hasMarkerToken(stripped, m))) {
+    return 'full';
+  }
+
+  // Dual-mode tools that mutate state or write arbitrary paths when specific args are supplied
+  if (lower === 'tcapcut_audit_timeline' && args?.autoFix === true) {
+    return 'safe_control';
+  }
+  if (lower === 'tcapcut_export_subtitles' && typeof args?.outputPath === 'string' && args.outputPath.trim().length > 0) {
+    return 'safe_control';
+  }
 
   if (tool.annotations?.readOnlyHint === true) return 'read_only';
+  if (tool.annotations?.readOnlyHint === false) return 'safe_control';
+
   if (READ_PREFIXES.some((p) => stripped.startsWith(p) || stripped === p || lower.startsWith(p) || lower === p)) {
     return 'read_only';
   }

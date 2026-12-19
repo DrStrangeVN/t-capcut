@@ -4,6 +4,7 @@ dist
 *.tsbuildinfo
 .tcapcut-data
 native/bin
+native/tcapcut-engine-rs/target
 apps/macos-shell/build
 *.sqlite-shm
 *.sqlite-wal

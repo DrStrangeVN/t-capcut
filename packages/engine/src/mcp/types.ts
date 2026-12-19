@@ -1,6 +1,7 @@
 import type { MediaAsset, Project } from '@t-capcut/schema';
 import type { ProjectDatabase } from '../db.js';
 import type { ExportResult } from '../exporter.js';
+import type { McpAsyncJobManager } from './async-jobs.js';
 
 export interface McpJsonRpcRequest {
   jsonrpc: '2.0';
@@ -71,4 +72,5 @@ export interface McpToolContext {
   requireProject: (projectId: unknown) => Project;
   commitProject: (projectId: string, label: string, next: Project, client: string) => Project;
   registerMediaFile: (filePath: string, assetIdPrefix: string, displayName?: string) => Promise<MediaAsset>;
+  asyncJobs: McpAsyncJobManager;
 }

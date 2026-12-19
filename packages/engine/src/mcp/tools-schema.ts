@@ -15,7 +15,7 @@ import {
 } from '@t-capcut/presets';
 import type { McpToolDefinition } from './types.js';
 
-export const MCP_PROTOCOL_VERSIONS: string[] = ['2025-03-26', '2024-11-05'];
+export const MCP_PROTOCOL_VERSIONS: string[] = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 export const MCP_TOOLS_V2: McpToolDefinition[] = [
   {
@@ -653,6 +653,7 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
         burnSubtitles: { type: 'boolean' },
         loudnorm: { type: 'boolean' },
         outputPath: { type: 'string' },
+        async: { type: 'boolean', description: 'Run in background and return jobId immediately (recommended for remote Muse MCP); poll via tcapcut_get_job_status' },
       },
       required: ['projectId'],
     },
@@ -679,6 +680,7 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
         brandKitId: { type: 'string' },
         autoExport: { type: 'boolean', description: 'Batch export every generated Short to MP4 (default: false)' },
         llmConfig: { type: 'object', description: 'Optional BYOK LLM config {provider, apiKey, model, endpoint} for Virality Hook scoring' },
+        async: { type: 'boolean', description: 'Run in background and return jobId immediately (recommended for remote Muse MCP); poll via tcapcut_get_job_status' },
       },
     },
     annotations: { title: 'Long-to-Shorts Viral Clipper', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -692,6 +694,7 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
         csvText: { type: 'string', description: 'CSV rows with header (projectName,script,templateId,aspectRatio,ttsProvider,voice,brandKitId,autoExport)' },
         items: { type: 'array', items: { type: 'object' }, description: 'JSON array of BatchFactoryItemSpec objects' },
         defaults: { type: 'object', description: 'Shared defaults (brandKitId, ttsProvider, voiceName, captionPresetId, musicId, lutId, autoAuditFix, autoExport)' },
+        async: { type: 'boolean', description: 'Run in background and return jobId immediately (recommended for remote Muse MCP); poll via tcapcut_get_job_status' },
       },
     },
     annotations: { title: 'Batch Video Factory (CSV/JSON)', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -716,6 +719,7 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
         endpoint: { type: 'string' },
         model: { type: 'string' },
         comfyWorkflowJson: { type: 'object' },
+        async: { type: 'boolean', description: 'Run in background and return jobId immediately; poll via tcapcut_get_job_status' },
       },
       required: ['provider', 'mediaType', 'prompt'],
     },
@@ -733,6 +737,30 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
       },
     },
     annotations: { title: 'Import CapCut Draft (Full Fidelity)', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: 'tcapcut_get_job_status',
+    description: 'Check status, progress, and output of a background async MCP job (render, viral clipper, batch factory, AI media), or list recent async jobs if jobId is omitted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        jobId: { type: 'string', description: 'Optional async jobId returned when calling a long-running tool with async=true' },
+        limit: { type: 'number', description: 'Max recent jobs to return when jobId is omitted (default 20)' },
+      },
+    },
+    annotations: { title: 'Get Async MCP Job Status', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_cancel_job',
+    description: 'Cancel a running background async MCP job by jobId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        jobId: { type: 'string', description: 'Async jobId to cancel' },
+      },
+      required: ['jobId'],
+    },
+    annotations: { title: 'Cancel Async MCP Job', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 
