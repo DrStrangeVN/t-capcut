@@ -18,6 +18,7 @@ import {
   type Clip,
   type ColorGradeState,
   type CustomTemplateRecord,
+  type FavoriteCategory,
   type KeyframePoint,
   type MediaAsset,
   type Microseconds,
@@ -27,6 +28,7 @@ import {
   type TrackType,
 } from '@t-capcut/schema';
 import { assetMediaUrl, engineApi, type ChatCutLlmConfig, type EngineHealth, type HistoryItem } from '../engine/api';
+import { getCachedWaveformPeaks, saveCachedWaveformPeaks } from '../engine/WaveformCache';
 import { playbackClock } from '../engine/PlaybackClock';
 import type { LoadedLutTexture } from '../engine/WebGLCompositor';
 import {
@@ -91,6 +93,8 @@ interface EditorState {
   ambientGlowColor: string;
   llmConfig: ChatCutLlmConfig | null;
   favoritePresetIds: string[];
+  brushMaskErase: boolean;
+  setBrushMaskErase: (v: boolean) => void;
   templateModalPreset: VideoTemplatePreset | null;
   templateHubOpen: boolean;
   systemFonts: string[];
@@ -179,7 +183,7 @@ interface EditorState {
   setClipTransition: (clipId: string, transitionId: string, withPairedSfx?: boolean) => Promise<void>;
   applyBuiltinLut: (lut: BuiltinLutPreset) => Promise<void>;
   addBuiltinAudioToTimeline: (preset: AudioPreset, atUs?: Microseconds) => Promise<void>;
-  toggleFavoritePreset: (id: string) => void;
+  toggleFavoritePreset: (id: string, category?: FavoriteCategory, label?: string) => void;
   setTemplateModalPreset: (tpl: VideoTemplatePreset | null) => void;
   setTemplateHubOpen: (v: boolean) => void;
   applyTemplateProject: (
@@ -395,7 +399,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   quickCreateTab: 'templates',
   mcpModalOpen: false,
   mcpOnline: false,
-  mcpToolCount: 42,
+  mcpToolCount: 93,
+  brushMaskErase: false,
+  setBrushMaskErase: (v) => set({ brushMaskErase: v }),
   homeHubOpen: false,
   retentionModalOpen: false,
   retentionTab: 'audit',
@@ -420,6 +426,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }).catch(() => {});
       void engineApi.getMcpStatus().then((m) => {
         set({ mcpOnline: m.online, mcpToolCount: m.toolCount });
+      }).catch(() => {});
+      void engineApi.listFavorites().then((r) => {
+        if (r.favorites?.length) {
+          const merged = Array.from(new Set([...get().favoritePresetIds, ...r.favorites.map((f) => f.itemId)]));
+          set({ favoritePresetIds: merged });
+          try {
+            localStorage.setItem('tcapcut_favs_v3', JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
+        }
       }).catch(() => {});
 
       // Subscribe to live Studio SSE events so external MCP AI edits stream live into GUI
@@ -1261,7 +1278,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  toggleFavoritePreset: (id) => {
+  toggleFavoritePreset: (id, category = 'vfx', label) => {
     set((s) => {
       const exists = s.favoritePresetIds.includes(id);
       const next = exists ? s.favoritePresetIds.filter((x) => x !== id) : [...s.favoritePresetIds, id];
@@ -1272,6 +1289,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       return { favoritePresetIds: next };
     });
+    void engineApi.toggleFavorite(category, id, label).catch(() => {});
   },
 
   setTemplateModalPreset: (tpl) => set({ templateModalPreset: tpl }),
@@ -2721,12 +2739,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   loadWaveform: async (asset) => {
-    if (!asset.waveformPath) return;
+    if (!asset.waveformPath && !asset.sourcePath) return;
+    const projectId = get().project?.id;
+    const canonicalKey = asset.sourcePath || asset.id;
     try {
+      const cached = await getCachedWaveformPeaks(projectId, canonicalKey);
+      if (cached && cached.peaks.length > 0) {
+        set((s) => ({ waveformCache: { ...s.waveformCache, [asset.id]: cached.peaks } }));
+        return;
+      }
+      if (!asset.waveformPath) return;
       const res = await fetch(assetMediaUrl(asset.id, 'waveform'));
       if (!res.ok) return;
       const data = (await res.json()) as { peaks: number[] };
-      set((s) => ({ waveformCache: { ...s.waveformCache, [asset.id]: data.peaks } }));
+      if (Array.isArray(data.peaks) && data.peaks.length > 0) {
+        set((s) => ({ waveformCache: { ...s.waveformCache, [asset.id]: data.peaks } }));
+        void saveCachedWaveformPeaks(projectId, canonicalKey, data.peaks);
+      }
     } catch {
       // non-fatal
     }

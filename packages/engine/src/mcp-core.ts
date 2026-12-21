@@ -28,6 +28,7 @@ import { handleEditingMcpTool } from './mcp/handlers-editing.js';
 import { handleProjectMcpTool } from './mcp/handlers-project.js';
 import { handleV9McpTool } from './mcp/handlers-v9.js';
 import { handleV11McpTool } from './mcp/handlers-v11.js';
+import { handleV12McpTool } from './mcp/handlers-v12.js';
 import {
   LEGACY_TOOL_ALIASES,
   MCP_PROMPTS,
@@ -160,9 +161,9 @@ export class TCapCutMcpCore {
         },
         serverInfo: {
           name: 'tcapcut-mcp-server',
-          version: '11.0.0',
+          version: '12.0.0',
         },
-        instructions: `You are connected to T-CapCut Studio v11.0 (${MCP_TOOLS_V2.length} MCP tools + Visual QA image/png preview_frame & source_waveform + Atomic batch_edit with expectedRevision/requestId + Procedural Motion Graphics DSL + Rust DSP SFX & Music Synth + Wireless QR Phone Import + Local ONNX AI, Auto-Film Dubbing, Hardsub OCR, 3D Face/Body Retouch, Bezier Masks & Metal Optical Flow). Start with tcapcut_guide for focused topic guidance.`,
+        instructions: `You are connected to T-CapCut Studio v12.0 (${MCP_TOOLS_V2.length} MCP tools: YouTube Footage Finder + Most-Replayed Heatmap + Batch Partial Cut, Voice Studio Pro + VieNeu v3/Audio8 Zero-Shot Voice Cloning + Timeline TTS, 7-Act AI Movie/Doc Recap Studio, 22-Formula Audio Rhythm Analyzer, Smart Content-Hash Export Cache, Text/Brush Masks, Project Archive .zip, Global Favorites, Visual QA, Atomic batch_edit, Motion DSL, Rust DSP Synth & Local ONNX AI). Start with tcapcut_guide for focused topic guidance.`,
       };
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled' || method === 'ping') {
@@ -400,7 +401,7 @@ export class TCapCutMcpCore {
 
   async callTool(name: string, args: Record<string, unknown>, client: string): Promise<unknown> {
     const ctx = this.buildToolContext();
-    for (const handler of [handleV11McpTool, handleProjectMcpTool, handleEditingMcpTool, handleAiMcpTool, handleV9McpTool]) {
+    for (const handler of [handleV12McpTool, handleV11McpTool, handleProjectMcpTool, handleEditingMcpTool, handleAiMcpTool, handleV9McpTool]) {
       const out = await handler(ctx, name, args, client);
       if (out.handled) return out.result;
     }

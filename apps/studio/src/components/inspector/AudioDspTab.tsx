@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Sparkles, Volume2 } from 'lucide-react';
 import { engineApi } from '../../engine/api';
 import { useEditorStore } from '../../store/useEditorStore';
+import { AudioRhythmPanel } from '../AudioRhythmPanel';
 import type { InspectorClipProps } from './InspectorShared';
 
 export const AudioDspTab: React.FC<
@@ -15,7 +16,7 @@ export const AudioDspTab: React.FC<
   updateSelectedClip,
   smartRemixSelectedMusic,
 }) => {
-  const [audioSubTab, setAudioSubTab] = useState<'basic' | 'voice' | 'eq'>('basic');
+  const [audioSubTab, setAudioSubTab] = useState<'basic' | 'voice' | 'eq' | 'rhythm'>('basic');
   const [proBusy, setProBusy] = useState(false);
   const project = useEditorStore((s) => s.project);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
@@ -44,12 +45,13 @@ export const AudioDspTab: React.FC<
 
   return (
     <>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
         {(
           [
             { id: 'basic', label: 'Basic' },
             { id: 'voice', label: 'Voice FX' },
-            { id: 'eq', label: 'EQ & Pitch' },
+            { id: 'eq', label: 'EQ' },
+            { id: 'rhythm', label: '22 Nhịp' },
           ] as const
         ).map((st) => (
           <button
@@ -322,6 +324,8 @@ export const AudioDspTab: React.FC<
           </div>
         </>
       )}
+
+      {audioSubTab === 'rhythm' && <AudioRhythmPanel clip={clip} />}
     </>
   );
 };

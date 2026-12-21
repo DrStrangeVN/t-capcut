@@ -104,7 +104,7 @@ export async function handleV11McpTool(
         topic,
         totalTools: MCP_TOOLS_V2.length,
         availableTopics: ['overview', 'connecting', 'editing', 'visual_qa', 'motion', 'audio', 'ai', 'media', 'troubleshooting'],
-        summary: `T-CapCut v11 Studio (${MCP_TOOLS_V2.length} MCP tools): Visual QA (preview_frame, source_waveform, motion_contact_sheet), Atomic Batch Edit + Revision Guard, Motion DSL, Procedural DSP SFX/Music, Wireless QR, Local ONNX/Vision AI, 3D Retouch, Bezier Masks, and Metal Optical Flow.`,
+        summary: `T-CapCut v12 Studio (${MCP_TOOLS_V2.length} MCP tools): YouTube Footage Finder + Heatmap + Partial Cut, Voice Studio Pro + Zero-Shot Cloning + Timeline TTS, 7-Act AI Recap, 22-Formula Rhythm DSP, Project Archive .zip, Favorites (★), Visual QA, Atomic Batch Edit, Motion DSL, Rust DSP Synth, Wireless QR, and Local ONNX/Vision/Metal AI.`,
       },
     };
   }

@@ -465,6 +465,36 @@ export const ONNX_MODEL_REGISTRY: OnnxModelSpec[] = [
     executionProvider: 'CoreMLExecutionProvider',
     description: 'High-naturalness local multilingual neural TTS with zero cloud API fees.',
   },
+  {
+    id: 'vieneu-tts-v3-turbo',
+    name: 'VieNeu-TTS v3 Turbo ONNX (48kHz Vietnamese + Clone)',
+    task: 'voice_clone_tts',
+    filename: 'vieneu_tts_v3_turbo.onnx',
+    downloadUrl: 'https://huggingface.co/pnnbao-ump/VieNeu-TTS/resolve/main/onnx/model.onnx',
+    approxMb: 185,
+    executionProvider: 'CoreMLExecutionProvider',
+    description: '48kHz Vietnamese neural TTS with 23 N/C/S presets and 3-8s zero-shot voice cloning.',
+  },
+  {
+    id: 'audio8-tts-0.6b-int4',
+    name: 'Audio8-TTS 0.6B ONNX INT4 (Multilingual Clone)',
+    task: 'voice_clone_tts',
+    filename: 'audio8_tts_0.6b_int4.onnx',
+    downloadUrl: 'https://huggingface.co/onnx-community/audio8-tts-0.6b-ONNX/resolve/main/onnx/model_q4.onnx',
+    approxMb: 360,
+    executionProvider: 'CoreMLExecutionProvider',
+    description: 'Quantized INT4 multilingual zero-shot voice cloning (3-30s sample) optimized for Apple Silicon.',
+  },
+  {
+    id: 'resemble-onnx-denoiser',
+    name: 'Resemble Enhance ONNX Reference Denoiser',
+    task: 'audio_denoise',
+    filename: 'resemble_denoiser_fp16.onnx',
+    downloadUrl: 'https://huggingface.co/ResembleAI/resemble-enhance/resolve/main/enhancer_stage2/model.onnx',
+    approxMb: 42,
+    executionProvider: 'CoreMLExecutionProvider',
+    description: 'Cleans microphone room noise and normalizes 3-30s reference audio before zero-shot voice cloning.',
+  },
 ];
 
 export function listOnnxModelsStatus(dataDir: string): Record<string, unknown> {

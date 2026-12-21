@@ -354,6 +354,15 @@ export function classifyTCapCutToolTier(
   if (lower === 'tcapcut_ai_models' && (args?.action === undefined || args?.action === 'list')) {
     return 'read_only';
   }
+  if (lower === 'tcapcut_voice_clone_manage') {
+    if (args?.action === undefined || args?.action === 'list') return 'read_only';
+    if (args?.action === 'delete') return 'full';
+    return 'safe_control';
+  }
+  if (lower === 'tcapcut_favorites_manage') {
+    if (args?.action === undefined || args?.action === 'list') return 'read_only';
+    return 'safe_control';
+  }
   if (lower === 'tcapcut_audit_timeline' && args?.autoFix === true) {
     return 'safe_control';
   }

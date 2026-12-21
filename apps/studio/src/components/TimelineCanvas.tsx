@@ -1294,6 +1294,40 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
           <button className="glass-btn" onClick={() => void addMarkerAtPlayhead()} title="Marker (M)">
             <BookmarkPlus size={13} color="#fbbf24" />
           </button>
+          <button
+            className="glass-btn"
+            style={{ fontSize: 10.5, padding: '4px 8px' }}
+            disabled={!project || v11ToolBusy}
+            title="Timeline Text-to-Speech: tạo giọng đọc đồng bộ bên dưới các clip chữ/phụ đề đã chọn (hoặc toàn bộ phụ đề)"
+            onClick={() => {
+              if (!project || v11ToolBusy) return;
+              const selectedTextIds = (selectedClipIds.length > 0 ? selectedClipIds : selectedClipId ? [selectedClipId] : []).filter(
+                (id) => project.clips[id]?.kind === 'text'
+              );
+              setV11ToolBusy(true);
+              void engineApi
+                .timelineTextToSpeech({
+                  projectId: project.id,
+                  clipIds: selectedTextIds.length > 0 ? selectedTextIds : undefined,
+                  language: 'vi',
+                })
+                .then((res) => {
+                  useEditorStore.setState({
+                    project: res.project,
+                    history: res.history,
+                    statusMessage: `Timeline TTS: đã tạo ${res.generatedCount} giọng đọc khớp dưới clip chữ!`,
+                  });
+                })
+                .catch((err) => {
+                  useEditorStore.setState({
+                    errorMessage: `Timeline TTS lỗi: ${err instanceof Error ? err.message : String(err)}`,
+                  });
+                })
+                .finally(() => setV11ToolBusy(false));
+            }}
+          >
+            <Volume2 size={12} color="#22d3ee" /> TTS Chữ
+          </button>
 
           <div style={{ display: 'flex', gap: 3, marginLeft: 4 }}>
             <button className="glass-btn" style={{ padding: '4px 7px', fontSize: 10.5 }} onClick={() => void setInOutPoint('in')} title="Đặt điểm In (I)">

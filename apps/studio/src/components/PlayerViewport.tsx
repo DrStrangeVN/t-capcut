@@ -132,6 +132,11 @@ type GizmoDragState =
       clipTransform: ClipStageTransformInput;
       fit: ClipFitFactors;
       localUs: number;
+    }
+  | {
+      kind: 'brush-paint';
+      clipId: string;
+      strokeId: string;
     };
 
 export const PlayerViewport: React.FC = () => {
@@ -195,6 +200,7 @@ export const PlayerViewport: React.FC = () => {
   const setObjectSegmentMode = useEditorStore((s) => s.setObjectSegmentMode);
   const runAiTask = useEditorStore((s) => s.runAiTask);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+  const brushMaskErase = useEditorStore((s) => s.brushMaskErase);
 
   const [snapAxes, setSnapAxes] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [compareMode, setCompareMode] = useState(false);
@@ -616,6 +622,28 @@ export const PlayerViewport: React.FC = () => {
     }
 
     const rect = stageRef.current?.getBoundingClientRect();
+    if (
+      rect &&
+      selectedClip &&
+      selectedClip.mask.shape === 'brush' &&
+      curUs >= selectedClip.timelineStartUs &&
+      curUs < selectedClip.timelineStartUs + selectedClip.durationUs
+    ) {
+      const ux = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const uy = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
+      const strokeId = `bs_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const radius = selectedClip.mask.brushMask?.defaultRadius ?? 0.05;
+      previewSelectedClip((c) => {
+        const prev = c.mask.brushMask?.strokes ?? [];
+        c.mask.brushMask = {
+          defaultRadius: radius,
+          strokes: [...prev, { id: strokeId, radius, erase: brushMaskErase, points: [{ x: ux, y: uy }] }],
+        };
+      });
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { kind: 'brush-paint', clipId: selectedClip.id, strokeId };
+      return;
+    }
     const clickNormX = rect ? ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1 : 0;
     const clickNormY = rect ? ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1 : 0;
 
@@ -786,6 +814,20 @@ export const PlayerViewport: React.FC = () => {
           if (hit) {
             hit.points = nextPoints.map((p) => ({ ...p }));
           }
+        }
+      });
+    } else if (drag.kind === 'brush-paint') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ux = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const uy = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
+      previewSelectedClip((c) => {
+        const strokes = c.mask.brushMask?.strokes;
+        if (!strokes) return;
+        const target = strokes.find((s) => s.id === drag.strokeId);
+        if (!target) return;
+        const last = target.points[target.points.length - 1];
+        if (!last || Math.hypot(last.x - ux, last.y - uy) >= 0.006) {
+          target.points.push({ x: Number(ux.toFixed(4)), y: Number(uy.toFixed(4)) });
         }
       });
     }
@@ -1055,7 +1097,10 @@ export const PlayerViewport: React.FC = () => {
                 : '1px solid rgba(255,255,255,0.18)',
             boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
             background: '#05070b',
-            cursor: eyedropperActive || objectSegmentMode ? 'crosshair' : 'grab',
+            cursor:
+              eyedropperActive || objectSegmentMode || selectedClip?.mask.shape === 'brush'
+                ? 'crosshair'
+                : 'grab',
           }}
         >
           <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
@@ -1129,7 +1174,12 @@ export const PlayerViewport: React.FC = () => {
           )}
 
           {/* Interactive On-Canvas Mask Gizmo (aligned to WebGL clip aspect-fit + transform) */}
-          {showGizmo && selectedClip && project && selectedClip.mask.shape !== 'none' && selectedClip.mask.shape !== 'bezier' && (() => {
+          {showGizmo &&
+            selectedClip &&
+            project &&
+            selectedClip.mask.shape !== 'none' &&
+            selectedClip.mask.shape !== 'bezier' &&
+            selectedClip.mask.shape !== 'brush' && (() => {
             const localUs = Math.max(0, curTimeForGizmo - selectedClip.timelineStartUs);
             const asset = selectedClip.assetId ? project.assets[selectedClip.assetId] : undefined;
             const mediaEl = selectedClip.assetId

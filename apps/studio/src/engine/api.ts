@@ -1,13 +1,32 @@
 import type {
+  AudioRhythmDiagnosisReport,
   BrandKitRecord,
   ChatCutPlan,
   Clip,
+  ClonedVoiceRecord,
   CustomTemplateRecord,
+  FavoriteCategory,
+  FavoriteRecord,
+  FootageCutArtifact,
+  FootageCutJobRecord,
+  FootageCutRange,
+  FootageFormatItem,
+  FootageHeatmapData,
+  FootageProjectRecord,
+  FootageSearchResult,
   MediaAsset,
+  OtaReleaseInfo,
   Project,
+  RecapPlanRecord,
+  RecapSentenceAudioMode,
+  RecapSnapshotRecord,
+  RecapTemplateMode,
   RetentionAuditReport,
   ScriptSceneSpec,
   TranscriptSegment,
+  VoiceStudioEngineId,
+  VoiceStudioGenerateRequest,
+  VoiceStudioVoiceItem,
 } from '@t-capcut/schema';
 
 export const API_BASE =
@@ -1560,5 +1579,432 @@ export const engineApi = {
     }>('/api/waveform-png', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // =========================================================================
+  // T-CapCut v12.0.0 — P0.1 YouTube Footage Finder + Heatmap + Partial Cut
+  // =========================================================================
+  footageSearch: (payload: { query: string; filter?: 'all' | 'short' | 'long'; limit?: number; page?: number }) =>
+    reqJson<{
+      ok: boolean;
+      query: string;
+      filter: 'all' | 'short' | 'long';
+      page: number;
+      hasMore: boolean;
+      results: FootageSearchResult[];
+    }>('/api/footage/search', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  footageHeatmap: (videoIdOrUrl: string, forceRefresh = false) =>
+    reqJson<{ ok: boolean; heatmap: FootageHeatmapData }>('/api/footage/heatmap', {
+      method: 'POST',
+      body: JSON.stringify({ videoId: videoIdOrUrl, forceRefresh }),
+    }),
+
+  footageFormats: (videoIdOrUrl: string) =>
+    reqJson<{ ok: boolean; videoId: string; title?: string; durationSec?: number; formats: FootageFormatItem[] }>(
+      '/api/footage/formats',
+      {
+        method: 'POST',
+        body: JSON.stringify({ videoId: videoIdOrUrl }),
+      }
+    ),
+
+  footageStartCut: (payload: {
+    videoUrl: string;
+    videoTitle?: string;
+    localSourcePath?: string;
+    ranges: FootageCutRange[];
+    qualityHeight?: number;
+  }) =>
+    reqJson<{ ok: boolean; job: FootageCutJobRecord }>('/api/footage/cut', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  footageGetJob: (jobId: string) =>
+    reqJson<{ ok: boolean; job: FootageCutJobRecord }>(`/api/footage/jobs/${encodeURIComponent(jobId)}`),
+
+  footageCancelJob: (jobId: string) =>
+    reqJson<{ ok: boolean }>(`/api/footage/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+
+  footageSubscribeJobEvents: (
+    jobId: string,
+    handlers: {
+      onProgress?: (job: FootageCutJobRecord) => void;
+      onDone?: (job: FootageCutJobRecord) => void;
+      onError?: (job: FootageCutJobRecord) => void;
+      onCancelled?: (job: FootageCutJobRecord) => void;
+    }
+  ): (() => void) => {
+    const token = getSessionToken();
+    const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+    const es = new EventSource(`${API_BASE}/api/footage/jobs/${encodeURIComponent(jobId)}/events${tokParam}`);
+    const parse = (ev: MessageEvent) => {
+      try {
+        return JSON.parse(String(ev.data)) as FootageCutJobRecord;
+      } catch {
+        return null;
+      }
+    };
+    es.addEventListener('progress', (e) => {
+      const d = parse(e as MessageEvent);
+      if (d) handlers.onProgress?.(d);
+    });
+    es.addEventListener('done', (e) => {
+      const d = parse(e as MessageEvent);
+      if (d) handlers.onDone?.(d);
+      es.close();
+    });
+    es.addEventListener('error', (e) => {
+      const d = parse(e as MessageEvent);
+      if (d) handlers.onError?.(d);
+      es.close();
+    });
+    es.addEventListener('cancelled', (e) => {
+      const d = parse(e as MessageEvent);
+      if (d) handlers.onCancelled?.(d);
+      es.close();
+    });
+    return () => es.close();
+  },
+
+  footageCutStreamUrl: (cutId: string): string => {
+    const token = getSessionToken();
+    const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+    return `${API_BASE}/api/footage/cuts/${encodeURIComponent(cutId)}/stream${tokParam}`;
+  },
+
+  footageCutZipUrl: (jobId: string): string => {
+    const token = getSessionToken();
+    const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+    return `${API_BASE}/api/footage/jobs/${encodeURIComponent(jobId)}/export-zip${tokParam}`;
+  },
+
+  footageAddToEditor: (payload: {
+    jobId?: string;
+    cuts?: FootageCutArtifact[];
+    projectId?: string;
+    mode?: 'append' | 'new_project';
+    projectName?: string;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      project: Project;
+      history: HistoryItem[];
+      addedClipIds: string[];
+      addedAssetIds: string[];
+    }>('/api/footage/add-to-editor', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  footageListProjects: () => reqJson<{ ok: boolean; projects: FootageProjectRecord[] }>('/api/footage/projects'),
+
+  footageSaveProject: (payload: Partial<FootageProjectRecord> & { name: string; cuts: FootageCutArtifact[] }) =>
+    reqJson<{ ok: boolean; project: FootageProjectRecord }>('/api/footage/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // =========================================================================
+  // P0.2 — Voice Studio Pro + Zero-Shot Voice Cloning + Timeline TTS
+  // =========================================================================
+  voiceStudioEngines: () =>
+    reqJson<{
+      ok: boolean;
+      engines: Array<{
+        id: VoiceStudioEngineId;
+        name: string;
+        badge: string;
+        mode: 'online-free' | 'offline-onnx' | 'offline-native';
+        supportsVoiceClone: boolean;
+        sampleRateHz: number;
+        installed: boolean;
+        description: string;
+      }>;
+      voices: VoiceStudioVoiceItem[];
+      clonedVoices: ClonedVoiceRecord[];
+      voiceCount: number;
+    }>('/api/voice-studio/engines'),
+
+  voiceStudioImportScript: (payload: { filename: string; content?: string; contentBase64?: string }) =>
+    reqJson<{
+      ok: boolean;
+      filename: string;
+      format: 'txt' | 'srt' | 'zip';
+      text: string;
+      segments: Array<{ index: number; text: string; startSec?: number; endSec?: number }>;
+    }>('/api/voice-studio/import-script', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  voiceStudioGenerate: (payload: VoiceStudioGenerateRequest & { requestId?: string }) =>
+    reqJson<{
+      ok: boolean;
+      requestId: string;
+      audioPath: string;
+      durationSec: number;
+      engineUsed: VoiceStudioEngineId;
+      voiceUsed: string;
+      partCount: number;
+      asset: MediaAsset;
+      assetId: string;
+      audioClipId?: string;
+      captionClipId?: string;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/voice-studio/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  voiceStudioCancel: (requestId?: string) =>
+    reqJson<{ ok: boolean; cancelled: number }>('/api/voice-studio/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ requestId }),
+    }),
+
+  listClonedVoices: () => reqJson<{ ok: boolean; voices: ClonedVoiceRecord[] }>('/api/cloned-voices'),
+
+  createClonedVoice: (payload: {
+    name: string;
+    engine?: 'vieneu-v3' | 'audio8-int4';
+    language?: string;
+    audioBase64: string;
+    ext?: string;
+    denoise?: boolean;
+    referenceText?: string;
+  }) =>
+    reqJson<{ ok: boolean; voice: ClonedVoiceRecord }>('/api/cloned-voices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteClonedVoice: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/cloned-voices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  timelineTextToSpeech: (payload: {
+    projectId: string;
+    clipIds?: string[];
+    engine?: VoiceStudioEngineId;
+    voiceId?: string;
+    clonedVoiceId?: string;
+    language?: string;
+    speed?: number;
+    pitchSemitones?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      generatedCount: number;
+      audioClipIds: string[];
+      assetIds: string[];
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v12/timeline-tts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // =========================================================================
+  // P1.3 — Smart Content-Hash Export Cache
+  // =========================================================================
+  exportCacheStats: () =>
+    reqJson<{
+      ok: boolean;
+      stats: {
+        glSeams: { count: number; bytes: number };
+        textOverlays: { count: number; bytes: number };
+        filterOverlays: { count: number; bytes: number };
+        stickers: { count: number; bytes: number };
+        waveforms: { count: number; bytes: number };
+        totalBytes: number;
+      };
+    }>('/api/export/cache-stats'),
+
+  exportCacheClear: () =>
+    reqJson<{ ok: boolean; clearedBytes: number }>('/api/export/cache-clear', { method: 'POST' }),
+
+  exportGlSeamCheckBatch: (hashes: string[]) =>
+    reqJson<{ ok: boolean; hits: string[]; misses: string[]; paths: Record<string, string> }>('/api/export/gl-seam-cache-check-batch', {
+      method: 'POST',
+      body: JSON.stringify({ hashes }),
+    }),
+
+  exportGlSeamUpload: async (opts: {
+    hash: string;
+    codec: 'h264-annexb' | 'mjpeg' | 'mp4';
+    fps: number;
+    payload: ArrayBuffer | Uint8Array;
+  }): Promise<{ ok: boolean; hash: string; filePath: string; bytes: number; muxedMp4: boolean }> => {
+    const qs = new URLSearchParams({
+      hash: opts.hash,
+      codec: opts.codec,
+      fps: String(opts.fps),
+    });
+    const bodyBuf = opts.payload instanceof Uint8Array ? opts.payload.slice().buffer : opts.payload;
+    const res = await fetch(`${API_BASE}/api/export/gl-seam-bin?${qs.toString()}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/octet-stream' }),
+      body: bodyBuf,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as { ok: boolean; hash: string; filePath: string; bytes: number; muxedMp4: boolean };
+  },
+
+  exportOverlayCheckBatch: (kind: 'text' | 'filter' | 'sticker', hashes: string[]) =>
+    reqJson<{ ok: boolean; kind: string; hits: string[]; misses: string[]; paths: Record<string, string> }>(
+      `/api/export/${kind}-overlay-cache-check-batch`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ hashes }),
+      }
+    ),
+
+  exportOverlayUploadBatch: (
+    kind: 'text' | 'filter' | 'sticker',
+    items: Array<{ hash: string; pngBase64: string; x?: number; y?: number; width?: number; height?: number }>
+  ) =>
+    reqJson<{ ok: boolean; kind: string; storedCount: number; paths: Record<string, string> }>(
+      `/api/export/${kind}-overlay-upload-batch`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }
+    ),
+
+  // =========================================================================
+  // P1.4 — AI Movie / Documentary Recap 7-Act Studio
+  // =========================================================================
+  recapPlan: (payload: {
+    projectId: string;
+    sourceAssetId?: string;
+    mode?: RecapTemplateMode;
+    language?: string;
+    customScript?: string;
+    topicTitle?: string;
+  }) =>
+    reqJson<{ ok: boolean; plan: RecapPlanRecord; snapshot: RecapSnapshotRecord }>('/api/ai/recap/plan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  recapRematchSentence: (payload: {
+    plan: RecapPlanRecord;
+    sentenceId: string;
+    matchedStartSec?: number;
+    matchedEndSec?: number;
+    audioMode?: RecapSentenceAudioMode;
+    text?: string;
+  }) =>
+    reqJson<{ ok: boolean; plan: RecapPlanRecord }>('/api/ai/recap/rematch-sentence', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  recapBuild: (payload: {
+    projectId: string;
+    plan: RecapPlanRecord;
+    voiceEngine?: VoiceStudioEngineId;
+    voiceId?: string;
+    clonedVoiceId?: string;
+    synthesizeAudio?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      project: Project;
+      history: HistoryItem[];
+      videoClipCount: number;
+      voiceClipCount: number;
+      captionClipCount: number;
+      totalDurationSec: number;
+      youtubeTimestamps: string;
+    }>('/api/ai/recap/build', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  recapListSnapshots: (projectId?: string) =>
+    reqJson<{ ok: boolean; snapshots: RecapSnapshotRecord[] }>(
+      `/api/ai/recap/snapshots${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`
+    ),
+
+  recapDeleteSnapshot: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/ai/recap/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // =========================================================================
+  // P1.5 — Global Favorites (★), 3-Tier Waveform Cache, Project Archive .zip
+  // =========================================================================
+  listFavorites: (category?: FavoriteCategory) =>
+    reqJson<{ ok: boolean; favorites: FavoriteRecord[] }>(
+      `/api/favorites${category ? `?category=${encodeURIComponent(category)}` : ''}`
+    ),
+
+  toggleFavorite: (category: FavoriteCategory, itemId: string, label?: string) =>
+    reqJson<{ ok: boolean; category: FavoriteCategory; itemId: string; favorited: boolean }>('/api/favorites/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ category, itemId, label }),
+    }),
+
+  getWaveformCache: (projectId: string, key: string) =>
+    reqJson<{ ok: boolean; hit: boolean; key: string; peaks?: number[]; sampleRate?: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}/cache/waveform?key=${encodeURIComponent(key)}`
+    ),
+
+  saveWaveformCache: (projectId: string, key: string, peaks: number[], sampleRate = 48000) =>
+    reqJson<{ ok: boolean; key: string; count: number; path: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/cache/waveform`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ key, peaks, sampleRate }),
+      }
+    ),
+
+  exportProjectZipUrl: (projectId: string, includeMedia = true): string => {
+    const token = getSessionToken();
+    const qs = new URLSearchParams({ includeMedia: includeMedia ? '1' : '0' });
+    if (token) qs.set('token', token);
+    return `${API_BASE}/api/projects/${encodeURIComponent(projectId)}/export-zip?${qs.toString()}`;
+  },
+
+  importProjectZip: async (zipFile: File, name?: string): Promise<{ ok: boolean; project: Project; extractedFiles: number }> => {
+    const buf = await zipFile.arrayBuffer();
+    const qs = name ? `?name=${encodeURIComponent(name)}` : '';
+    const res = await fetch(`${API_BASE}/api/projects/import-zip${qs}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/zip' }),
+      body: buf,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as { ok: boolean; project: Project; extractedFiles: number };
+  },
+
+  // =========================================================================
+  // P2.6 — 22-Formula Rhythm Audio Analyzer & In-App OTA Auto-Updater
+  // =========================================================================
+  analyzeAudio22Rhythm: (payload: { projectId?: string; assetId?: string; filePath?: string }) =>
+    reqJson<{ ok: boolean; report: AudioRhythmDiagnosisReport }>('/api/ai/rhythm-analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  otaCheckRelease: () => reqJson<{ ok: boolean; release: OtaReleaseInfo }>('/api/ota/check'),
+
+  otaDownloadRelease: (release?: OtaReleaseInfo) =>
+    reqJson<{
+      ok: boolean;
+      dmgPath: string;
+      sha256Expected: string | null;
+      sha256Actual: string;
+      verified: boolean;
+      sizeBytes: number;
+    }>('/api/ota/download', {
+      method: 'POST',
+      body: JSON.stringify({ release }),
     }),
 };

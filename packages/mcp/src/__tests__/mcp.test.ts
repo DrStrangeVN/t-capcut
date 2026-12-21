@@ -18,12 +18,12 @@ describe('@t-capcut/mcp', () => {
         serverInfo: { name: string; version: string };
       };
       assert.equal(init.serverInfo.name, 'tcapcut-mcp-server');
-      assert.equal(init.serverInfo.version, '11.0.0');
+      assert.equal(init.serverInfo.version, '12.0.0');
 
       const listed = (await handler.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as {
         tools: typeof MCP_TOOLS;
       };
-      assert.equal(listed.tools.length, 81);
+      assert.equal(listed.tools.length, 93);
 
       // Async MCP job status list
       const jobsRes = (await handler.handleRpc({
@@ -329,6 +329,46 @@ describe('@t-capcut/mcp', () => {
       assert.equal(batchReport.total, 2);
       assert.equal(batchReport.succeeded, 2);
       assert.equal(batchReport.failed, 0);
+
+      // v12.0 MCP tools smoke: voices catalog, favorites toggle/list, 7-act recap plan, archive zip
+      const vsVoices = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 120,
+        method: 'tools/call',
+        params: { name: 'tcapcut_voice_studio_voices', arguments: { language: 'vi' } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!vsVoices.isError, `tcapcut_voice_studio_voices failed: ${vsVoices.content[0]?.text}`);
+      const vsData = JSON.parse(vsVoices.content[0].text) as { voiceCount: number };
+      assert.ok(vsData.voiceCount >= 20);
+
+      const favToggle = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 121,
+        method: 'tools/call',
+        params: { name: 'tcapcut_favorites_manage', arguments: { action: 'toggle', category: 'vfx', itemId: 'vfx_shake_1', label: 'Shake' } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!favToggle.isError);
+      assert.equal((JSON.parse(favToggle.content[0].text) as { favorited: boolean }).favorited, true);
+
+      const recapPlan = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 122,
+        method: 'tools/call',
+        params: { name: 'tcapcut_ai_recap_plan', arguments: { projectId: 'p_mcp', mode: 'movie_recap' } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!recapPlan.isError);
+      assert.equal((JSON.parse(recapPlan.content[0].text) as { plan: { acts: unknown[] } }).plan.acts.length, 8);
+
+      const zipExp = (await handler.handleRpc({
+        jsonrpc: '2.0',
+        id: 123,
+        method: 'tools/call',
+        params: { name: 'tcapcut_project_archive_zip', arguments: { action: 'export', projectId: 'p_mcp', includeMedia: false } },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!zipExp.isError);
+      const zipExpData = JSON.parse(zipExp.content[0].text) as { outputPath: string; totalBytes: number };
+      assert.ok(fs.existsSync(zipExpData.outputPath));
+      assert.ok(zipExpData.totalBytes > 100);
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

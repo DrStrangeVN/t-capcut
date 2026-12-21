@@ -32,7 +32,29 @@ export type TrackType = 'video' | 'overlay' | 'audio' | 'text' | 'effect' | 'adj
 
 export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'sticker' | 'effect' | 'adjustment' | 'compound' | 'motion';
 
-export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rectangle' | 'heart' | 'star' | 'bezier';
+export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rectangle' | 'heart' | 'star' | 'bezier' | 'text' | 'brush';
+
+export interface TextMaskConfig {
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  letterSpacing: number;
+  lineHeight: number;
+  align: 'left' | 'center' | 'right';
+}
+
+export interface BrushMaskStroke {
+  id: string;
+  points: Array<{ x: number; y: number }>; // normalized 0..1
+  radius: number; // normalized 0.005..0.2
+  erase?: boolean;
+}
+
+export interface BrushMaskConfig {
+  strokes: BrushMaskStroke[];
+  defaultRadius?: number;
+}
 
 export interface BezierMaskPoint {
   x: number; // 0..1 normalized
@@ -242,6 +264,8 @@ export interface MaskState {
   bezierPoints?: BezierMaskPoint[];
   bezierClosed?: boolean;
   bezierKeyframes?: BezierMaskKeyframe[];
+  textMask?: TextMaskConfig;
+  brushMask?: BrushMaskConfig;
 }
 
 export interface SpeedCurvePoint {
@@ -940,3 +964,244 @@ export const ASPECT_RATIO_DIMENSIONS: Record<Exclude<AspectRatioPreset, 'custom'
   '2:1': { width: 1920, height: 960 },
   '1.85:1': { width: 1920, height: 1038 },
 };
+
+// ---------------- T-CapCut v12.0.0 Shared Types ----------------
+
+export interface FootageSearchResult {
+  videoId: string;
+  title: string;
+  channel: string;
+  durationSec: number;
+  durationLabel: string;
+  viewCountText?: string;
+  publishedText?: string;
+  thumbnailUrl: string;
+  url: string;
+  isShort: boolean;
+}
+
+export interface FootageHeatmapMarker {
+  startSec: number;
+  endSec: number;
+  intensity: number; // 0..1 normalized replay heat
+}
+
+export interface FootageHeatmapData {
+  videoId: string;
+  title?: string;
+  durationSec: number;
+  markers: FootageHeatmapMarker[];
+  peaks: Array<{ startSec: number; endSec: number; intensity: number; label: string }>;
+  source: 'innertube' | 'yt-dlp' | 'fallback';
+  cached: boolean;
+}
+
+export interface FootageFormatItem {
+  formatId: string;
+  ext: string;
+  height: number;
+  width?: number;
+  fps?: number;
+  vcodec?: string;
+  acodec?: string;
+  filesizeApprox?: number;
+  label: string;
+}
+
+export interface FootageCutRange {
+  id: string;
+  startSec: number;
+  endSec: number;
+  label?: string;
+  qualityHeight?: number;
+}
+
+export interface FootageCutArtifact {
+  cutId: string;
+  videoId: string;
+  label: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  filePath: string;
+  fileSizeBytes: number;
+  width: number;
+  height: number;
+}
+
+export interface FootageCutJobRecord {
+  id: string;
+  videoId: string;
+  videoUrl: string;
+  videoTitle: string;
+  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+  progressPct: number;
+  completedCuts: number;
+  totalCuts: number;
+  cuts: FootageCutArtifact[];
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FootageProjectRecord {
+  id: string;
+  name: string;
+  videoId?: string;
+  videoUrl?: string;
+  cuts: FootageCutArtifact[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type VoiceStudioEngineId = 'edge-tts' | 'vieneu-v3' | 'audio8-int4' | 'kokoro' | 'macos-say';
+
+export interface VoiceStudioVoiceItem {
+  id: string;
+  name: string;
+  engine: VoiceStudioEngineId;
+  language: string;
+  region?: string;
+  gender: 'female' | 'male' | 'neutral';
+  style: string;
+  sampleRateHz?: number;
+  cloned?: boolean;
+  refAudioPath?: string;
+  refText?: string;
+}
+
+export interface ClonedVoiceRecord {
+  id: string;
+  name: string;
+  engine: 'vieneu-v3' | 'audio8-int4';
+  language: string;
+  samplePath: string;
+  denoisedPath?: string | null;
+  referenceText: string;
+  durationSec: number;
+  denoised: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface VoiceStudioGenerateRequest {
+  text: string;
+  engine?: VoiceStudioEngineId;
+  voiceId?: string;
+  clonedVoiceId?: string;
+  language?: string;
+  speed?: number; // 0.5..2.0
+  pitchSemitones?: number; // -12..+12
+  pauseMs?: number; // 0..1500 inter-sentence pause
+  stability?: number; // 0..1
+  similarity?: number; // 0..1
+  trimSilence?: boolean;
+  projectId?: string;
+  insertAtSec?: number;
+  insertCaptions?: boolean;
+}
+
+export type RecapTemplateMode = 'movie_recap' | 'discovery_process' | 'universal_recap';
+export type RecapSentenceAudioMode = 'AI_VOICE' | 'ORIGINAL_VOICE' | 'ASMR_BREAK';
+
+export interface RecapSentenceItem {
+  id: string;
+  actNumber: number; // 0 (Hook) .. 7
+  text: string;
+  audioMode: RecapSentenceAudioMode;
+  matchedStartSec: number;
+  matchedEndSec: number;
+  confidence: number;
+  pauseAfterMs?: number;
+}
+
+export interface RecapActSection {
+  actNumber: number; // 0..7
+  code: string;
+  title: string;
+  summary: string;
+  startSec: number;
+  endSec: number;
+  sentences: RecapSentenceItem[];
+}
+
+export interface RecapPlanRecord {
+  id: string;
+  projectId: string;
+  sourceAssetId: string;
+  mode: RecapTemplateMode;
+  language: string;
+  titleFormulas: Array<{ formula: string; title: string; hookScore: number }>;
+  selectedTitle: string;
+  youtubeTimestamps: string;
+  acts: RecapActSection[];
+  estimatedDurationSec: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RecapSnapshotRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  mode: RecapTemplateMode;
+  plan: RecapPlanRecord;
+  createdAt: number;
+}
+
+export interface RhythmFormulaMetric {
+  id: string;
+  index: number; // 1..22
+  name: string;
+  category: 'dynamics' | 'spectral' | 'rhythm' | 'vocal' | 'mastering';
+  value: number;
+  unit: string;
+  score: number; // 0..100
+  status: 'optimal' | 'warn' | 'fix';
+  recommendation: string;
+}
+
+export interface AudioRhythmDiagnosisReport {
+  assetId?: string;
+  filePath: string;
+  durationSec: number;
+  sampleRate: number;
+  overallScore: number;
+  grade: 'S' | 'A' | 'B' | 'C' | 'D';
+  estimatedBpm: number;
+  beatTimesSec: number[];
+  formulas: RhythmFormulaMetric[];
+  suggestedActions: Array<{ id: string; label: string; effect: string }>;
+}
+
+export type FavoriteCategory =
+  | 'fonts'
+  | 'text'
+  | 'vfx'
+  | 'luts'
+  | 'transitions'
+  | 'animations'
+  | 'music'
+  | 'sfx'
+  | 'stickers'
+  | 'voices'
+  | 'templates';
+
+export interface FavoriteRecord {
+  category: FavoriteCategory;
+  itemId: string;
+  label?: string;
+  createdAt: number;
+}
+
+export interface OtaReleaseInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt?: string;
+  dmgAsset?: { name: string; url: string; sizeBytes: number } | null;
+  sha256Asset?: { name: string; url: string } | null;
+  offlineFallback?: boolean;
+}

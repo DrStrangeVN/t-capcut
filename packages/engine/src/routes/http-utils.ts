@@ -5,6 +5,8 @@ import type { MediaAsset, Project } from '@t-capcut/schema';
 import type { ProjectDatabase } from '../db.js';
 import type { ExportProgressEvent, ExportResult, WysiwygPipeSession } from '../exporter.js';
 import type { HeadlessRenderRequestOptions } from '../mcp/types.js';
+import type { ExportContentCacheManager } from '../export-cache-v12.js';
+import type { FootageCutJobManager } from '../footage-finder.js';
 import type { WatchFolderManager } from '../watch-folder.js';
 import type { WirelessLanImportManager } from '../v11-synth-wireless.js';
 
@@ -143,4 +145,7 @@ export interface ServerRouteContext {
   renderProjectHeadless: (project: Project, options: HeadlessRenderRequestOptions) => Promise<ExportResult>;
   watchFolders: WatchFolderManager;
   wireless: WirelessLanImportManager;
+  footageJobs: FootageCutJobManager;
+  exportCache: ExportContentCacheManager;
+  voiceAbortControllers: Map<string, AbortController>;
 }

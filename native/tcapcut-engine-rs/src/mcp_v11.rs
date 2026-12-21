@@ -205,17 +205,17 @@ pub fn build_progressive_guide(catalogs: &CatalogRegistry, args: &Value) -> Valu
             ],
         ),
         _ => (
-            "T-CapCut v11 Studio — Progressive MCP Guide",
-            "Complete native Rust + Metal + Apple Vision + ONNX video production engine. Call `tcapcut_guide(topic=...)` for focused deep dives or `tcapcut_guide(search=\"keyword\")` to discover tools.",
+            "T-CapCut v12 Studio — Progressive MCP Guide",
+            "Complete native Rust + Metal + Apple Vision + ONNX v12 video production engine (YouTube Footage Finder + Heatmap + Partial Cut, Voice Studio Pro + Zero-Shot Cloning + Timeline TTS, 7-Act AI Recap, 22-Formula Audio Rhythm DSP, Project Archive .zip, Global Favorites). Call `tcapcut_guide(topic=...)` for focused deep dives or `tcapcut_guide(search=\"keyword\")` to discover tools.",
             vec![
                 "tcapcut_list_projects",
                 "tcapcut_timeline_page",
                 "tcapcut_batch_edit",
+                "tcapcut_footage_search",
+                "tcapcut_voice_studio_speak",
+                "tcapcut_ai_recap_plan",
+                "tcapcut_audio_rhythm_diagnose",
                 "tcapcut_preview_frame",
-                "tcapcut_source_waveform",
-                "tcapcut_motion_generate",
-                "tcapcut_sfx_generate",
-                "tcapcut_music_compose",
             ],
             vec![
                 "Topics: overview | connecting | editing | visual_qa | motion | audio | ai | media | troubleshooting",

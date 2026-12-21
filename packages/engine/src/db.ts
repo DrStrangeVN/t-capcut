@@ -6,10 +6,15 @@ import {
   createEmptyProject,
   createJsonPatch,
   type BrandKitRecord,
+  type ClonedVoiceRecord,
   type CustomTemplateRecord,
+  type FavoriteCategory,
+  type FavoriteRecord,
+  type FootageProjectRecord,
   type JsonPatchOp,
   type MediaAsset,
   type Project,
+  type RecapSnapshotRecord,
 } from '@t-capcut/schema';
 import { DEFAULT_BRAND_KITS } from '@t-capcut/presets';
 
@@ -96,6 +101,38 @@ export class ProjectDatabase {
       );
 
       CREATE TABLE IF NOT EXISTS brand_kits (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        json_data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS favorites (
+        category TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        label TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (category, item_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS cloned_voices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        json_data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS recap_snapshots (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        json_data TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS footage_projects (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         json_data TEXT NOT NULL,
@@ -469,6 +506,122 @@ export class ProjectDatabase {
 
   deleteBrandKit(id: string): boolean {
     const res = this.db.prepare('DELETE FROM brand_kits WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ---------------- v12 Favorites, Cloned Voices, Recap Snapshots, Footage Projects ----------------
+
+  listFavorites(category?: FavoriteCategory): FavoriteRecord[] {
+    const rows = (
+      category
+        ? this.db
+            .prepare('SELECT category, item_id, label, created_at FROM favorites WHERE category = ? ORDER BY created_at DESC')
+            .all(category)
+        : this.db.prepare('SELECT category, item_id, label, created_at FROM favorites ORDER BY created_at DESC').all()
+    ) as Array<{ category: FavoriteCategory; item_id: string; label: string | null; created_at: number }>;
+    return rows.map((r) => ({
+      category: r.category,
+      itemId: r.item_id,
+      ...(r.label ? { label: r.label } : {}),
+      createdAt: r.created_at,
+    }));
+  }
+
+  toggleFavorite(category: FavoriteCategory, itemId: string, label?: string): { favorited: boolean; favorites: FavoriteRecord[] } {
+    const existing = this.db
+      .prepare('SELECT item_id FROM favorites WHERE category = ? AND item_id = ?')
+      .get(category, itemId);
+    if (existing) {
+      this.db.prepare('DELETE FROM favorites WHERE category = ? AND item_id = ?').run(category, itemId);
+      return { favorited: false, favorites: this.listFavorites(category) };
+    }
+    this.db
+      .prepare('INSERT INTO favorites (category, item_id, label, created_at) VALUES (?, ?, ?, ?)')
+      .run(category, itemId, label ?? null, Date.now());
+    return { favorited: true, favorites: this.listFavorites(category) };
+  }
+
+  listClonedVoices(): ClonedVoiceRecord[] {
+    const rows = this.db
+      .prepare('SELECT json_data FROM cloned_voices ORDER BY updated_at DESC')
+      .all() as Array<{ json_data: string }>;
+    return rows.map((r) => JSON.parse(r.json_data) as ClonedVoiceRecord);
+  }
+
+  getClonedVoice(id: string): ClonedVoiceRecord | null {
+    const row = this.db
+      .prepare('SELECT json_data FROM cloned_voices WHERE id = ?')
+      .get(id) as { json_data: string } | undefined;
+    return row ? (JSON.parse(row.json_data) as ClonedVoiceRecord) : null;
+  }
+
+  saveClonedVoice(record: ClonedVoiceRecord): ClonedVoiceRecord {
+    const now = Date.now();
+    const normalized: ClonedVoiceRecord = { ...record, updatedAt: now, createdAt: record.createdAt || now };
+    this.db
+      .prepare(
+        `INSERT INTO cloned_voices (id, name, engine, json_data, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, engine = excluded.engine, json_data = excluded.json_data, updated_at = excluded.updated_at`
+      )
+      .run(normalized.id, normalized.name, normalized.engine, JSON.stringify(normalized), normalized.updatedAt);
+    return normalized;
+  }
+
+  deleteClonedVoice(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM cloned_voices WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  listRecapSnapshots(projectId?: string): RecapSnapshotRecord[] {
+    const rows = (
+      projectId
+        ? this.db
+            .prepare('SELECT json_data FROM recap_snapshots WHERE project_id = ? ORDER BY created_at DESC LIMIT 50')
+            .all(projectId)
+        : this.db.prepare('SELECT json_data FROM recap_snapshots ORDER BY created_at DESC LIMIT 50').all()
+    ) as Array<{ json_data: string }>;
+    return rows.map((r) => JSON.parse(r.json_data) as RecapSnapshotRecord);
+  }
+
+  saveRecapSnapshot(record: RecapSnapshotRecord): RecapSnapshotRecord {
+    this.db
+      .prepare(
+        `INSERT INTO recap_snapshots (id, project_id, name, mode, json_data, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, mode = excluded.mode, json_data = excluded.json_data`
+      )
+      .run(record.id, record.projectId, record.name, record.mode, JSON.stringify(record), record.createdAt || Date.now());
+    return record;
+  }
+
+  deleteRecapSnapshot(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM recap_snapshots WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  listFootageProjects(): FootageProjectRecord[] {
+    const rows = this.db
+      .prepare('SELECT json_data FROM footage_projects ORDER BY updated_at DESC')
+      .all() as Array<{ json_data: string }>;
+    return rows.map((r) => JSON.parse(r.json_data) as FootageProjectRecord);
+  }
+
+  saveFootageProject(record: FootageProjectRecord): FootageProjectRecord {
+    const now = Date.now();
+    const normalized: FootageProjectRecord = { ...record, updatedAt: now, createdAt: record.createdAt || now };
+    this.db
+      .prepare(
+        `INSERT INTO footage_projects (id, name, json_data, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, json_data = excluded.json_data, updated_at = excluded.updated_at`
+      )
+      .run(normalized.id, normalized.name, JSON.stringify(normalized), normalized.updatedAt);
+    return normalized;
+  }
+
+  deleteFootageProject(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM footage_projects WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 }

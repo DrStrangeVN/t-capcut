@@ -18,7 +18,18 @@ import {
 import {
   ProjectDatabase,
   TCapCutEngineServer,
+  ExportContentCacheManager,
   analyzeLongVideoForViralClips,
+  buildRecap7ActPlan,
+  canonicalWaveformKey,
+  compareSemver,
+  compute22RhythmFormulasFromPcm,
+  exportProjectArchiveZip,
+  extractHeatmapPeaks,
+  importProjectArchiveZip,
+  parseInnertubeHeatmapFromHtml,
+  parseVoiceScriptSegments,
+  rematchRecapSentence,
   applyChatCutPlan,
   buildChatCutPlan,
   buildLlmRequestSpec,
@@ -259,7 +270,7 @@ describe('@t-capcut/engine', () => {
       assert.equal(healthResp.status, 200);
       const healthJson = (await healthResp.json()) as { ok: boolean; version: string };
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, '11.0.0');
+      assert.equal(healthJson.version, '12.0.0');
 
       // Test SSE /api/export/start + /events progress stream
       const startRes = await fetch(`${url}/api/export/start`, {
@@ -597,7 +608,7 @@ describe('@t-capcut/engine', () => {
       });
       assert.equal(mcpListRes.status, 200);
       const mcpListJson = (await mcpListRes.json()) as { result: { tools: Array<{ name: string }> } };
-      assert.equal(mcpListJson.result.tools.length, 81);
+      assert.equal(mcpListJson.result.tools.length, 93);
 
       // Verify v8.0.0 CapCut Vault endpoints (cloned CapCut 3D LUT, Font, Sticker + Local Vault Sync + MCP fonts/templates search)
       const fontsListRes = await fetch(`${url}/api/presets/fonts`, { headers: authHeaders });
@@ -1540,6 +1551,89 @@ describe('@t-capcut/engine', () => {
       }
     } finally {
       await server.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates v12.0 P0-P2 core engines: script breaks, heatmap parser, 7-Act Recap, 22-formula rhythm DSP, export cache, zip archive, favorites & semver', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-v12-unit-'));
+    const db = new ProjectDatabase(path.join(tmpDir, 'tcapcut.sqlite'));
+    try {
+      // 1. Voice script <break time="..." /> parser
+      const segs = parseVoiceScriptSegments('Xin chào Trí. <break time="0.75s" /> Bắt đầu nào! <break time="300ms"/> Xong.');
+      assert.equal(segs.filter((s) => s.kind === 'break').length, 2);
+      assert.equal(segs.find((s) => s.kind === 'break')?.pauseMs, 750);
+
+      // 2. Heatmap HTML parser + viral peak finder
+      const fakeHtml = '"heatMarkerRenderer":{"timeRangeStartMillis":"10000","markerDurationMillis":"5000","heatMarkerIntensityScoreNormalized":0.95},"heatMarkerRenderer":{"timeRangeStartMillis":"15000","markerDurationMillis":"5000","heatMarkerIntensityScoreNormalized":0.4}';
+      const parsedMarkers = parseInnertubeHeatmapFromHtml(fakeHtml);
+      assert.equal(parsedMarkers.length, 2);
+      const peaks = extractHeatmapPeaks(parsedMarkers, 2);
+      assert.equal(peaks[0]?.startSec, 10);
+
+      // 3. 22-Formula Rhythm DSP over synthetic 120 BPM stereo 16kHz PCM
+      const sr = 16_000;
+      const durSec = 4;
+      const n = sr * durSec;
+      const left = new Float32Array(n);
+      const right = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        const beatPhase = (t * 2) % 1; // 120 BPM
+        const env = Math.exp(-beatPhase * 12);
+        const s = env * 0.65 * Math.sin(2 * Math.PI * 110 * t) + 0.08 * Math.sin(2 * Math.PI * 880 * t);
+        left[i] = s;
+        right[i] = s * 0.95;
+      }
+      const report = compute22RhythmFormulasFromPcm(left, right, sr, { filePath: '/tmp/synth.wav' });
+      assert.equal(report.formulas.length, 22);
+      assert.ok(report.estimatedBpm >= 60 && report.estimatedBpm <= 200);
+      assert.ok(['S', 'A', 'B', 'C', 'D'].includes(report.grade));
+
+      // 4. 7-Act AI Recap Plan + Rematch
+      const proj = db.createProject('p_recap_unit', 'Phim Hành Động Test');
+      const plan = buildRecap7ActPlan({ project: proj, mode: 'movie_recap', language: 'vi' });
+      assert.equal(plan.acts.length, 8); // Act 0 + Acts 1..7
+      assert.equal(plan.titleFormulas.length, 4);
+      assert.ok(plan.youtubeTimestamps.includes('00:00'));
+      const firstSent = plan.acts[0]!.sentences[0]!;
+      const rematched = rematchRecapSentence(plan, firstSent.id, { matchedStartSec: 4.5, matchedEndSec: 9.2, audioMode: 'ASMR_BREAK' });
+      assert.equal(rematched.acts[0]!.sentences[0]!.audioMode, 'ASMR_BREAK');
+      assert.equal(rematched.acts[0]!.sentences[0]!.matchedStartSec, 4.5);
+
+      // 5. Smart Content-Hash Export Cache + 3-Tier Waveform Cache
+      const cacheMgr = new ExportContentCacheManager(path.join(tmpDir, 'cache'), db);
+      const checkBefore = cacheMgr.checkGlSeamBatch(['abcdef123456']);
+      assert.deepEqual(checkBefore.misses, ['abcdef123456']);
+      await cacheMgr.storeGlSeamBinary({ hash: 'abcdef123456', codec: 'mp4', fps: 30, payload: Buffer.from('FAKE_MP4_DATA_12345') });
+      const checkAfter = cacheMgr.checkGlSeamBatch(['abcdef123456']);
+      assert.deepEqual(checkAfter.hits, ['abcdef123456']);
+      assert.equal(canonicalWaveformKey('clip_01_proxy.mp4'), canonicalWaveformKey('clip_01.mp4'));
+      cacheMgr.saveWaveformCache(proj.id, 'clip_01_proxy.mp4', [0.1, 0.5, 0.9], 48000);
+      const wfHit = cacheMgr.getWaveformCache(proj.id, 'clip_01.mp4');
+      assert.equal(wfHit.hit, true);
+      assert.equal(wfHit.peaks?.length, 3);
+
+      // 6. Project Archive .zip Export & Import
+      const zipOut = exportProjectArchiveZip(proj, { includeMedia: true });
+      assert.ok(zipOut.totalBytes > 100);
+      const imported = importProjectArchiveZip(zipOut.buffer, {
+        mediaDir: path.join(tmpDir, 'media'),
+        lutsDir: path.join(tmpDir, 'luts'),
+        newName: 'Restored Archive',
+      });
+      assert.equal(imported.project.name, 'Restored Archive');
+
+      // 7. Favorites CRUD + Semver compare
+      const fav1 = db.toggleFavorite('transitions', 'tr_whip_left', 'Whip Left');
+      assert.equal(fav1.favorited, true);
+      assert.equal(db.listFavorites('transitions').length, 1);
+      const fav2 = db.toggleFavorite('transitions', 'tr_whip_left');
+      assert.equal(fav2.favorited, false);
+      assert.equal(compareSemver('12.1.0', '12.0.0'), 1);
+      assert.equal(compareSemver('12.0.0', '12.0.0'), 0);
+    } finally {
+      db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

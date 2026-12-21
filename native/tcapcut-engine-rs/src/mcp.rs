@@ -201,7 +201,7 @@ impl McpEngine {
                         "version": ENGINE_VERSION
                     },
                     "instructions": format!(
-                        "Connected to T-CapCut Native Rust Engine ({} MCP tools, 1858+ offline CapCut Vault presets, SQLite WAL JSON-Patch Undo/Redo, async jobs via tcapcut_get_job_status).",
+                        "Connected to T-CapCut v12.0 Native Rust Engine ({} MCP tools: Footage Finder + Heatmap + Partial Cut, Voice Studio Pro + Zero-Shot Cloning + Timeline TTS, 7-Act AI Recap, 22-Formula Rhythm DSP, Project Archive .zip, Favorites, 1858+ offline CapCut Vault presets, SQLite WAL JSON-Patch Undo/Redo, async jobs via tcapcut_get_job_status).",
                         self.catalogs.mcp_tools.len()
                     )
                 }))

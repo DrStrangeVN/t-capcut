@@ -665,6 +665,28 @@ pub fn classify_tool_tier(tool: &Value, args: Option<&Value>) -> MusePermissionT
     {
         return MusePermissionTier::ReadOnly;
     }
+    if lower == "tcapcut_voice_clone_manage" {
+        let act = args
+            .and_then(|a| a.get("action"))
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        return match act {
+            "list" => MusePermissionTier::ReadOnly,
+            "delete" => MusePermissionTier::Full,
+            _ => MusePermissionTier::SafeControl,
+        };
+    }
+    if lower == "tcapcut_favorites_manage" {
+        let act = args
+            .and_then(|a| a.get("action"))
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        return if act == "list" {
+            MusePermissionTier::ReadOnly
+        } else {
+            MusePermissionTier::SafeControl
+        };
+    }
     if lower == "tcapcut_audit_timeline"
         && args.and_then(|a| a.get("autoFix")).and_then(Value::as_bool) == Some(true)
     {

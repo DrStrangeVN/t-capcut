@@ -41,6 +41,9 @@ import { handleExportInteropRoutes } from './routes/routes-export-interop.js';
 import { handleMediaPresetsRoutes } from './routes/routes-media-presets.js';
 import { handleProjectRoutes } from './routes/routes-projects.js';
 import { handleV11Routes } from './routes/routes-v11.js';
+import { handleV12Routes } from './routes/routes-v12.js';
+import { ExportContentCacheManager } from './export-cache-v12.js';
+import { FootageCutJobManager } from './footage-finder.js';
 import { probeMedia } from './media.js';
 import { WirelessLanImportManager } from './v11-synth-wireless.js';
 import { WatchFolderManager } from './watch-folder.js';
@@ -77,6 +80,9 @@ export class TCapCutEngineServer {
   exportJobs: Map<string, ExportJobRecord> = new Map();
   watchFolders: WatchFolderManager;
   wireless: WirelessLanImportManager;
+  footageJobs: FootageCutJobManager;
+  exportCache: ExportContentCacheManager;
+  voiceAbortControllers: Map<string, AbortController> = new Map();
   server: http.Server | null = null;
 
   constructor(paths: EnginePaths, sessionToken?: string) {
@@ -121,6 +127,9 @@ export class TCapCutEngineServer {
       getVisionBinaryPath: () => getAiCapabilities(this.paths.projectRoot, this.modelsDir).visionBinaryPath,
       onEvent: (ev, data) => this.broadcastStudioEvent(ev, data),
     });
+
+    this.footageJobs = new FootageCutJobManager(path.join(this.mediaDir, 'footage-cuts'));
+    this.exportCache = new ExportContentCacheManager(this.cacheDir, this.db);
 
     this.wireless = new WirelessLanImportManager({
       mediaDir: this.mediaDir,
@@ -309,7 +318,7 @@ export class TCapCutEngineServer {
     if (process.env.TCAPCUT_SKIP_RUNTIME_FILE === '1') return;
     const payload = JSON.stringify(
       {
-        version: '11.0.0',
+        version: '12.0.0',
         port,
         url: `http://127.0.0.1:${port}`,
         mcpUrl: `http://127.0.0.1:${port}/mcp`,
@@ -610,6 +619,9 @@ export class TCapCutEngineServer {
       renderProjectHeadless: (p, opts) => this.renderProjectHeadless(p, opts),
       watchFolders: this.watchFolders,
       wireless: this.wireless,
+      footageJobs: this.footageJobs,
+      exportCache: this.exportCache,
+      voiceAbortControllers: this.voiceAbortControllers,
     };
   }
 
@@ -902,7 +914,7 @@ export class TCapCutEngineServer {
       const authed = this.isAuthorized(req, reqUrl);
       sendJson(req, res, 200, {
         ok: true,
-        version: '11.0.0',
+        version: '12.0.0',
         port: this.activePort,
         mcpUrl: `http://127.0.0.1:${this.activePort}/mcp`,
         museMcpUrl: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -952,7 +964,7 @@ export class TCapCutEngineServer {
         }
         return sendJson(req, res, 200, {
           name: 'tcapcut-mcp-server',
-          version: '11.0.0',
+          version: '12.0.0',
           transport: 'streamable-http',
           endpoint: `http://127.0.0.1:${this.activePort}/mcp`,
           museEndpoint: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -1074,7 +1086,7 @@ export class TCapCutEngineServer {
       const headersObj = this.mcpRequireAuth ? { Authorization: `Bearer ${this.mcpBearerToken}` } : undefined;
       return sendJson(req, res, 200, {
         online: true,
-        version: '11.0.0',
+        version: '12.0.0',
         port: this.activePort,
         mcpUrl,
         requireAuth: this.mcpRequireAuth,
@@ -1110,6 +1122,7 @@ export class TCapCutEngineServer {
     if (await handleMediaPresetsRoutes(routeCtx, req, res, reqUrl, pathname)) return;
     if (await handleAiV9Routes(routeCtx, req, res, pathname)) return;
     if (await handleV11Routes(routeCtx, req, res, pathname)) return;
+    if (await handleV12Routes(routeCtx, req, res, reqUrl, pathname)) return;
     if (await handleExportInteropRoutes(routeCtx, req, res, reqUrl, pathname)) return;
 
     // 6. Serve built Studio frontend with injected session token

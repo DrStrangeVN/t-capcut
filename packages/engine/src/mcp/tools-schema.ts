@@ -1397,6 +1397,219 @@ export const MCP_TOOLS_V2: McpToolDefinition[] = [
     },
     annotations: { title: 'Metal GPU Optical Flow Slow-Mo', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+  // =========================================================================
+  // v12.0 — Footage Finder + Voice Studio Pro + 7-Act AI Recap + 22-Formula Rhythm + Archive ZIP + Favorites
+  // =========================================================================
+  {
+    name: 'tcapcut_footage_search',
+    description: 'Search YouTube footage with duration filter (all / short <=60s / long >4min), pagination, and publish dates for rapid sourcing into T-CapCut.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search keywords' },
+        filter: { type: 'string', enum: ['all', 'short', 'long'], description: 'Duration filter (default all)' },
+        limit: { type: 'number', description: 'Max results per page (default 10)' },
+        page: { type: 'number', description: '1-based page number (default 1)' },
+      },
+      required: ['query'],
+    },
+    annotations: { title: 'Search YouTube Footage', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: 'tcapcut_footage_heatmap',
+    description: 'Fetch and cache YouTube Most-Replayed heatmap intensity markers and top viral peak windows for a video URL or ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        videoId: { type: 'string', description: 'YouTube video ID (11 chars) or full URL' },
+        url: { type: 'string', description: 'Alternative YouTube URL parameter' },
+        forceRefresh: { type: 'boolean', description: 'Bypass disk cache (default false)' },
+      },
+    },
+    annotations: { title: 'Fetch YouTube Most-Replayed Heatmap', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: 'tcapcut_footage_cut_import',
+    description: 'Batch partial-section cut specific In/Out time ranges from a YouTube URL (via yt-dlp --download-sections without downloading the full video) or a local video file (FFmpeg) and optionally append clips onto a project timeline.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        videoUrl: { type: 'string', description: 'YouTube video URL' },
+        localSourcePath: { type: 'string', description: 'Optional local video file path for offline FFmpeg cutting' },
+        videoTitle: { type: 'string' },
+        ranges: {
+          type: 'array',
+          description: 'Array of { startSec, endSec, label?, qualityHeight? } cut windows',
+          items: { type: 'object' },
+        },
+        qualityHeight: { type: 'number', description: 'Target video height in pixels (default 1080)' },
+        projectId: { type: 'string', description: 'Target project ID to append cut clips onto' },
+        createNewProject: { type: 'boolean', description: 'Create a new project for the cuts if projectId omitted' },
+        projectName: { type: 'string' },
+        async: { type: 'boolean' },
+      },
+      required: ['ranges'],
+    },
+    annotations: { title: 'Batch Partial-Section Cut & Import Footage', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: 'tcapcut_voice_studio_voices',
+    description: 'List Voice Studio Pro TTS engines (Edge Neural, VieNeu v3 Turbo 23 VN presets, Audio8 INT4 multilingual, Kokoro, macOS Say), voice catalog, and saved zero-shot cloned voices.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        engine: { type: 'string', enum: ['edge-tts', 'vieneu-v3', 'audio8-int4', 'kokoro', 'macos-say'] },
+        language: { type: 'string', description: 'Optional language prefix filter (e.g. vi, en, ja, ko, zh)' },
+      },
+    },
+    annotations: { title: 'List Voice Studio Pro Engines & Voices', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_voice_studio_speak',
+    description: 'Synthesize voiceover with Voice Studio Pro supporting inline <break time="0.5s" /> pauses, VieNeu v3 Vietnamese presets, Audio8 INT4, zero-shot cloned voices, pacing pauseMs, speed/pitch, and optional timeline insertion with captions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Script text (supports inline <break time="0.5s" /> tags)' },
+        engine: { type: 'string', enum: ['edge-tts', 'vieneu-v3', 'audio8-int4', 'kokoro', 'macos-say'] },
+        voiceId: { type: 'string' },
+        clonedVoiceId: { type: 'string', description: 'Optional saved cloned voice ID' },
+        language: { type: 'string', description: 'Default vi' },
+        speed: { type: 'number', description: '0.5..2.0 (default 1.0)' },
+        pitchSemitones: { type: 'number', description: '-12..12 (default 0)' },
+        pauseMs: { type: 'number', description: 'Inter-sentence pause in ms (default 200)' },
+        projectId: { type: 'string', description: 'Optional project ID to insert generated audio & captions' },
+        insertAtSec: { type: 'number', description: 'Timeline insertion time in seconds (default 0)' },
+        insertCaptions: { type: 'boolean', description: 'Also add synced subtitle caption clip (default true)' },
+      },
+      required: ['text'],
+    },
+    annotations: { title: 'Synthesize Voice Studio Pro Speech', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_voice_clone_manage',
+    description: 'Manage local Zero-Shot Voice Clones (VieNeu v3 3-8s VN or Audio8 INT4 3-30s multilingual): list saved voices, create a denoised 48kHz clone profile from a sample file/base64, or delete a clone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'create', 'delete'], description: 'Default list' },
+        voiceId: { type: 'string', description: 'Required for delete' },
+        name: { type: 'string', description: 'Profile name for create' },
+        engine: { type: 'string', enum: ['vieneu-v3', 'audio8-int4'] },
+        language: { type: 'string', description: 'Default vi' },
+        samplePath: { type: 'string', description: 'Local path to 3-30s reference audio for create' },
+        audioBase64: { type: 'string', description: 'Alternative base64 audio payload for create' },
+        denoise: { type: 'boolean', description: 'Denoise reference audio before saving (default true)' },
+        referenceText: { type: 'string', description: 'Transcript of reference sample' },
+      },
+    },
+    annotations: { title: 'Manage Zero-Shot Cloned Voices', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_timeline_text_to_speech',
+    description: 'Generate synced voiceover audio clips directly underneath selected (or all) text/subtitle clips on the timeline using Voice Studio Pro or a cloned voice.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        clipIds: { type: 'array', items: { type: 'string' }, description: 'Specific text clip IDs (defaults to all text clips)' },
+        engine: { type: 'string', enum: ['edge-tts', 'vieneu-v3', 'audio8-int4', 'kokoro', 'macos-say'] },
+        voiceId: { type: 'string' },
+        clonedVoiceId: { type: 'string' },
+        language: { type: 'string' },
+        speed: { type: 'number' },
+        pitchSemitones: { type: 'number' },
+      },
+      required: ['projectId'],
+    },
+    annotations: { title: 'Timeline Text-to-Speech', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_ai_recap_plan',
+    description: 'Generate a 7-Act Movie/Documentary/Universal Recap blueprint with Act 0 Climax Hook, 4 viral title formulas, auto YouTube 7-Act Timestamps, and per-sentence AI_VOICE/ORIGINAL_VOICE/ASMR_BREAK scene mapping.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        sourceAssetId: { type: 'string' },
+        mode: { type: 'string', enum: ['movie_recap', 'discovery_process', 'universal_recap'] },
+        language: { type: 'string', description: 'Default vi' },
+        customScript: { type: 'string', description: 'Optional custom narration script' },
+        topicTitle: { type: 'string' },
+      },
+      required: ['projectId'],
+    },
+    annotations: { title: 'Plan 7-Act AI Movie/Doc Recap', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_ai_recap_build',
+    description: 'Assemble an audio-driven 7-Act AI Recap directly onto the project timeline using Voice Studio Pro or a cloned voice, keeping ORIGINAL_VOICE/ASMR_BREAK breathing windows and saving a Recap History Snapshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        plan: { type: 'object', description: 'Optional pre-generated RecapPlanRecord from tcapcut_ai_recap_plan' },
+        sourceAssetId: { type: 'string' },
+        mode: { type: 'string', enum: ['movie_recap', 'discovery_process', 'universal_recap'] },
+        language: { type: 'string' },
+        customScript: { type: 'string' },
+        topicTitle: { type: 'string' },
+        voiceEngine: { type: 'string', enum: ['edge-tts', 'vieneu-v3', 'audio8-int4', 'kokoro', 'macos-say'] },
+        voiceId: { type: 'string' },
+        clonedVoiceId: { type: 'string' },
+        synthesizeAudio: { type: 'boolean', description: 'Synthesize narration audio clips (default true)' },
+        async: { type: 'boolean' },
+      },
+      required: ['projectId'],
+    },
+    annotations: { title: 'Build 7-Act AI Recap Timeline', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_audio_rhythm_diagnose',
+    description: 'Run the 22-Formula Rhythm & Broadcast Audio DSP Analyzer (BPM, onset strength, dynamic range, crest factor, LUFS, true peak, stereo correlation, spectral centroid, rolloff, ZCR, beat grid stability, groove swing, loudness grade) on an audio/video file or project asset.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: 'Local audio or video file path' },
+        assetId: { type: 'string', description: 'Registered asset ID' },
+        projectId: { type: 'string', description: 'Project ID (picks first audio asset if filePath/assetId omitted)' },
+      },
+    },
+    annotations: { title: '22-Formula Rhythm & Audio DSP Diagnosis', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_project_archive_zip',
+    description: 'Export a self-contained portable Project Archive .zip (project.json + all referenced local media & .cube LUTs) or import an existing archive .zip cleanly into T-CapCut.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['export', 'import'], description: 'Default export' },
+        projectId: { type: 'string', description: 'Required for export' },
+        includeMedia: { type: 'boolean', description: 'Bundle referenced media files into archive (default true)' },
+        outputPath: { type: 'string', description: 'Optional output .zip file path for export' },
+        zipPath: { type: 'string', description: 'Input .zip file path for import' },
+        projectName: { type: 'string', description: 'Optional renamed title on import' },
+      },
+    },
+    annotations: { title: 'Export or Import Project Archive ZIP', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'tcapcut_favorites_manage',
+    description: 'List or toggle persistent Studio Favorites (★) across transitions, animations, stickers, VFX, text, LUTs, audio, templates, fonts, and voices.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'toggle'], description: 'Default list' },
+        category: {
+          type: 'string',
+          enum: ['fonts', 'text', 'vfx', 'luts', 'transitions', 'animations', 'music', 'sfx', 'stickers', 'voices', 'templates'],
+        },
+        itemId: { type: 'string', description: 'Preset or voice ID (required for toggle)' },
+        label: { type: 'string', description: 'Optional human-readable label' },
+      },
+    },
+    annotations: { title: 'Manage Global Favorites (★)', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 export const LEGACY_TOOL_ALIASES: Record<string, string> = {

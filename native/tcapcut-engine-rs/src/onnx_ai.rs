@@ -75,6 +75,36 @@ pub const ONNX_MODEL_REGISTRY: &[OnnxModelSpec] = &[
         execution_provider: "CoreMLExecutionProvider",
         description: "High-naturalness local multilingual neural TTS with zero cloud API fees.",
     },
+    OnnxModelSpec {
+        id: "vieneu-tts-v3-turbo",
+        name: "VieNeu-TTS v3 Turbo ONNX (48kHz Vietnamese + Clone)",
+        task: "voice_clone_tts",
+        filename: "vieneu_tts_v3_turbo.onnx",
+        download_url: "https://huggingface.co/pnnbao-ump/VieNeu-TTS/resolve/main/onnx/model.onnx",
+        approx_mb: 185,
+        execution_provider: "CoreMLExecutionProvider",
+        description: "48kHz Vietnamese neural TTS with 23 N/C/S presets and 3-8s zero-shot voice cloning.",
+    },
+    OnnxModelSpec {
+        id: "audio8-tts-0.6b-int4",
+        name: "Audio8-TTS 0.6B ONNX INT4 (Multilingual Clone)",
+        task: "voice_clone_tts",
+        filename: "audio8_tts_0.6b_int4.onnx",
+        download_url: "https://huggingface.co/onnx-community/audio8-tts-0.6b-ONNX/resolve/main/onnx/model_q4.onnx",
+        approx_mb: 360,
+        execution_provider: "CoreMLExecutionProvider",
+        description: "Quantized INT4 multilingual zero-shot voice cloning (3-30s sample) optimized for Apple Silicon.",
+    },
+    OnnxModelSpec {
+        id: "resemble-onnx-denoiser",
+        name: "Resemble Enhance ONNX Reference Denoiser",
+        task: "audio_denoise",
+        filename: "resemble_denoiser_fp16.onnx",
+        download_url: "https://huggingface.co/ResembleAI/resemble-enhance/resolve/main/enhancer_stage2/model.onnx",
+        approx_mb: 42,
+        execution_provider: "CoreMLExecutionProvider",
+        description: "Cleans microphone room noise and normalizes 3-30s reference audio before zero-shot voice cloning.",
+    },
 ];
 
 pub fn models_onnx_dir(data_dir: &Path) -> PathBuf {
@@ -373,7 +403,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tcapcut_onnx_test_{}", std::process::id()));
         let status = list_onnx_models_status(&dir);
         let models = status.get("models").and_then(Value::as_array);
-        assert_eq!(models.map(Vec::len), Some(5));
+        assert_eq!(models.map(Vec::len), Some(8));
         assert_eq!(status.get("installedCount").and_then(Value::as_u64), Some(0));
     }
 }

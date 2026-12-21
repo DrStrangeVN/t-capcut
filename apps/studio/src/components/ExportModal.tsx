@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileCode, FolderOpen, Image, ListPlus, Rocket, Sparkles, X, Zap } from 'lucide-react';
 import { US_PER_SEC, projectRequiresWysiwyg } from '@t-capcut/schema';
 import { engineApi } from '../engine/api';
+import { fetchExportCacheStats, purgeExportCache, type ExportCacheStats } from '../engine/ExportSeamCache';
 import { exportCoverFramePng, runWysiwygClientExport } from '../engine/WysiwygExporter';
 import { playbackClock } from '../engine/PlaybackClock';
 import { useEditorStore } from '../store/useEditorStore';
@@ -31,6 +32,7 @@ export const ExportModal: React.FC = () => {
   const [lastOutputPath, setLastOutputPath] = useState<string | null>(null);
   const [resultInfo, setResultInfo] = useState<string | null>(null);
   const [batchQueue, setBatchQueue] = useState<Array<{ projectId: string; name: string; mode: string }>>([]);
+  const [cacheStats, setCacheStats] = useState<ExportCacheStats | null>(null);
 
   const cancelFlagRef = useRef(false);
   const unsubSseRef = useRef<(() => void) | null>(null);
@@ -48,6 +50,7 @@ export const ExportModal: React.FC = () => {
     if (!userPickedMode) {
       setMode(parityAssessment.required ? 'wysiwyg-pipe' : 'native-metal');
     }
+    void fetchExportCacheStats().then(setCacheStats).catch(() => {});
   }, [open, parityAssessment.required, userPickedMode]);
 
   if (!open || !project) return null;
@@ -393,6 +396,38 @@ export const ExportModal: React.FC = () => {
                 <FolderOpen size={13} color="#22d3ee" /> Mở file trong Finder
               </button>
             )}
+          </div>
+        )}
+
+        {cacheStats && (
+          <div
+            style={{
+              padding: '7px 10px',
+              borderRadius: 10,
+              background: 'var(--raised)',
+              border: '1px solid var(--line)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              fontSize: 11,
+            }}
+          >
+            <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+              Smart Export Cache: {cacheStats.glSeams.count} GL seams · {cacheStats.textOverlays.count + cacheStats.filterOverlays.count + cacheStats.stickers.count} overlays · {(cacheStats.totalBytes / (1024 * 1024)).toFixed(2)} MB
+            </span>
+            <button
+              className="glass-btn"
+              style={{ fontSize: 10, padding: '3px 8px' }}
+              disabled={exporting || cacheStats.totalBytes === 0}
+              onClick={async () => {
+                const res = await purgeExportCache();
+                setCacheStats(await fetchExportCacheStats());
+                setStatusMessage(`Đã dọn Export Cache (${(res.clearedBytes / (1024 * 1024)).toFixed(2)} MB).`);
+              }}
+            >
+              Dọn Cache
+            </button>
           </div>
         )}
 

@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Archive,
   AudioWaveform,
   Bot,
   Clapperboard,
@@ -16,6 +17,7 @@ import {
   Keyboard,
   Layers,
   LayoutTemplate,
+  Mic,
   Moon,
   MoreHorizontal,
   PanelLeftClose,
@@ -23,16 +25,18 @@ import {
   Plug,
   QrCode,
   Redo2,
+  RefreshCw,
   Rocket,
   Sparkles,
   Sun,
   Undo2,
+  Upload,
   Wand2,
   Zap,
 } from 'lucide-react';
 import type { AspectRatioPreset } from '@t-capcut/schema';
 import { CAPCUT_FONTS_CATALOG } from '@t-capcut/presets/core';
-import { presetFontUrl } from './engine/api';
+import { engineApi, presetFontUrl } from './engine/api';
 import { LeftStudioPanel } from './components/LeftStudioPanel';
 import { PlayerViewport } from './components/PlayerViewport';
 import { RightInspector } from './components/RightInspector';
@@ -60,6 +64,10 @@ const WirelessImportModal = lazy(() => import('./components/WirelessImportModal'
 const MotionStudioModal = lazy(() => import('./components/MotionStudioModal').then((m) => ({ default: m.MotionStudioModal })));
 const AudioSynthModal = lazy(() => import('./components/AudioSynthModal').then((m) => ({ default: m.AudioSynthModal })));
 const AiHubV11Modal = lazy(() => import('./components/AiHubV11Modal').then((m) => ({ default: m.AiHubV11Modal })));
+const FootageFinderModal = lazy(() => import('./components/FootageFinderModal').then((m) => ({ default: m.FootageFinderModal })));
+const VoiceStudioV12Modal = lazy(() => import('./components/VoiceStudioV12Modal').then((m) => ({ default: m.VoiceStudioV12Modal })));
+const AiRecap7ActModal = lazy(() => import('./components/AiRecap7ActModal').then((m) => ({ default: m.AiRecap7ActModal })));
+const OtaUpdaterModal = lazy(() => import('./components/OtaUpdaterModal').then((m) => ({ default: m.OtaUpdaterModal })));
 
 const RATIOS: Array<Exclude<AspectRatioPreset, 'custom'>> = ['16:9', '9:16', '1:1', '4:3', '2.35:1'];
 
@@ -145,6 +153,12 @@ export const App: React.FC = () => {
   const [motionStudioOpen, setMotionStudioOpen] = useState(false);
   const [audioSynthOpen, setAudioSynthOpen] = useState(false);
   const [aiHubV11Open, setAiHubV11Open] = useState(false);
+  const [footageFinderOpen, setFootageFinderOpen] = useState(false);
+  const [voiceStudioOpen, setVoiceStudioOpen] = useState(false);
+  const [aiRecapOpen, setAiRecapOpen] = useState(false);
+  const [otaOpen, setOtaOpen] = useState(false);
+  const importZipRef = useRef<HTMLInputElement | null>(null);
+  const refreshProjectsList = useEditorStore((s) => s.refreshProjectsList);
 
   const nativeInsetLeft =
     typeof window !== 'undefined'
@@ -392,7 +406,7 @@ export const App: React.FC = () => {
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
             <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
-            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v11</span>
+            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v12</span>
           </div>
 
           <div style={{ width: 1, height: 18, background: 'var(--line2)', margin: '0 2px', flexShrink: 0 }} />
@@ -518,6 +532,16 @@ export const App: React.FC = () => {
               }}
               onClick={() => setMoreMenuOpen(false)}
             >
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setFootageFinderOpen(true)}>
+                <Flame size={13} style={{ color: 'var(--amber)' }} /> YouTube Footage Finder &amp; Heatmap
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setVoiceStudioOpen(true)}>
+                <Mic size={13} style={{ color: 'var(--cyan)' }} /> Voice Studio Pro &amp; Nhân Bản Giọng
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setAiRecapOpen(true)}>
+                <Clapperboard size={13} style={{ color: 'var(--indigo)' }} /> AI Movie / Doc Recap 7-Hồi
+              </button>
+              <div style={{ height: 1, background: 'var(--line2)', margin: '2px 0' }} />
               <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setWirelessOpen(true)}>
                 <QrCode size={13} style={{ color: 'var(--cyan)' }} /> Nhập QR Điện Thoại (Wi-Fi LAN)
               </button>
@@ -549,6 +573,27 @@ export const App: React.FC = () => {
               <div style={{ height: 1, background: 'var(--line2)', margin: '2px 0' }} />
               <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => void createProject(`Dự án ${projectsList.length + 1}`)}>
                 <FolderPlus size={13} /> Tạo dự án mới
+              </button>
+              <button
+                className="glass-btn"
+                style={{ justifyContent: 'flex-start' }}
+                disabled={!project}
+                onClick={() => {
+                  if (!project) return;
+                  const a = document.createElement('a');
+                  a.href = engineApi.exportProjectZipUrl(project.id, true);
+                  a.download = `${project.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.zip`;
+                  a.click();
+                  setStatusMessage(`Đang tải gói lưu trữ dự án "${project.name}.zip"...`);
+                }}
+              >
+                <Archive size={13} style={{ color: 'var(--cyan)' }} /> Xuất Gói Dự Án (.ZIP)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => importZipRef.current?.click()}>
+                <Upload size={13} style={{ color: 'var(--green)' }} /> Nhập Gói Dự Án (.ZIP)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setOtaOpen(true)}>
+                <RefreshCw size={13} style={{ color: 'var(--amber)' }} /> Kiểm Tra Cập Nhật OTA (v12)
               </button>
               <button className={`glass-btn ${templateHubOpen ? 'glass-btn-active' : ''}`} style={{ justifyContent: 'flex-start' }} onClick={() => setTemplateHubOpen(true)}>
                 <LayoutTemplate size={13} /> Kho Mẫu & Nhập CapCut Draft
@@ -676,7 +721,34 @@ export const App: React.FC = () => {
         {motionStudioOpen && <MotionStudioModal open={motionStudioOpen} onClose={() => setMotionStudioOpen(false)} />}
         {audioSynthOpen && <AudioSynthModal open={audioSynthOpen} onClose={() => setAudioSynthOpen(false)} />}
         {aiHubV11Open && <AiHubV11Modal open={aiHubV11Open} onClose={() => setAiHubV11Open(false)} />}
+        {footageFinderOpen && <FootageFinderModal open={footageFinderOpen} onClose={() => setFootageFinderOpen(false)} />}
+        {voiceStudioOpen && <VoiceStudioV12Modal open={voiceStudioOpen} onClose={() => setVoiceStudioOpen(false)} />}
+        {aiRecapOpen && <AiRecap7ActModal open={aiRecapOpen} onClose={() => setAiRecapOpen(false)} />}
+        {otaOpen && <OtaUpdaterModal open={otaOpen} onClose={() => setOtaOpen(false)} />}
       </Suspense>
+
+      <input
+        ref={importZipRef}
+        type="file"
+        accept=".zip"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void engineApi
+              .importProjectZip(file)
+              .then(async (res) => {
+                await refreshProjectsList();
+                await selectProject(res.project.id);
+                setStatusMessage(`Đã nhập dự án "${res.project.name}" (${res.extractedFiles} tệp media/LUT)!`);
+              })
+              .catch((err) => {
+                setErrorMessage(`Lỗi nhập gói ZIP: ${err instanceof Error ? err.message : String(err)}`);
+              });
+          }
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 };

@@ -52,6 +52,9 @@ export const VideoTransformTab: React.FC<
   const [videoSubTab, setVideoSubTab] = useState<'basic' | 'remove_bg' | 'mask' | 'retouch'>('basic');
   const [analyzingRetouch, setAnalyzingRetouch] = useState(false);
   const project = useEditorStore((s) => s.project);
+  const systemFonts = useEditorStore((s) => s.systemFonts);
+  const brushMaskErase = useEditorStore((s) => s.brushMaskErase);
+  const setBrushMaskErase = useEditorStore((s) => s.setBrushMaskErase);
 
   return (
     <>
@@ -521,6 +524,20 @@ export const VideoTransformTab: React.FC<
                   c.mask.bezierPoints = presetBezierPolygon('oval');
                   c.mask.bezierClosed = true;
                 }
+                if (sh === 'text' && !c.mask.textMask) {
+                  c.mask.textMask = {
+                    text: 'T-CAPCUT',
+                    fontFamily: 'Inter',
+                    fontSize: 120,
+                    fontWeight: 900,
+                    letterSpacing: 2,
+                    lineHeight: 1.1,
+                    align: 'center',
+                  };
+                }
+                if (sh === 'brush' && !c.mask.brushMask) {
+                  c.mask.brushMask = { strokes: [], defaultRadius: 0.05 };
+                }
               });
             }}
           >
@@ -532,7 +549,219 @@ export const VideoTransformTab: React.FC<
             <option value="linear">Chia đôi (Linear)</option>
             <option value="mirror">Gương (Mirror)</option>
             <option value="bezier">Đường cong Bezier (Pen Path)</option>
+            <option value="text">Mặt Nạ Chữ (Text Mask)</option>
+            <option value="brush">Cọ Vẽ Tự Do (Brush Mask)</option>
           </select>
+          {clip.mask.shape === 'text' && (
+            <div style={{ padding: 8, borderRadius: 10, background: 'rgba(167,139,250,0.08)', border: '1px solid rgba(167,139,250,0.28)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--indigo)' }}>
+                Text Mask · Hiển thị video xuyên qua nét chữ
+              </div>
+              <input
+                className="glass-input"
+                style={{ fontSize: 11.5 }}
+                value={clip.mask.textMask?.text ?? 'T-CAPCUT'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  previewSelectedClip((c) => {
+                    c.mask.textMask = {
+                      text: val,
+                      fontFamily: c.mask.textMask?.fontFamily ?? 'Inter',
+                      fontSize: c.mask.textMask?.fontSize ?? 120,
+                      fontWeight: c.mask.textMask?.fontWeight ?? 900,
+                      letterSpacing: c.mask.textMask?.letterSpacing ?? 2,
+                      lineHeight: c.mask.textMask?.lineHeight ?? 1.1,
+                      align: c.mask.textMask?.align ?? 'center',
+                    };
+                  });
+                }}
+                onBlur={() => void commitCurrentProject('Text Mask Content')}
+                placeholder="Nhập chữ làm mặt nạ..."
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 5 }}>
+                <select
+                  className="glass-select"
+                  style={{ fontSize: 10.5 }}
+                  value={clip.mask.textMask?.fontFamily ?? 'Inter'}
+                  onChange={(e) => {
+                    const ff = e.target.value;
+                    void updateSelectedClip('Text Mask Font', (c) => {
+                      c.mask.textMask = {
+                        text: c.mask.textMask?.text ?? 'T-CAPCUT',
+                        fontFamily: ff,
+                        fontSize: c.mask.textMask?.fontSize ?? 120,
+                        fontWeight: c.mask.textMask?.fontWeight ?? 900,
+                        letterSpacing: c.mask.textMask?.letterSpacing ?? 2,
+                        lineHeight: c.mask.textMask?.lineHeight ?? 1.1,
+                        align: c.mask.textMask?.align ?? 'center',
+                      };
+                    });
+                  }}
+                >
+                  {systemFonts.slice(0, 30).map((fn) => (
+                    <option key={fn} value={fn}>
+                      {fn}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="glass-select"
+                  style={{ fontSize: 10.5 }}
+                  value={clip.mask.textMask?.align ?? 'center'}
+                  onChange={(e) => {
+                    const al = e.target.value as 'left' | 'center' | 'right';
+                    void updateSelectedClip('Text Mask Align', (c) => {
+                      c.mask.textMask = {
+                        text: c.mask.textMask?.text ?? 'T-CAPCUT',
+                        fontFamily: c.mask.textMask?.fontFamily ?? 'Inter',
+                        fontSize: c.mask.textMask?.fontSize ?? 120,
+                        fontWeight: c.mask.textMask?.fontWeight ?? 900,
+                        letterSpacing: c.mask.textMask?.letterSpacing ?? 2,
+                        lineHeight: c.mask.textMask?.lineHeight ?? 1.1,
+                        align: al,
+                      };
+                    });
+                  }}
+                >
+                  <option value="left">Trái</option>
+                  <option value="center">Giữa</option>
+                  <option value="right">Phải</option>
+                </select>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div>
+                  <div style={{ fontSize: 10 }}>Cỡ chữ ({clip.mask.textMask?.fontSize ?? 120})</div>
+                  <input
+                    type="range"
+                    className="glass-slider"
+                    min={28}
+                    max={260}
+                    step={4}
+                    value={clip.mask.textMask?.fontSize ?? 120}
+                    onChange={(e) => {
+                      const fs = Number(e.target.value);
+                      previewSelectedClip((c) => {
+                        c.mask.textMask = {
+                          text: c.mask.textMask?.text ?? 'T-CAPCUT',
+                          fontFamily: c.mask.textMask?.fontFamily ?? 'Inter',
+                          fontSize: fs,
+                          fontWeight: c.mask.textMask?.fontWeight ?? 900,
+                          letterSpacing: c.mask.textMask?.letterSpacing ?? 2,
+                          lineHeight: c.mask.textMask?.lineHeight ?? 1.1,
+                          align: c.mask.textMask?.align ?? 'center',
+                        };
+                      });
+                    }}
+                    onPointerUp={() => void commitCurrentProject('Text Mask Size')}
+                  />
+                </div>
+                <div>
+                  <div style={{ fontSize: 10 }}>Giãn chữ ({clip.mask.textMask?.letterSpacing ?? 2})</div>
+                  <input
+                    type="range"
+                    className="glass-slider"
+                    min={-8}
+                    max={32}
+                    step={1}
+                    value={clip.mask.textMask?.letterSpacing ?? 2}
+                    onChange={(e) => {
+                      const ls = Number(e.target.value);
+                      previewSelectedClip((c) => {
+                        c.mask.textMask = {
+                          text: c.mask.textMask?.text ?? 'T-CAPCUT',
+                          fontFamily: c.mask.textMask?.fontFamily ?? 'Inter',
+                          fontSize: c.mask.textMask?.fontSize ?? 120,
+                          fontWeight: c.mask.textMask?.fontWeight ?? 900,
+                          letterSpacing: ls,
+                          lineHeight: c.mask.textMask?.lineHeight ?? 1.1,
+                          align: c.mask.textMask?.align ?? 'center',
+                        };
+                      });
+                    }}
+                    onPointerUp={() => void commitCurrentProject('Text Mask Spacing')}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+          {clip.mask.shape === 'brush' && (
+            <div style={{ padding: 8, borderRadius: 10, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.28)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--green)' }}>
+                Brush Mask · Giữ chuột &amp; tô trực tiếp lên Video Player ({clip.mask.brushMask?.strokes?.length ?? 0} nét)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                <button
+                  className={`glass-btn ${!brushMaskErase ? 'glass-btn-active' : ''}`}
+                  style={{ fontSize: 10.5, justifyContent: 'center' }}
+                  onClick={() => setBrushMaskErase(false)}
+                >
+                  Cọ Tô (Paint)
+                </button>
+                <button
+                  className={`glass-btn ${brushMaskErase ? 'glass-btn-active' : ''}`}
+                  style={{ fontSize: 10.5, justifyContent: 'center' }}
+                  onClick={() => setBrushMaskErase(true)}
+                >
+                  Cục Tẩy (Erase)
+                </button>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10 }}>
+                <span>Kích thước đầu cọ</span>
+                <span className="mono">{Math.round((clip.mask.brushMask?.defaultRadius ?? 0.05) * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                className="glass-slider"
+                min={0.01}
+                max={0.2}
+                step={0.005}
+                value={clip.mask.brushMask?.defaultRadius ?? 0.05}
+                onChange={(e) => {
+                  const r = Number(e.target.value);
+                  previewSelectedClip((c) => {
+                    c.mask.brushMask = {
+                      strokes: c.mask.brushMask?.strokes ?? [],
+                      defaultRadius: r,
+                    };
+                  });
+                }}
+                onPointerUp={() => void commitCurrentProject('Brush Mask Radius')}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                <button
+                  className="glass-btn"
+                  style={{ fontSize: 10, justifyContent: 'center' }}
+                  disabled={!clip.mask.brushMask?.strokes?.length}
+                  onClick={() =>
+                    void updateSelectedClip('Hoàn tác nét Brush', (c) => {
+                      const arr = c.mask.brushMask?.strokes ?? [];
+                      c.mask.brushMask = {
+                        strokes: arr.slice(0, -1),
+                        defaultRadius: c.mask.brushMask?.defaultRadius ?? 0.05,
+                      };
+                    })
+                  }
+                >
+                  Hoàn tác 1 nét
+                </button>
+                <button
+                  className="glass-btn"
+                  style={{ fontSize: 10, justifyContent: 'center' }}
+                  disabled={!clip.mask.brushMask?.strokes?.length}
+                  onClick={() =>
+                    void updateSelectedClip('Xóa toàn bộ Brush Mask', (c) => {
+                      c.mask.brushMask = {
+                        strokes: [],
+                        defaultRadius: c.mask.brushMask?.defaultRadius ?? 0.05,
+                      };
+                    })
+                  }
+                >
+                  Xóa hết nét
+                </button>
+              </div>
+            </div>
+          )}
           {clip.mask.shape === 'bezier' && (
             <div style={{ padding: 8, borderRadius: 10, background: 'rgba(34,211,238,0.08)', border: '1px solid rgba(34,211,238,0.24)', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--cyan)' }}>

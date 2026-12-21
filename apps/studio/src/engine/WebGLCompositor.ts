@@ -553,7 +553,7 @@ void main() {
     }
   }
 
-  if (uMaskShape == 7 && uHasBezierMask == 1) {
+  if ((uMaskShape == 7 || uMaskShape == 8 || uMaskShape == 9) && uHasBezierMask == 1) {
     float bm = texture(uBezierMaskTexture, clamp(uv, 0.0, 1.0)).a;
     if (uMaskInverted == 1) bm = 1.0 - bm;
     alpha *= bm;
@@ -1382,6 +1382,8 @@ const MASK_SHAPE_INDEX: Record<Clip['mask']['shape'], number> = {
   heart: 5,
   star: 6,
   bezier: 7,
+  text: 8,
+  brush: 9,
 };
 
 const HSL_KEYS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const;
@@ -1722,28 +1724,149 @@ void main() {
   }
 
   private uploadBezierMask(clip: Clip, localUs: Microseconds): boolean {
-    if (clip.mask.shape !== 'bezier') return false;
-    const pts = evaluateBezierMaskAtTime(clip.mask, localUs);
-    if (pts.length < 3 || typeof document === 'undefined') return false;
+    const shape = clip.mask.shape;
+    if (shape !== 'bezier' && shape !== 'text' && shape !== 'brush') return false;
+    if (typeof document === 'undefined') return false;
+
     const feather = Math.max(0, Math.min(0.5, clip.mask.feather ?? 0));
     const expand = Math.max(-0.5, Math.min(0.5, clip.mask.expand ?? 0));
+    const gl = this.gl;
+
+    const ensureMaskCanvas = (): CanvasRenderingContext2D | null => {
+      if (!this.bezierMaskCanvas) {
+        this.bezierMaskCanvas = document.createElement('canvas');
+        this.bezierMaskCanvas.width = 512;
+        this.bezierMaskCanvas.height = 512;
+        this.bezierMaskCtx = this.bezierMaskCanvas.getContext('2d');
+      }
+      return this.bezierMaskCtx;
+    };
+
+    if (shape === 'text') {
+      const tm = clip.mask.textMask ?? {
+        text: 'T-CAPCUT',
+        fontFamily: 'Inter',
+        fontSize: 120,
+        fontWeight: 900,
+        letterSpacing: 2,
+        lineHeight: 1.1,
+        align: 'center' as const,
+      };
+      const textVal = (tm.text || '').trim();
+      if (!textVal) return false;
+      const cx = clip.mask.centerX ?? 0.5;
+      const cy = clip.mask.centerY ?? 0.5;
+      const rot = clip.mask.rotation ?? 0;
+      const sig = `text:${clip.id}:${textVal}:${tm.fontFamily}:${tm.fontSize}:${tm.fontWeight}:${tm.letterSpacing}:${tm.lineHeight}:${tm.align}:${cx.toFixed(3)}:${cy.toFixed(3)}:${rot.toFixed(1)}:${feather.toFixed(3)}:${clip.mask.width.toFixed(2)}:${clip.mask.height.toFixed(2)}`;
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.bezierMaskTexture);
+      if (sig === this.lastBezierSig) return true;
+      this.lastBezierSig = sig;
+
+      const ctx = ensureMaskCanvas();
+      if (!ctx || !this.bezierMaskCanvas) return false;
+      const S = 512;
+      ctx.clearRect(0, 0, S, S);
+      ctx.save();
+      if (feather > 0.002) {
+        ctx.filter = `blur(${(feather * S * 0.22).toFixed(1)}px)`;
+      }
+      ctx.translate(cx * S, cy * S);
+      if (rot !== 0) ctx.rotate((rot * Math.PI) / 180);
+      const scaleX = Math.max(0.2, (clip.mask.width || 0.6) / 0.6);
+      const scaleY = Math.max(0.2, (clip.mask.height || 0.4) / 0.4);
+      ctx.scale(scaleX, scaleY);
+      const pxSize = Math.max(14, Math.round((tm.fontSize || 120) * (S / 540)));
+      ctx.font = `${tm.fontWeight || 900} ${pxSize}px "${tm.fontFamily || 'Inter'}", -apple-system, sans-serif`;
+      ctx.textAlign = tm.align || 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      const lines = textVal.split(/\r?\n/);
+      const stepY = pxSize * (tm.lineHeight || 1.1);
+      const startY = -((lines.length - 1) * stepY) / 2;
+      const spacing = tm.letterSpacing ?? 0;
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li] ?? '';
+        const y = startY + li * stepY;
+        if (Math.abs(spacing) < 0.5) {
+          ctx.fillText(line, 0, y);
+        } else {
+          const chars = Array.from(line);
+          const widths = chars.map((ch) => ctx.measureText(ch).width);
+          const totalW = widths.reduce((a, b) => a + b, 0) + spacing * Math.max(0, chars.length - 1);
+          let curX = tm.align === 'left' ? 0 : tm.align === 'right' ? -totalW : -totalW / 2;
+          const prevAlign: CanvasTextAlign = ctx.textAlign;
+          ctx.textAlign = 'left';
+          for (let ci = 0; ci < chars.length; ci++) {
+            ctx.fillText(chars[ci]!, curX, y);
+            curX += widths[ci]! + spacing;
+          }
+          ctx.textAlign = prevAlign;
+        }
+      }
+      ctx.restore();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.bezierMaskCanvas);
+      return true;
+    }
+
+    if (shape === 'brush') {
+      const strokes = clip.mask.brushMask?.strokes ?? [];
+      if (strokes.length === 0) return false;
+      const sig = `brush:${clip.id}:${feather.toFixed(3)}:${strokes.length}:${strokes
+        .map((st) => `${st.id}:${st.erase ? 'e' : 'p'}:${st.radius.toFixed(3)}:${st.points.length}:${st.points[st.points.length - 1]?.x.toFixed(3) ?? 0},${st.points[st.points.length - 1]?.y.toFixed(3) ?? 0}`)
+        .join('|')}`;
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.bezierMaskTexture);
+      if (sig === this.lastBezierSig) return true;
+      this.lastBezierSig = sig;
+
+      const ctx = ensureMaskCanvas();
+      if (!ctx || !this.bezierMaskCanvas) return false;
+      const S = 512;
+      ctx.clearRect(0, 0, S, S);
+      ctx.save();
+      if (feather > 0.002) {
+        ctx.filter = `blur(${(feather * S * 0.22).toFixed(1)}px)`;
+      }
+      for (const stroke of strokes) {
+        if (!stroke.points || stroke.points.length === 0) continue;
+        const rPx = Math.max(2, (stroke.radius || 0.04) * S);
+        ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
+        ctx.strokeStyle = stroke.erase ? '#000000' : '#ffffff';
+        ctx.fillStyle = stroke.erase ? '#000000' : '#ffffff';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = rPx * 2;
+        if (stroke.points.length === 1) {
+          ctx.beginPath();
+          ctx.arc(stroke.points[0]!.x * S, stroke.points[0]!.y * S, rPx, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(stroke.points[0]!.x * S, stroke.points[0]!.y * S);
+          for (let i = 1; i < stroke.points.length; i++) {
+            ctx.lineTo(stroke.points[i]!.x * S, stroke.points[i]!.y * S);
+          }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.bezierMaskCanvas);
+      return true;
+    }
+
+    const pts = evaluateBezierMaskAtTime(clip.mask, localUs);
+    if (pts.length < 3) return false;
     const closed = clip.mask.bezierClosed !== false;
     const sig = `${clip.id}:${closed}:${feather.toFixed(3)}:${expand.toFixed(3)}:${pts
       .map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.inX.toFixed(3)},${p.inY.toFixed(3)},${p.outX.toFixed(3)},${p.outY.toFixed(3)}`)
       .join('|')}`;
-    const gl = this.gl;
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, this.bezierMaskTexture);
     if (sig === this.lastBezierSig) return true;
     this.lastBezierSig = sig;
 
-    if (!this.bezierMaskCanvas) {
-      this.bezierMaskCanvas = document.createElement('canvas');
-      this.bezierMaskCanvas.width = 512;
-      this.bezierMaskCanvas.height = 512;
-      this.bezierMaskCtx = this.bezierMaskCanvas.getContext('2d');
-    }
-    const ctx = this.bezierMaskCtx;
+    const ctx = ensureMaskCanvas();
     if (!ctx || !this.bezierMaskCanvas) return false;
     const S = 512;
     ctx.clearRect(0, 0, S, S);
