@@ -440,10 +440,34 @@ export function applyTranscriptEdits(
   next.clips = nextClips;
   next.updatedAt = Date.now();
   const savedUs = cuts.reduce((acc, c) => acc + (c.endUs - c.startUs), 0);
+  const savedDurationSec = Math.round((savedUs / US_PER_SEC) * 100) / 100;
+  const batchId = `ae_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const historyList = Array.isArray(next.autoEditHistory) ? [...next.autoEditHistory] : [];
+  historyList.push({
+    id: batchId,
+    createdAt: Date.now(),
+    revisionBefore: typeof project.revision === 'number' ? project.revision : 1,
+    savedDurationSec,
+    cuts: cuts.map((c, idx) => ({
+      id: `${batchId}_c${idx + 1}`,
+      startUs: c.startUs,
+      endUs: c.endUs,
+      reason: c.reason,
+      label:
+        c.reason === 'silence'
+          ? `Im lặng ${((c.endUs - c.startUs) / US_PER_SEC).toFixed(2)}s`
+          : c.reason === 'filler'
+            ? `Từ đệm (${((c.endUs - c.startUs) / US_PER_SEC).toFixed(2)}s)`
+            : `Đoạn cắt #${idx + 1}`,
+      restored: false,
+    })),
+    snapshotClipsBefore: structuredClone(project.clips),
+  });
+  next.autoEditHistory = historyList.slice(-12);
   return {
     project: next,
     removedSpans: cuts,
-    savedDurationSec: Math.round((savedUs / US_PER_SEC) * 100) / 100,
+    savedDurationSec,
     cutCount: cuts.length,
     crossfadeMs,
   };

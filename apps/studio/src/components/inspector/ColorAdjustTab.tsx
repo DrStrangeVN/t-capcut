@@ -261,15 +261,167 @@ export const ColorAdjustTab: React.FC<
       )}
 
       {adjustSubTab === 'wheels' && (
-        <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ fontSize: 11, fontWeight: 600 }}>Color Wheels (Lift / Gamma / Gain)</div>
+        <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, fontWeight: 700 }}>2D Color Wheels (Lift / Gamma / Gain)</span>
+            <button
+              className="glass-btn"
+              style={{ padding: '2px 7px', fontSize: 10 }}
+              onClick={() =>
+                void updateSelectedClip('Reset Color Wheels', (c) => {
+                  c.colorGrade.wheels.lift = [0, 0, 0];
+                  c.colorGrade.wheels.gamma = [0, 0, 0];
+                  c.colorGrade.wheels.gain = [0, 0, 0];
+                })
+              }
+            >
+              Reset
+            </button>
+          </div>
+          <div style={{ fontSize: 9.5, color: 'var(--text-secondary)' }}>
+            Kéo điểm màu trong vòng tròn 2D · Double-click vòng để đặt lại về 0
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+            {(['lift', 'gamma', 'gain'] as const).map((wheel) => {
+              const [r, g, b] = clip.colorGrade.wheels[wheel];
+              const lumaOffset = (r + g + b) / 3;
+              // Project RGB offsets onto 2D chromatic plane (R at 0°, G at 120°, B at 240°)
+              const dr = r - lumaOffset;
+              const dg = g - lumaOffset;
+              const db = b - lumaOffset;
+              const rawX = (dr - 0.5 * dg - 0.5 * db) * 2.2;
+              const rawY = (-0.866 * dg + 0.866 * db) * 2.2;
+              const mag = Math.hypot(rawX, rawY);
+              const px = mag > 1 ? rawX / mag : rawX;
+              const py = mag > 1 ? rawY / mag : rawY;
+
+              const applyWheelPointer = (el: HTMLDivElement, clientX: number, clientY: number) => {
+                const rect = el.getBoundingClientRect();
+                const cx = rect.left + rect.width * 0.5;
+                const cy = rect.top + rect.height * 0.5;
+                const rad = Math.max(12, rect.width * 0.44);
+                let nx = (clientX - cx) / rad;
+                let ny = (clientY - cy) / rad;
+                const len = Math.hypot(nx, ny);
+                if (len > 1) {
+                  nx /= len;
+                  ny /= len;
+                }
+                const scale = 0.42;
+                const nr = Math.max(-0.5, Math.min(0.5, lumaOffset + nx * scale));
+                const ng = Math.max(-0.5, Math.min(0.5, lumaOffset + (-0.5 * nx - 0.866 * ny) * scale));
+                const nb = Math.max(-0.5, Math.min(0.5, lumaOffset + (-0.5 * nx + 0.866 * ny) * scale));
+                previewSelectedClip((c) => {
+                  c.colorGrade.wheels[wheel] = [
+                    Number(nr.toFixed(3)),
+                    Number(ng.toFixed(3)),
+                    Number(nb.toFixed(3)),
+                  ];
+                });
+              };
+
+              return (
+                <div key={wheel} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>
+                    {wheel}
+                  </div>
+                  <div
+                    role="slider"
+                    aria-label={`${wheel} color wheel`}
+                    aria-valuenow={Math.round(mag * 100)}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      applyWheelPointer(e.currentTarget, e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) => {
+                      if (e.buttons !== 1) return;
+                      applyWheelPointer(e.currentTarget, e.clientX, e.clientY);
+                    }}
+                    onPointerUp={() => void commitCurrentProject(`Color Wheel ${wheel}`)}
+                    onDoubleClick={() =>
+                      void updateSelectedClip(`Reset Wheel ${wheel}`, (c) => {
+                        c.colorGrade.wheels[wheel] = [0, 0, 0];
+                      })
+                    }
+                    style={{
+                      position: 'relative',
+                      width: 82,
+                      height: 82,
+                      borderRadius: '50%',
+                      cursor: 'crosshair',
+                      touchAction: 'none',
+                      background:
+                        'radial-gradient(circle, rgba(226,232,240,0.92) 0%, rgba(148,163,184,0.22) 48%, rgba(15,23,42,0.55) 100%), conic-gradient(from 90deg, #ef4444, #f59e0b, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)',
+                      border: '1.5px solid var(--line2)',
+                      boxShadow: 'inset 0 0 12px rgba(0,0,0,0.45)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: '50%',
+                        top: '50%',
+                        width: 6,
+                        height: 6,
+                        transform: 'translate(-50%, -50%)',
+                        borderRadius: '50%',
+                        border: '1px solid rgba(255,255,255,0.45)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: `${50 + px * 42}%`,
+                        top: `${50 + py * 42}%`,
+                        width: 12,
+                        height: 12,
+                        transform: 'translate(-50%, -50%)',
+                        borderRadius: '50%',
+                        background: '#ffffff',
+                        border: '2px solid #090d16',
+                        boxShadow: '0 0 8px rgba(34,211,238,0.85)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    className="glass-slider"
+                    title={`${wheel} Master Luma`}
+                    style={{ width: '100%' }}
+                    min={-0.35}
+                    max={0.35}
+                    step={0.01}
+                    value={Number(lumaOffset.toFixed(2))}
+                    onChange={(e) => {
+                      const nextLuma = Number(e.target.value);
+                      const delta = nextLuma - lumaOffset;
+                      previewSelectedClip((c) => {
+                        const cur = c.colorGrade.wheels[wheel];
+                        c.colorGrade.wheels[wheel] = [
+                          Math.max(-0.5, Math.min(0.5, Number((cur[0] + delta).toFixed(3)))),
+                          Math.max(-0.5, Math.min(0.5, Number((cur[1] + delta).toFixed(3)))),
+                          Math.max(-0.5, Math.min(0.5, Number((cur[2] + delta).toFixed(3)))),
+                        ];
+                      });
+                    }}
+                    onPointerUp={() => void commitCurrentProject(`Wheel ${wheel} Luma`)}
+                  />
+                  <div className="mono" style={{ fontSize: 8.5, color: 'var(--text-secondary)', textAlign: 'center' }}>
+                    {r.toFixed(2)} · {g.toFixed(2)} · {b.toFixed(2)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
           {(['lift', 'gamma', 'gain'] as const).map((wheel) => (
-            <div key={wheel} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-              <div style={{ fontSize: 10.5, textTransform: 'uppercase', color: 'var(--muted)' }}>{wheel}</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+            <div key={`${wheel}-fine`} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div style={{ fontSize: 9.5, textTransform: 'uppercase', color: 'var(--muted)' }}>{wheel} (Fine RGB)</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
                 {(['R', 'G', 'B'] as const).map((ch, idx) => (
-                  <div key={ch} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span className="mono" style={{ fontSize: 9.5, color: idx === 0 ? 'var(--rose)' : idx === 1 ? 'var(--green)' : 'var(--cyan)' }}>
+                  <div key={ch} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    <span className="mono" style={{ fontSize: 9, color: idx === 0 ? 'var(--rose)' : idx === 1 ? 'var(--green)' : 'var(--cyan)' }}>
                       {ch} {clip.colorGrade.wheels[wheel][idx].toFixed(2)}
                     </span>
                     <input
@@ -277,7 +429,7 @@ export const ColorAdjustTab: React.FC<
                       className="glass-slider"
                       min={-0.5}
                       max={0.5}
-                      step={0.02}
+                      step={0.01}
                       value={clip.colorGrade.wheels[wheel][idx]}
                       onChange={(e) => {
                         const val = Number(e.target.value);

@@ -30,7 +30,7 @@ function slimItem(item) {
 }
 
 const fullCatalog = {
-  version: '9.0.0',
+  version: '11.0.0',
   generatedAt: Date.now(),
   catalogs: {
     vfx: presets.VFX_CATALOG.map(slimItem),
@@ -59,7 +59,7 @@ const catalogOut = path.join(outDir, 'full-catalog-index.json');
 fs.writeFileSync(catalogOut, JSON.stringify(fullCatalog), 'utf8');
 
 const mcpManifest = {
-  version: '9.0.0',
+  version: '11.0.0',
   tools: MCP_TOOLS_V2,
   resources: MCP_RESOURCES,
   prompts: MCP_PROMPTS,

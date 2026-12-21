@@ -1,4 +1,5 @@
 import {
+  evaluateBezierMaskAtTime,
   getClipPropertyAtTime,
   resolveEffectiveClips,
   type BlendMode,
@@ -242,12 +243,29 @@ uniform sampler2D uMaskTexture;
 uniform sampler2D uLutTexture;
 uniform sampler2D uBackBuffer;
 uniform sampler2D uCurvesTexture;
+uniform sampler2D uBezierMaskTexture;
 
 uniform int uHasMattingMask;
+uniform int uHasBezierMask;
 uniform int uHasLut;
 uniform float uLutSize;
 uniform float uLutIntensity;
 uniform int uHasCurves;
+
+uniform int uStrokeEnabled;
+uniform vec3 uStrokeColor;
+uniform float uStrokeWidth;
+uniform float uStrokeOpacity;
+uniform int uStrokeStyle;
+uniform float uTimeSec;
+
+uniform float uRetouchSmooth;
+uniform float uRetouchGlow;
+uniform vec2 uRetouchTeethEye;
+uniform vec4 uRetouchSculpt;
+uniform vec4 uRetouchLip;
+uniform vec4 uRetouchBlush;
+uniform float uRetouchContour;
 
 uniform float uOpacity;
 uniform vec4 uCrop;
@@ -387,9 +405,95 @@ void main() {
   }
 
   vec2 uv = vUv;
-  vec4 texel = texture(uTexture, uv);
+  // v11 P1: 3D Face & Body Sculpting subtle spatial warp
+  if (uRetouchSculpt.x > 0.005 || uRetouchSculpt.y > 0.005 || uRetouchSculpt.z > 0.005 || uRetouchSculpt.w > 0.005) {
+    vec2 fCenter = vec2(0.5, 0.34);
+    vec2 dFace = uv - fCenter;
+    float rFace = length(dFace * vec2(1.15, 1.45));
+    if (rFace < 0.32 && (uRetouchSculpt.x > 0.005 || uRetouchSculpt.y > 0.005)) {
+      float falloff = smoothstep(0.32, 0.02, rFace);
+      float jawBias = smoothstep(-0.04, 0.14, dFace.y);
+      float slimAmt = (uRetouchSculpt.x * 0.095 + uRetouchSculpt.y * 0.075 * jawBias) * falloff;
+      uv.x = fCenter.x + dFace.x * (1.0 + slimAmt);
+    }
+    if (uRetouchSculpt.z > 0.005) {
+      vec2 dBody = uv - vec2(0.5, 0.64);
+      float rBody = length(dBody * vec2(1.0, 1.2));
+      if (rBody < 0.36) {
+        float bf = smoothstep(0.36, 0.05, rBody);
+        uv.x = 0.5 + dBody.x * (1.0 + uRetouchSculpt.z * 0.085 * bf);
+      }
+    }
+    if (uRetouchSculpt.w > 0.005 && uv.y > 0.56) {
+      float lf = smoothstep(0.56, 0.96, uv.y);
+      uv.y = clamp(uv.y - lf * uRetouchSculpt.w * 0.055, 0.0, 1.0);
+    }
+  }
+  vec4 texel = texture(uTexture, clamp(uv, 0.0, 1.0));
   vec3 col = texel.rgb;
   float alpha = texel.a * uOpacity;
+
+  // v11 P1: Edge-preserving skin-tone bilateral smoothing + portrait retouch & makeup
+  if (uRetouchSmooth > 0.01) {
+    float skinProb = smoothstep(0.22, 0.45, col.r)
+      * smoothstep(0.02, 0.18, col.r - col.b)
+      * smoothstep(0.0, 0.14, col.r - col.g * 0.85)
+      * smoothstep(0.15, 0.35, col.g);
+    if (skinProb > 0.02) {
+      vec3 acc = col;
+      float wSum = 1.0;
+      float rad = 1.6 + uRetouchSmooth * 3.8;
+      vec2 offsets[8] = vec2[8](
+        vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+        vec2(0.7, 0.7), vec2(-0.7, 0.7), vec2(0.7, -0.7), vec2(-0.7, -0.7)
+      );
+      for (int i = 0; i < 8; i++) {
+        vec3 s = texture(uTexture, clamp(uv + offsets[i] * uSrcTexel * rad, 0.0, 1.0)).rgb;
+        float cd = length(s - col);
+        float bw = exp(-cd * cd * 42.0);
+        acc += s * bw;
+        wSum += bw;
+      }
+      col = mix(col, acc / wSum, uRetouchSmooth * 0.78 * skinProb);
+    }
+  }
+
+  if (uRetouchGlow > 0.01) {
+    vec3 gBlur = (
+      texture(uTexture, clamp(uv + vec2(uSrcTexel.x * 4.0, 0.0), 0.0, 1.0)).rgb +
+      texture(uTexture, clamp(uv - vec2(uSrcTexel.x * 4.0, 0.0), 0.0, 1.0)).rgb +
+      texture(uTexture, clamp(uv + vec2(0.0, uSrcTexel.y * 4.0), 0.0, 1.0)).rgb +
+      texture(uTexture, clamp(uv - vec2(0.0, uSrcTexel.y * 4.0), 0.0, 1.0)).rgb
+    ) * 0.25;
+    float hi = smoothstep(0.55, 0.95, dot(gBlur, vec3(0.299, 0.587, 0.114)));
+    col = min(vec3(1.0), col + gBlur * hi * uRetouchGlow * 0.32);
+  }
+
+  if (uRetouchTeethEye.x > 0.01 || uRetouchTeethEye.y > 0.01) {
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    float hiMask = smoothstep(0.58, 0.88, lum) * (1.0 - smoothstep(0.22, 0.55, max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b))));
+    float whiten = max(uRetouchTeethEye.x, uRetouchTeethEye.y) * hiMask;
+    col = mix(col, vec3(min(1.0, lum * 1.12)), whiten * 0.45);
+  }
+
+  if (uRetouchLip.a > 0.01) {
+    float lipMask = smoothstep(0.28, 0.52, col.r)
+      * smoothstep(0.08, 0.24, col.r - col.g)
+      * smoothstep(0.04, 0.22, col.r - col.b)
+      * smoothstep(0.26, 0.02, length(uv - vec2(0.5, 0.42)));
+    col = mix(col, mix(col, uRetouchLip.rgb, 0.65), lipMask * uRetouchLip.a * 0.72);
+  }
+
+  if (uRetouchBlush.a > 0.01) {
+    float cheekL = smoothstep(0.11, 0.02, length(uv - vec2(0.41, 0.37)));
+    float cheekR = smoothstep(0.11, 0.02, length(uv - vec2(0.59, 0.37)));
+    col = mix(col, mix(col, uRetouchBlush.rgb, 0.45), max(cheekL, cheekR) * uRetouchBlush.a * 0.38);
+  }
+
+  if (uRetouchContour > 0.01) {
+    float sideShade = smoothstep(0.16, 0.28, abs(uv.x - 0.5)) * smoothstep(0.32, 0.05, abs(uv.y - 0.38));
+    col *= 1.0 - sideShade * uRetouchContour * 0.14;
+  }
 
   if (uSharpness > 0.005) {
     vec3 blur = (
@@ -411,12 +515,49 @@ void main() {
     }
   }
 
+  float subjectMaskAlpha = 1.0;
+  float strokeRingAlpha = 0.0;
   if (uHasMattingMask == 1) {
     float maskVal = texture(uMaskTexture, clamp(uv, 0.0, 1.0)).r;
-    alpha *= smoothstep(0.15, 0.85, maskVal);
+    subjectMaskAlpha = smoothstep(0.15, 0.85, maskVal);
+    alpha *= subjectMaskAlpha;
+
+    // v11 P0.4: Subject Stroke (solid / dashed / glow outline around matted subject)
+    if (uStrokeEnabled == 1 && uStrokeWidth > 0.2 && uStrokeOpacity > 0.01) {
+      float maxDilate = subjectMaskAlpha;
+      float avgDilate = 0.0;
+      vec2 grad = vec2(0.0);
+      float pxR = clamp(uStrokeWidth, 1.0, 48.0);
+      for (int i = 0; i < 16; i++) {
+        float ang = float(i) * 0.39269908; // 2*PI / 16
+        vec2 dir = vec2(cos(ang), sin(ang));
+        float mOuter = smoothstep(0.15, 0.85, texture(uMaskTexture, clamp(uv + dir * uSrcTexel * pxR, 0.0, 1.0)).r);
+        float mMid = smoothstep(0.15, 0.85, texture(uMaskTexture, clamp(uv + dir * uSrcTexel * pxR * 0.55, 0.0, 1.0)).r);
+        maxDilate = max(maxDilate, max(mOuter, mMid));
+        avgDilate += mOuter * 0.45 + mMid * 0.55;
+        grad += dir * (mOuter - subjectMaskAlpha);
+      }
+      avgDilate /= 16.0;
+      if (uStrokeStyle == 2) {
+        // Glow halo with smooth falloff
+        strokeRingAlpha = clamp(avgDilate * 1.45 - subjectMaskAlpha * 0.85, 0.0, 1.0) * uStrokeOpacity;
+      } else {
+        float ring = clamp(maxDilate - subjectMaskAlpha, 0.0, 1.0);
+        if (uStrokeStyle == 1) {
+          // Animated dashed perimeter around subject silhouette
+          float dashPhase = fract((uv.x + uv.y) * 26.0 + atan(grad.y, grad.x) * 2.5 - uTimeSec * 1.4);
+          ring *= smoothstep(0.32, 0.38, dashPhase) * (1.0 - smoothstep(0.82, 0.88, dashPhase));
+        }
+        strokeRingAlpha = ring * uStrokeOpacity;
+      }
+    }
   }
 
-  if (uMaskShape > 0) {
+  if (uMaskShape == 7 && uHasBezierMask == 1) {
+    float bm = texture(uBezierMaskTexture, clamp(uv, 0.0, 1.0)).a;
+    if (uMaskInverted == 1) bm = 1.0 - bm;
+    alpha *= bm;
+  } else if (uMaskShape > 0 && uMaskShape < 7) {
     vec2 p = uv - uMaskCenter;
     float cs = cos(-uMaskRotation);
     float sn = sin(-uMaskRotation);
@@ -483,6 +624,14 @@ void main() {
   }
 
   col = clamp(col, 0.0, 1.0);
+
+  if (strokeRingAlpha > 0.004) {
+    float sAlpha = strokeRingAlpha * uOpacity;
+    float outA = max(alpha, sAlpha);
+    float fgMix = smoothstep(0.22, 0.72, subjectMaskAlpha);
+    col = mix(uStrokeColor, col, fgMix);
+    alpha = outA;
+  }
 
   if (uBlendMode != 0) {
     vec3 bg = texture(uBackBuffer, vScreenUv).rgb;
@@ -1232,6 +1381,7 @@ const MASK_SHAPE_INDEX: Record<Clip['mask']['shape'], number> = {
   rectangle: 4,
   heart: 5,
   star: 6,
+  bezier: 7,
 };
 
 const HSL_KEYS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const;
@@ -1242,11 +1392,26 @@ const MAIN_UNIFORM_NAMES = [
   'uLutTexture',
   'uBackBuffer',
   'uCurvesTexture',
+  'uBezierMaskTexture',
   'uHasMattingMask',
+  'uHasBezierMask',
   'uHasLut',
   'uLutSize',
   'uLutIntensity',
   'uHasCurves',
+  'uStrokeEnabled',
+  'uStrokeColor',
+  'uStrokeWidth',
+  'uStrokeOpacity',
+  'uStrokeStyle',
+  'uTimeSec',
+  'uRetouchSmooth',
+  'uRetouchGlow',
+  'uRetouchTeethEye',
+  'uRetouchSculpt',
+  'uRetouchLip',
+  'uRetouchBlush',
+  'uRetouchContour',
   'uOpacity',
   'uCrop',
   'uBlendMode',
@@ -1358,6 +1523,10 @@ export class WebGLCompositor {
   private lastVideoTimes = new Map<string, number>();
   private lutTextures = new Map<string, { tex: WebGLTexture; size: number }>();
   private curvesTexture: WebGLTexture;
+  private bezierMaskTexture: WebGLTexture;
+  private bezierMaskCanvas: HTMLCanvasElement | null = null;
+  private bezierMaskCtx: CanvasRenderingContext2D | null = null;
+  private lastBezierSig = '';
   private behindOverlayTex: WebGLTexture | null = null;
   private hslScratch = new Float32Array(24);
   private lastCurvesSig = '';
@@ -1435,6 +1604,14 @@ export class WebGLCompositor {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    this.bezierMaskTexture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.bezierMaskTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 
     this.backTexture = gl.createTexture()!;
     this.backFbo = gl.createFramebuffer()!;
@@ -1541,6 +1718,65 @@ void main() {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, this.curvesTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, row);
+    return true;
+  }
+
+  private uploadBezierMask(clip: Clip, localUs: Microseconds): boolean {
+    if (clip.mask.shape !== 'bezier') return false;
+    const pts = evaluateBezierMaskAtTime(clip.mask, localUs);
+    if (pts.length < 3 || typeof document === 'undefined') return false;
+    const feather = Math.max(0, Math.min(0.5, clip.mask.feather ?? 0));
+    const expand = Math.max(-0.5, Math.min(0.5, clip.mask.expand ?? 0));
+    const closed = clip.mask.bezierClosed !== false;
+    const sig = `${clip.id}:${closed}:${feather.toFixed(3)}:${expand.toFixed(3)}:${pts
+      .map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.inX.toFixed(3)},${p.inY.toFixed(3)},${p.outX.toFixed(3)},${p.outY.toFixed(3)}`)
+      .join('|')}`;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.bezierMaskTexture);
+    if (sig === this.lastBezierSig) return true;
+    this.lastBezierSig = sig;
+
+    if (!this.bezierMaskCanvas) {
+      this.bezierMaskCanvas = document.createElement('canvas');
+      this.bezierMaskCanvas.width = 512;
+      this.bezierMaskCanvas.height = 512;
+      this.bezierMaskCtx = this.bezierMaskCanvas.getContext('2d');
+    }
+    const ctx = this.bezierMaskCtx;
+    if (!ctx || !this.bezierMaskCanvas) return false;
+    const S = 512;
+    ctx.clearRect(0, 0, S, S);
+    ctx.save();
+    if (feather > 0.002) {
+      ctx.filter = `blur(${(feather * S * 0.25).toFixed(1)}px)`;
+    }
+    ctx.beginPath();
+    ctx.moveTo(pts[0]!.x * S, pts[0]!.y * S);
+    const segCount = closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      ctx.bezierCurveTo(a.outX * S, a.outY * S, b.inX * S, b.inY * S, b.x * S, b.y * S);
+    }
+    if (closed) ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    if (Math.abs(expand) > 0.002) {
+      ctx.lineWidth = Math.abs(expand) * S * 0.45;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (expand > 0) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      } else {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = '#000000';
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.bezierMaskCanvas);
     return true;
   }
 
@@ -1691,6 +1927,39 @@ void main() {
     const hasCurves = bypassGrade ? false : this.uploadCurves(clip.colorGrade.curves);
     gl.uniform1i(this.uLoc.uCurvesTexture, 4);
     gl.uniform1i(this.uLoc.uHasCurves, hasCurves ? 1 : 0);
+
+    const hasBezier = this.uploadBezierMask(clip, localUs);
+    gl.uniform1i(this.uLoc.uBezierMaskTexture, 5);
+    gl.uniform1i(this.uLoc.uHasBezierMask, hasBezier ? 1 : 0);
+
+    // v11 P0.4: Subject Stroke uniforms
+    const st = clip.subjectStroke;
+    const strokeOn = Boolean(st?.enabled && !ignoreMattingMask && maskEl && maskEl.videoWidth > 0);
+    gl.uniform1i(this.uLoc.uStrokeEnabled, strokeOn ? 1 : 0);
+    const stRgb = hexToRgbNorm(st?.color || '#ffffff');
+    gl.uniform3f(this.uLoc.uStrokeColor, stRgb[0], stRgb[1], stRgb[2]);
+    gl.uniform1f(this.uLoc.uStrokeWidth, st?.width ?? 8);
+    gl.uniform1f(this.uLoc.uStrokeOpacity, st?.opacity ?? 1);
+    gl.uniform1i(this.uLoc.uStrokeStyle, st?.style === 'dashed' ? 1 : st?.style === 'glow' ? 2 : 0);
+    gl.uniform1f(this.uLoc.uTimeSec, localUs / 1_000_000);
+
+    // v11 P1: 3D Face/Body Retouch & Makeup uniforms
+    const rt = bypassGrade ? undefined : clip.retouch;
+    gl.uniform1f(this.uLoc.uRetouchSmooth, rt?.smoothSkin ?? 0);
+    gl.uniform1f(this.uLoc.uRetouchGlow, rt?.glow ?? 0);
+    gl.uniform2f(this.uLoc.uRetouchTeethEye, rt?.teethWhiten ?? 0, rt?.eyeBrighten ?? 0);
+    gl.uniform4f(
+      this.uLoc.uRetouchSculpt,
+      rt?.faceSlim ?? 0,
+      rt?.jawSlim ?? 0,
+      rt?.bodySlim ?? 0,
+      rt?.legLengthen ?? 0
+    );
+    const lipRgb = hexToRgbNorm(rt?.lipColor || '#d6336c');
+    gl.uniform4f(this.uLoc.uRetouchLip, lipRgb[0], lipRgb[1], lipRgb[2], rt?.lipIntensity ?? 0);
+    const blushRgb = hexToRgbNorm(rt?.blushColor || '#f06595');
+    gl.uniform4f(this.uLoc.uRetouchBlush, blushRgb[0], blushRgb[1], blushRgb[2], rt?.blushIntensity ?? 0);
+    gl.uniform1f(this.uLoc.uRetouchContour, rt?.contour ?? 0);
 
     const animDelta = evaluateClipAnimation(clip, localUs, clip.durationUs);
     const x = getClipPropertyAtTime(clip, 'x', localUs) + animDelta.dx;
@@ -2183,6 +2452,7 @@ void main() {
     this.customPrograms.clear();
     if (this.behindOverlayTex) gl.deleteTexture(this.behindOverlayTex);
     gl.deleteTexture(this.curvesTexture);
+    gl.deleteTexture(this.bezierMaskTexture);
     gl.deleteTexture(this.backTexture);
     gl.deleteTexture(this.fxTexA);
     gl.deleteTexture(this.fxTexB);

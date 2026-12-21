@@ -4,10 +4,11 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path as AxumPath, Query, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
@@ -25,10 +26,21 @@ use crate::db::ProjectDatabase;
 use crate::mcp::{
     McpEngine, McpJsonRpcRequest, StudioBroadcastEvent, build_tool_index, resolve_legacy_alias,
 };
+use crate::media::probe_media_native;
+use crate::onnx_ai::{
+    download_onnx_model, list_onnx_models_status, separate_audio_stems_native,
+    synthesize_local_tts_native,
+};
+use crate::png_util::{encode_base64, extract_audio_waveform_png};
 use crate::security::{
     MusePermissionTier, MuseRemoteStore, classify_tool_tier, has_remote_proxy_headers,
     is_allowed_loopback_origin, is_allowed_remote_host, is_allowed_remote_origin,
     is_allowed_tailscale_host, is_loopback_management_request,
+};
+use crate::synth::{MUSIC_STYLES, SFX_CATALOG, compose_music_wav, generate_sfx_wav};
+use crate::wireless::{
+    WirelessImportStore, detect_lan_ipv4, render_mobile_upload_html, render_qr_svg,
+    sanitize_upload_filename,
 };
 
 const MAX_SESSIONS: usize = 256;
@@ -44,6 +56,8 @@ pub struct AppState {
     pub mcp: Arc<McpEngine>,
     pub events_tx: broadcast::Sender<StudioBroadcastEvent>,
     pub muse_sessions: Arc<RwLock<VecDeque<String>>>,
+    pub wireless: Arc<WirelessImportStore>,
+    pub wireless_lan_port: Arc<RwLock<Option<u16>>>,
 }
 
 impl AppState {
@@ -62,6 +76,9 @@ impl AppState {
             config.presets_assets_dir.clone(),
             config.studio_dist_dir.clone(),
         ));
+        let wireless = Arc::new(WirelessImportStore::new());
+        let wireless_lan_port = Arc::new(RwLock::new(None));
+
         let mcp = Arc::new(McpEngine::new(
             Arc::clone(&db),
             Arc::clone(&catalogs),
@@ -69,6 +86,9 @@ impl AppState {
             config.data_dir.clone(),
             config.presets_assets_dir.clone(),
             events_tx.clone(),
+            Arc::clone(&wireless),
+            Arc::clone(&wireless_lan_port),
+            port,
         ));
         let tool_index = Arc::new(build_tool_index(&catalogs.mcp_tools));
 
@@ -82,7 +102,42 @@ impl AppState {
             mcp,
             events_tx,
             muse_sessions: Arc::new(RwLock::new(VecDeque::with_capacity(MAX_SESSIONS))),
+            wireless,
+            wireless_lan_port,
         })
+    }
+
+    /// Starts an isolated ephemeral LAN listener (0.0.0.0:0) serving ONLY tokenized
+    /// phone upload routes, keeping main port 47890 strictly loopback-bound.
+    pub async fn ensure_wireless_lan_port(&self) -> u16 {
+        if let Some(p) = *self.wireless_lan_port.read().await {
+            return p;
+        }
+        let mut guard = self.wireless_lan_port.write().await;
+        if let Some(p) = *guard {
+            return p;
+        }
+        let lan_addr: std::net::SocketAddr = ([0, 0, 0, 0], 0).into();
+        if let Ok(listener) = tokio::net::TcpListener::bind(lan_addr).await
+            && let Ok(local) = listener.local_addr()
+        {
+            let lan_port = local.port();
+            let sub_state = self.clone();
+            let lan_router = Router::new()
+                .route("/wireless-import/{token}", get(handle_wireless_upload_page))
+                .route(
+                    "/api/wireless/upload/{token}",
+                    post(handle_wireless_upload_file)
+                        .layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+                )
+                .with_state(sub_state);
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, lan_router).await;
+            });
+            *guard = Some(lan_port);
+            return lan_port;
+        }
+        self.port
     }
 
     async fn register_session(&self) -> String {
@@ -123,6 +178,25 @@ pub fn build_router(state: AppState) -> Router {
             "/api/projects/{id}",
             get(handle_get_project).delete(handle_delete_project),
         )
+        // v11 Native Rust Procedural Synth, Wireless Phone QR Import, ONNX AI Hub & Waveform PNG
+        .route("/api/synth/catalog", get(handle_synth_catalog))
+        .route("/api/synth/sfx", post(handle_synth_sfx))
+        .route("/api/synth/music", post(handle_synth_music))
+        .route("/api/wireless/session", post(handle_create_wireless_session))
+        .route(
+            "/api/wireless/session/{token}",
+            get(handle_get_wireless_session),
+        )
+        .route("/wireless-import/{token}", get(handle_wireless_upload_page))
+        .route(
+            "/api/wireless/upload/{token}",
+            post(handle_wireless_upload_file).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        .route("/api/ai/models", get(handle_list_ai_models))
+        .route("/api/ai/models/download", post(handle_download_ai_model))
+        .route("/api/ai/stems", post(handle_separate_stems))
+        .route("/api/ai/local-tts", post(handle_local_tts))
+        .route("/api/waveform-png", post(handle_waveform_png))
         .with_state(state)
 }
 
@@ -594,7 +668,18 @@ async fn dispatch_mcp_post(
         let req_id = rpc_req.id.clone().unwrap_or(Value::Null);
 
         if rpc_req.method == "initialize" {
-            match state.mcp.handle_rpc(&rpc_req, client).await {
+            if rpc_req.method == "tools/call"
+            && rpc_req
+                .params
+                .as_ref()
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                == Some("tcapcut_wireless_import_session")
+        {
+            let _ = state.ensure_wireless_lan_port().await;
+        }
+
+        match state.mcp.handle_rpc(&rpc_req, client).await {
                 Ok(result) => {
                     created_sid = Some(state.register_session().await);
                     replies.push((
@@ -661,6 +746,17 @@ async fn dispatch_mcp_post(
                     continue;
                 }
             }
+        }
+
+        if rpc_req.method == "tools/call"
+            && rpc_req
+                .params
+                .as_ref()
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                == Some("tcapcut_wireless_import_session")
+        {
+            let _ = state.ensure_wireless_lan_port().await;
         }
 
         match state.mcp.handle_rpc(&rpc_req, client).await {
@@ -782,5 +878,346 @@ async fn handle_delete_project(
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
+    }
+}
+
+// ---------- v11 Native Rust Handlers: Synth, Wireless QR Import, ONNX AI Hub, Waveform PNG ----------
+
+async fn handle_synth_catalog() -> Response {
+    Json(json!({
+        "sfx": SFX_CATALOG,
+        "musicStyles": MUSIC_STYLES,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SynthSfxBody {
+    kind: String,
+    seed: Option<u64>,
+    pitch_semitones: Option<f64>,
+    duration_sec: Option<f64>,
+    pan: Option<f64>,
+}
+
+async fn handle_synth_sfx(
+    State(state): State<AppState>,
+    Json(body): Json<SynthSfxBody>,
+) -> Response {
+    let out_dir = state.config.data_dir.join("synth-audio");
+    match generate_sfx_wav(
+        &body.kind,
+        &out_dir,
+        body.seed.unwrap_or(1),
+        body.pitch_semitones.unwrap_or(0.0),
+        body.duration_sec,
+        body.pan.unwrap_or(0.0),
+    ) {
+        Ok((_, meta)) => Json(json!({ "ok": true, "sfx": meta })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SynthMusicBody {
+    style: String,
+    seed: Option<u64>,
+    bpm: Option<f64>,
+    duration_sec: Option<f64>,
+    bars: Option<u32>,
+    loopable: Option<bool>,
+    fade_out: Option<bool>,
+}
+
+async fn handle_synth_music(
+    State(state): State<AppState>,
+    Json(body): Json<SynthMusicBody>,
+) -> Response {
+    let out_dir = state.config.data_dir.join("synth-audio");
+    let loopable = body.loopable.unwrap_or(false);
+    let fade_out = body.fade_out.unwrap_or(!loopable);
+    match compose_music_wav(
+        &body.style,
+        &out_dir,
+        body.seed.unwrap_or(1),
+        body.bpm,
+        body.duration_sec,
+        body.bars,
+        loopable,
+        fade_out,
+    ) {
+        Ok((_, meta)) => Json(json!({ "ok": true, "music": meta })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WirelessSessionBody {
+    project_id: String,
+    ttl_minutes: Option<u64>,
+}
+
+async fn handle_create_wireless_session(
+    State(state): State<AppState>,
+    Json(body): Json<WirelessSessionBody>,
+) -> Response {
+    let Ok(Some(_)) = state.db.get_project(&body.project_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Project not found" })),
+        )
+            .into_response();
+    };
+    let session = state
+        .wireless
+        .create_session(&body.project_id, body.ttl_minutes.unwrap_or(30));
+    let lan_ip = detect_lan_ipv4();
+    let lan_port = state.ensure_wireless_lan_port().await;
+    let upload_url = format!("http://{lan_ip}:{lan_port}/wireless-import/{}", session.token);
+    let qr_svg = render_qr_svg(&upload_url);
+    Json(json!({
+        "ok": true,
+        "session": session,
+        "lanIp": lan_ip,
+        "lanPort": lan_port,
+        "uploadUrl": upload_url,
+        "qrSvg": qr_svg,
+    }))
+    .into_response()
+}
+
+async fn handle_get_wireless_session(
+    State(state): State<AppState>,
+    AxumPath(token): AxumPath<String>,
+) -> Response {
+    match state.wireless.get_valid_session(&token) {
+        Some(session) => Json(json!({ "ok": true, "session": session })).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Wireless session expired or invalid" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_wireless_upload_page(
+    State(state): State<AppState>,
+    AxumPath(token): AxumPath<String>,
+) -> Response {
+    let Some(session) = state.wireless.get_valid_session(&token) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Html("<h1>Phiên Wireless Import đã hết hạn</h1><p>Quét lại mã QR mới trong T-CapCut Studio.</p>"),
+        )
+            .into_response();
+    };
+    let proj_name = state
+        .db
+        .get_project(&session.project_id)
+        .ok()
+        .flatten()
+        .and_then(|p| p.get("name").and_then(Value::as_str).map(ToString::to_string))
+        .unwrap_or_else(|| "T-CapCut Project".to_string());
+    Html(render_mobile_upload_html(&token, &proj_name)).into_response()
+}
+
+async fn handle_wireless_upload_file(
+    State(state): State<AppState>,
+    AxumPath(token): AxumPath<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(session) = state.wireless.get_valid_session(&token) else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Wireless session invalid or expired" })),
+        )
+            .into_response();
+    };
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Empty upload payload" })),
+        )
+            .into_response();
+    }
+    let raw_name = header_str(&headers, "x-filename").unwrap_or("phone_media.mp4");
+    let decoded_name = url::form_urlencoded::parse(format!("f={raw_name}").as_bytes())
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_else(|| raw_name.to_string());
+    let safe_name = sanitize_upload_filename(&decoded_name);
+    let upload_dir = state
+        .config
+        .data_dir
+        .join("wireless-uploads")
+        .join(&session.project_id);
+    if let Err(e) = std::fs::create_dir_all(&upload_dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed creating upload dir: {e}") })),
+        )
+            .into_response();
+    }
+    let out_file = upload_dir.join(format!("{}_{}", crate::db::now_ms(), safe_name));
+    if let Err(e) = tokio::fs::write(&out_file, &body).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed saving uploaded media: {e}") })),
+        )
+            .into_response();
+    }
+    let asset_id = format!("asset_qr_{}", crate::db::now_ms());
+    let asset = match probe_media_native(&out_file, &asset_id).await {
+        Ok(a) => a,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Uploaded file could not be probed: {e}") })),
+            )
+                .into_response();
+        }
+    };
+    if let Ok(Some(mut proj)) = state.db.get_project(&session.project_id) {
+        if let Some(assets) = proj.get_mut("assets").and_then(Value::as_object_mut) {
+            assets.insert(asset_id.clone(), asset.clone());
+        }
+        let next_rev = proj
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .saturating_add(1);
+        if let Some(obj) = proj.as_object_mut() {
+            obj.insert("revision".to_string(), json!(next_rev));
+            obj.insert("updatedAt".to_string(), json!(crate::db::now_ms()));
+        }
+        if let Ok(saved) = state.db.apply_project_snapshot(
+            &session.project_id,
+            &format!("Wireless Import: {safe_name}"),
+            proj,
+        ) {
+            let _ = state.events_tx.send(StudioBroadcastEvent {
+                event: "project_mutated".to_string(),
+                data: json!({
+                    "projectId": session.project_id,
+                    "label": format!("Wireless Import: {safe_name}"),
+                    "source": "wireless-qr",
+                    "assetId": asset_id,
+                    "project": saved,
+                }),
+            });
+        }
+    }
+    let updated_session = state.wireless.record_upload(&token, &asset_id);
+    Json(json!({ "ok": true, "asset": asset, "session": updated_session })).into_response()
+}
+
+async fn handle_list_ai_models(State(state): State<AppState>) -> Response {
+    Json(list_onnx_models_status(&state.config.data_dir)).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadModelBody {
+    model_id: String,
+}
+
+async fn handle_download_ai_model(
+    State(state): State<AppState>,
+    Json(body): Json<DownloadModelBody>,
+) -> Response {
+    match download_onnx_model(&state.config.data_dir, &body.model_id).await {
+        Ok(res) => Json(json!({ "ok": true, "result": res })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SeparateStemsBody {
+    source_path: String,
+}
+
+async fn handle_separate_stems(
+    State(state): State<AppState>,
+    Json(body): Json<SeparateStemsBody>,
+) -> Response {
+    let out_dir = state.config.data_dir.join("stems");
+    match separate_audio_stems_native(
+        std::path::Path::new(&body.source_path),
+        &out_dir,
+        &state.config.data_dir,
+    )
+    .await
+    {
+        Ok(res) => Json(json!({ "ok": true, "stems": res })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalTtsBody {
+    text: String,
+    voice: Option<String>,
+    rate_wpm: Option<u32>,
+    pitch_semitones: Option<f64>,
+}
+
+async fn handle_local_tts(
+    State(state): State<AppState>,
+    Json(body): Json<LocalTtsBody>,
+) -> Response {
+    let out_path = state
+        .config
+        .data_dir
+        .join("tts-local")
+        .join(format!("tts_{}.wav", crate::db::now_ms()));
+    match synthesize_local_tts_native(
+        &body.text,
+        body.voice.as_deref(),
+        body.rate_wpm,
+        body.pitch_semitones.unwrap_or(0.0),
+        &out_path,
+        &state.config.data_dir,
+    )
+    .await
+    {
+        Ok(res) => Json(json!({ "ok": true, "tts": res })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaveformPngBody {
+    source_path: String,
+    start_sec: Option<f64>,
+    duration_sec: Option<f64>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+async fn handle_waveform_png(Json(body): Json<WaveformPngBody>) -> Response {
+    match extract_audio_waveform_png(
+        std::path::Path::new(&body.source_path),
+        body.start_sec.unwrap_or(0.0),
+        body.duration_sec.unwrap_or(10.0),
+        body.width.unwrap_or(800),
+        body.height.unwrap_or(200),
+    )
+    .await
+    {
+        Ok((png, meta)) => Json(json!({
+            "ok": true,
+            "mimeType": "image/png",
+            "pngBase64": encode_base64(&png),
+            "meta": meta,
+        }))
+        .into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
     }
 }

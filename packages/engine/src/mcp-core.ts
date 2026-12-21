@@ -27,6 +27,7 @@ import { handleAiMcpTool } from './mcp/handlers-ai.js';
 import { handleEditingMcpTool } from './mcp/handlers-editing.js';
 import { handleProjectMcpTool } from './mcp/handlers-project.js';
 import { handleV9McpTool } from './mcp/handlers-v9.js';
+import { handleV11McpTool } from './mcp/handlers-v11.js';
 import {
   LEGACY_TOOL_ALIASES,
   MCP_PROMPTS,
@@ -64,6 +65,7 @@ export class TCapCutMcpCore {
   opts: McpCoreOptions;
   logs: McpCallLogEntry[] = [];
   asyncJobs = new McpAsyncJobManager();
+  private idempotencyCache = new Map<string, unknown>();
   cacheDir: string;
   mediaDir: string;
   exportsDir: string;
@@ -158,9 +160,9 @@ export class TCapCutMcpCore {
         },
         serverInfo: {
           name: 'tcapcut-mcp-server',
-          version: '10.0.0',
+          version: '11.0.0',
         },
-        instructions: `You are connected to T-CapCut Studio v9.0 (${MCP_TOOLS_V2.length} MCP tools + CapCut Vault + Headless WYSIWYG Render + Viral Clipper + CSV/JSON Batch Factory + Generative B-Roll Bridge + Neural TTS). Use tcapcut_render_project for 100% Preview-identical GPU exports, tcapcut_viral_clipper for Long-to-Shorts Active Speaker clipping, tcapcut_batch_factory for multi-video production, and tcapcut_generate_ai_media for beat-synced AI B-roll.`,
+        instructions: `You are connected to T-CapCut Studio v11.0 (${MCP_TOOLS_V2.length} MCP tools + Visual QA image/png preview_frame & source_waveform + Atomic batch_edit with expectedRevision/requestId + Procedural Motion Graphics DSL + Rust DSP SFX & Music Synth + Wireless QR Phone Import + Local ONNX AI, Auto-Film Dubbing, Hardsub OCR, 3D Face/Body Retouch, Bezier Masks & Metal Optical Flow). Start with tcapcut_guide for focused topic guidance.`,
       };
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled' || method === 'ping') {
@@ -185,9 +187,21 @@ export class TCapCutMcpCore {
       const toolName = LEGACY_TOOL_ALIASES[rawName] ?? rawName;
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
+      const reqIdRaw = typeof args.requestId === 'string' ? args.requestId.trim() : typeof args.request_id === 'string' ? args.request_id.trim() : '';
+      const cacheKey = reqIdRaw ? `${toolName}:${reqIdRaw}` : '';
+      if (cacheKey && this.idempotencyCache.has(cacheKey)) {
+        const cached = structuredClone(this.idempotencyCache.get(cacheKey));
+        if (cached && typeof cached === 'object') {
+          (cached as Record<string, unknown>).idempotentReplay = true;
+        }
+        return this.formatToolReply(cached);
+      }
       try {
         const result = await this.callTool(toolName, args, clientLabel);
-        const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+        if (cacheKey) {
+          if (this.idempotencyCache.size >= 256) this.idempotencyCache.clear();
+          this.idempotencyCache.set(cacheKey, structuredClone(result));
+        }
         this.pushLog({
           id: `mcp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           timestamp: Date.now(),
@@ -199,10 +213,7 @@ export class TCapCutMcpCore {
           durationMs: Date.now() - t0,
           summary: `${toolName}${projectId ? ` (${projectId})` : ''}`,
         });
-        return {
-          content: [{ type: 'text', text }],
-          structuredContent: typeof result === 'object' && result !== null ? result : undefined,
-        };
+        return this.formatToolReply(result);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.pushLog({
@@ -271,11 +282,33 @@ export class TCapCutMcpCore {
         })),
       };
     }
+    if (uri === 'project://document' || uri === 'project://timeline' || uri === 'project://media' || uri === 'project://markers') {
+      const first = this.opts.db.listProjects()[0];
+      if (!first) throw new Error('No projects exist yet.');
+      const p = this.opts.db.getProject(first.id);
+      if (!p) throw new Error(`Project not found: ${first.id}`);
+      if (uri === 'project://document') return p;
+      if (uri === 'project://timeline') {
+        return { projectId: p.id, name: p.name, revision: p.revision ?? 1, settings: p.settings, tracks: p.tracks, clips: p.clips };
+      }
+      if (uri === 'project://media') return { projectId: p.id, revision: p.revision ?? 1, assets: p.assets };
+      return { projectId: p.id, revision: p.revision ?? 1, markers: p.markers };
+    }
     const projMatch = uri.match(/^tcapcut:\/\/project\/(.+)$/);
     if (projMatch) {
       const p = this.opts.db.getProject(decodeURIComponent(projMatch[1]!));
       if (!p) throw new Error(`Project not found: ${projMatch[1]}`);
       return p;
+    }
+    const viewMatch = uri.match(/^project:\/\/([^/]+)\/(document|timeline|media|markers)$/);
+    if (viewMatch) {
+      const p = this.opts.db.getProject(decodeURIComponent(viewMatch[1]!));
+      if (!p) throw new Error(`Project not found: ${viewMatch[1]}`);
+      const view = viewMatch[2]!;
+      if (view === 'document') return p;
+      if (view === 'timeline') return { projectId: p.id, revision: p.revision ?? 1, tracks: p.tracks, clips: p.clips };
+      if (view === 'media') return { projectId: p.id, revision: p.revision ?? 1, assets: p.assets };
+      return { projectId: p.id, revision: p.revision ?? 1, markers: p.markers };
     }
     throw new Error(`Unknown MCP resource URI: ${uri}`);
   }
@@ -331,9 +364,43 @@ export class TCapCutMcpCore {
     throw new Error(`Unknown MCP prompt: ${name}`);
   }
 
+  private formatToolReply(result: unknown): {
+    content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
+    structuredContent?: unknown;
+  } {
+    if (typeof result === 'string') {
+      return { content: [{ type: 'text', text: result }] };
+    }
+    let imageB64: string | null = null;
+    let imageMime = 'image/png';
+    let clean: unknown = result;
+    if (result && typeof result === 'object' && !Array.isArray(result)) {
+      const copy = { ...(result as Record<string, unknown>) };
+      if (typeof copy.__mcpImagePngBase64 === 'string') {
+        imageB64 = copy.__mcpImagePngBase64;
+        delete copy.__mcpImagePngBase64;
+      }
+      if (typeof copy.__mcpImageMime === 'string') {
+        imageMime = copy.__mcpImageMime;
+        delete copy.__mcpImageMime;
+      }
+      clean = copy;
+    }
+    const text = JSON.stringify(clean, null, 2);
+    const content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> = [];
+    if (imageB64) {
+      content.push({ type: 'image', data: imageB64, mimeType: imageMime });
+    }
+    content.push({ type: 'text', text });
+    return {
+      content,
+      structuredContent: clean && typeof clean === 'object' ? clean : undefined,
+    };
+  }
+
   async callTool(name: string, args: Record<string, unknown>, client: string): Promise<unknown> {
     const ctx = this.buildToolContext();
-    for (const handler of [handleProjectMcpTool, handleEditingMcpTool, handleAiMcpTool, handleV9McpTool]) {
+    for (const handler of [handleV11McpTool, handleProjectMcpTool, handleEditingMcpTool, handleAiMcpTool, handleV9McpTool]) {
       const out = await handler(ctx, name, args, client);
       if (out.handled) return out.result;
     }

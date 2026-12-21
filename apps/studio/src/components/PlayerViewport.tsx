@@ -15,6 +15,7 @@ import {
   RotateCcw,
   RotateCw,
   Scissors,
+  ScrollText,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -24,14 +25,16 @@ import {
 } from 'lucide-react';
 import {
   US_PER_SEC,
+  evaluateBezierMaskAtTime,
   getClipPropertyAtTime,
   isClipAudioAudible,
   mapLocalTimelineToSourceUs,
   resolveEffectiveClips,
+  type BezierMaskPoint,
   type MaskState,
 } from '@t-capcut/schema';
 import type { ComposedTextTemplate, StickerPreset, StockMediaPreset, TextPreset, VfxPreset } from '@t-capcut/presets';
-import { assetMediaUrl } from '../engine/api';
+import { assetMediaUrl, engineApi } from '../engine/api';
 import { AudioGraphEngine } from '../engine/AudioGraphEngine';
 import { renderAllOverlays2D, subscribeOverlayAssetReady } from '../engine/OverlayRenderer';
 import { playbackClock } from '../engine/PlaybackClock';
@@ -48,6 +51,7 @@ import {
 } from '../engine/proControlsHelpers';
 import { WebGLCompositor } from '../engine/WebGLCompositor';
 import { useEditorStore } from '../store/useEditorStore';
+import { TeleprompterOverlay } from './TeleprompterOverlay';
 import { VideoScopesPanel } from './VideoScopesPanel';
 
 function formatTimecode(us: number): string {
@@ -116,6 +120,18 @@ type GizmoDragState =
       startAngle: number;
       flipSign: 1 | -1;
       origMask: MaskState;
+    }
+  | {
+      kind: 'bezier-pt';
+      clipId: string;
+      pointIdx: number;
+      handle: 'anchor' | 'in' | 'out';
+      startX: number;
+      startY: number;
+      origPoints: BezierMaskPoint[];
+      clipTransform: ClipStageTransformInput;
+      fit: ClipFitFactors;
+      localUs: number;
     };
 
 export const PlayerViewport: React.FC = () => {
@@ -186,6 +202,7 @@ export const PlayerViewport: React.FC = () => {
   const compareStateRef = useRef<{ active: boolean; splitX: number }>({ active: false, splitX: 0.5 });
   const [inlineTextEdit, setInlineTextEdit] = useState<{ clipId: string; value: string } | null>(null);
   const [canvasDragOver, setCanvasDragOver] = useState(false);
+  const [showTeleprompter, setShowTeleprompter] = useState(false);
 
   useEffect(() => {
     compareStateRef.current = { active: compareMode, splitX: compareSplitX };
@@ -560,7 +577,26 @@ export const PlayerViewport: React.FC = () => {
       );
       if (activeVisual?.assetId) {
         setObjectSegmentMode(false);
-        void runAiTask(activeVisual.assetId, 'object-matting', { normX: nx, normY: ny });
+        const positive = !e.altKey;
+        const localTimeSec = Math.max(0, (curUs - activeVisual.timelineStartUs) / US_PER_SEC);
+        setStatusMessage(`Đang tách vật thể bằng điểm ${positive ? 'Positive (+)' : 'Negative (-)'} tại (${Math.round(nx * 100)}%, ${Math.round(ny * 100)}%)...`);
+        void engineApi
+          .segmentObjectInteractive({
+            projectId: project.id,
+            clipId: activeVisual.id,
+            points: [{ x: nx, y: ny, positive }],
+            timeSec: localTimeSec,
+          })
+          .then((res) => {
+            useEditorStore.setState({
+              project: res.project,
+              history: res.history,
+              statusMessage: `Đã tách chủ thể chính xác (${res.engine})!`,
+            });
+          })
+          .catch(() => {
+            void runAiTask(activeVisual.assetId!, 'object-matting', { normX: nx, normY: ny });
+          });
         return;
       }
     }
@@ -719,6 +755,38 @@ export const PlayerViewport: React.FC = () => {
       const nextMask = applyMaskGizmoDrag(drag.origMask, 'rotate', 0, 0, deg);
       previewSelectedClip((c) => {
         c.mask.rotation = nextMask.rotation;
+      });
+    } else if (drag.kind === 'bezier-pt') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dsx = (e.clientX - drag.startX) / Math.max(1, rect.width);
+      const dsy = (e.clientY - drag.startY) / Math.max(1, rect.height);
+      const { du, dv } = stageDeltaToClipUvDelta(dsx, dsy, drag.clipTransform, drag.fit);
+      const clampUv = (v: number) => Math.max(-0.2, Math.min(1.2, Number(v.toFixed(4))));
+      const nextPoints = drag.origPoints.map((pt, idx) => {
+        if (idx !== drag.pointIdx) return { ...pt };
+        if (drag.handle === 'anchor') {
+          return {
+            x: clampUv(pt.x + du),
+            y: clampUv(pt.y + dv),
+            inX: clampUv(pt.inX + du),
+            inY: clampUv(pt.inY + dv),
+            outX: clampUv(pt.outX + du),
+            outY: clampUv(pt.outY + dv),
+          };
+        }
+        if (drag.handle === 'in') {
+          return { ...pt, inX: clampUv(pt.inX + du), inY: clampUv(pt.inY + dv) };
+        }
+        return { ...pt, outX: clampUv(pt.outX + du), outY: clampUv(pt.outY + dv) };
+      });
+      previewSelectedClip((c) => {
+        c.mask.bezierPoints = nextPoints;
+        if (c.mask.bezierKeyframes && c.mask.bezierKeyframes.length > 0) {
+          const hit = c.mask.bezierKeyframes.find((kf) => Math.abs(kf.timeUs - drag.localUs) < 80_000);
+          if (hit) {
+            hit.points = nextPoints.map((p) => ({ ...p }));
+          }
+        }
       });
     }
   };
@@ -911,6 +979,14 @@ export const PlayerViewport: React.FC = () => {
             <Maximize2 size={12} /> Safe
           </button>
           <button
+            className={`glass-btn ${showTeleprompter ? 'glass-btn-active' : ''}`}
+            style={{ padding: '4px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
+            onClick={() => setShowTeleprompter((v) => !v)}
+            title="Teleprompter nổi (Máy nhắc chữ tự cuộn theo WPM)"
+          >
+            <ScrollText size={12} /> Prompter
+          </button>
+          <button
             className={`glass-btn ${project?.settings.coloristMode ? 'glass-btn-active' : ''}`}
             style={{ padding: '4px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
             onClick={() => void toggleColoristMode()}
@@ -1053,7 +1129,7 @@ export const PlayerViewport: React.FC = () => {
           )}
 
           {/* Interactive On-Canvas Mask Gizmo (aligned to WebGL clip aspect-fit + transform) */}
-          {showGizmo && selectedClip && project && selectedClip.mask.shape !== 'none' && (() => {
+          {showGizmo && selectedClip && project && selectedClip.mask.shape !== 'none' && selectedClip.mask.shape !== 'bezier' && (() => {
             const localUs = Math.max(0, curTimeForGizmo - selectedClip.timelineStartUs);
             const asset = selectedClip.assetId ? project.assets[selectedClip.assetId] : undefined;
             const mediaEl = selectedClip.assetId
@@ -1235,6 +1311,132 @@ export const PlayerViewport: React.FC = () => {
               </div>
             );
           })()}
+
+          {/* Interactive On-Canvas Bezier Pen Path Gizmo (v11) */}
+          {showGizmo && selectedClip && project && selectedClip.mask.shape === 'bezier' && (() => {
+            const localUs = Math.max(0, curTimeForGizmo - selectedClip.timelineStartUs);
+            const pts = evaluateBezierMaskAtTime(selectedClip.mask, localUs);
+            if (pts.length === 0) return null;
+            const asset = selectedClip.assetId ? project.assets[selectedClip.assetId] : undefined;
+            const mediaEl = selectedClip.assetId
+              ? mediaElementsRef.current.get(selectedClip.id) ?? mediaElementsRef.current.get(selectedClip.assetId)
+              : undefined;
+            const srcW =
+              (mediaEl instanceof HTMLVideoElement ? mediaEl.videoWidth : mediaEl?.naturalWidth) ||
+              asset?.width ||
+              project.settings.width;
+            const srcH =
+              (mediaEl instanceof HTMLVideoElement ? mediaEl.videoHeight : mediaEl?.naturalHeight) ||
+              asset?.height ||
+              project.settings.height;
+            const fit = computeClipFitFactors(srcW, srcH, project.settings.width, project.settings.height, selectedClip.transform.fillMode);
+            const clipTransform: ClipStageTransformInput = {
+              x: getClipPropertyAtTime(selectedClip, 'x', localUs),
+              y: getClipPropertyAtTime(selectedClip, 'y', localUs),
+              scaleX: getClipPropertyAtTime(selectedClip, 'scaleX', localUs),
+              scaleY: getClipPropertyAtTime(selectedClip, 'scaleY', localUs),
+              rotation: getClipPropertyAtTime(selectedClip, 'rotation', localUs),
+              flipH: selectedClip.transform.flipH,
+              flipV: selectedClip.transform.flipV,
+              fillMode: selectedClip.transform.fillMode,
+            };
+            const stagePts = pts.map((p) => {
+              const a = clipUvToStageNorm(p.x, p.y, clipTransform, fit);
+              const hi = clipUvToStageNorm(p.inX, p.inY, clipTransform, fit);
+              const ho = clipUvToStageNorm(p.outX, p.outY, clipTransform, fit);
+              return {
+                ax: a.sx * 100,
+                ay: a.sy * 100,
+                ix: hi.sx * 100,
+                iy: hi.sy * 100,
+                ox: ho.sx * 100,
+                oy: ho.sy * 100,
+              };
+            });
+            const closed = selectedClip.mask.bezierClosed !== false;
+            const segCount = closed ? stagePts.length : Math.max(0, stagePts.length - 1);
+            let d = `M ${stagePts[0]!.ax.toFixed(2)} ${stagePts[0]!.ay.toFixed(2)}`;
+            for (let i = 0; i < segCount; i++) {
+              const cur = stagePts[i]!;
+              const nxt = stagePts[(i + 1) % stagePts.length]!;
+              d += ` C ${cur.ox.toFixed(2)} ${cur.oy.toFixed(2)}, ${nxt.ix.toFixed(2)} ${nxt.iy.toFixed(2)}, ${nxt.ax.toFixed(2)} ${nxt.ay.toFixed(2)}`;
+            }
+            if (closed && stagePts.length >= 2) d += ' Z';
+
+            const startDragPt = (e: React.PointerEvent, idx: number, handle: 'anchor' | 'in' | 'out') => {
+              e.stopPropagation();
+              stageRef.current?.setPointerCapture(e.pointerId);
+              dragRef.current = {
+                kind: 'bezier-pt',
+                clipId: selectedClip.id,
+                pointIdx: idx,
+                handle,
+                startX: e.clientX,
+                startY: e.clientY,
+                origPoints: pts.map((p) => ({ ...p })),
+                clipTransform,
+                fit,
+                localUs,
+              };
+            };
+
+            return (
+              <svg
+                data-testid="bezier-mask-gizmo"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 7 }}
+              >
+                <path
+                  d={d}
+                  fill="rgba(56, 189, 248, 0.10)"
+                  stroke="#fbbf24"
+                  strokeWidth={0.45}
+                  strokeDasharray="1.2 0.8"
+                  vectorEffect="non-scaling-stroke"
+                />
+                {stagePts.map((sp, idx) => (
+                  <g key={idx}>
+                    <line x1={sp.ix} y1={sp.iy} x2={sp.ax} y2={sp.ay} stroke="rgba(56,189,248,0.65)" strokeWidth={0.28} />
+                    <line x1={sp.ax} y1={sp.ay} x2={sp.ox} y2={sp.oy} stroke="rgba(56,189,248,0.65)" strokeWidth={0.28} />
+                    <circle
+                      cx={sp.ix}
+                      cy={sp.iy}
+                      r={0.85}
+                      fill="#0ea5e9"
+                      stroke="#05131f"
+                      strokeWidth={0.25}
+                      style={{ pointerEvents: 'auto', cursor: 'grab' }}
+                      onPointerDown={(e) => startDragPt(e, idx, 'in')}
+                    />
+                    <circle
+                      cx={sp.ox}
+                      cy={sp.oy}
+                      r={0.85}
+                      fill="#38bdf8"
+                      stroke="#05131f"
+                      strokeWidth={0.25}
+                      style={{ pointerEvents: 'auto', cursor: 'grab' }}
+                      onPointerDown={(e) => startDragPt(e, idx, 'out')}
+                    />
+                    <circle
+                      cx={sp.ax}
+                      cy={sp.ay}
+                      r={1.35}
+                      fill="#fbbf24"
+                      stroke="#18181b"
+                      strokeWidth={0.35}
+                      style={{ pointerEvents: 'auto', cursor: 'move' }}
+                      onPointerDown={(e) => startDragPt(e, idx, 'anchor')}
+                    />
+                  </g>
+                ))}
+              </svg>
+            );
+          })()}
+
+          {/* Floating Liquid Glass Teleprompter Overlay (v11) */}
+          <TeleprompterOverlay open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
 
           {/* Drop-to-Canvas Visual Indicator */}
           {canvasDragOver && (

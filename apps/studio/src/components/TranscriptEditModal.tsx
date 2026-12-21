@@ -1,6 +1,6 @@
 // language: TypeScript, file: apps/studio/src/components/TranscriptEditModal.tsx, runtime: React 19, target: T-CapCut Studio
 import React, { useEffect, useState } from 'react';
-import { FileText, RefreshCw, Scissors, Sparkles, VolumeX, X } from 'lucide-react';
+import { FileText, History, RefreshCw, RotateCcw, Scissors, Sparkles, VolumeX, X } from 'lucide-react';
 import { US_PER_SEC } from '@t-capcut/schema';
 import { engineApi } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
@@ -19,6 +19,9 @@ export const TranscriptEditModal: React.FC<{ open: boolean; onClose: () => void 
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [modalTab, setModalTab] = useState<'edit' | 'restore'>('edit');
+  const [selectedCutIds, setSelectedCutIds] = useState<Set<string>>(new Set());
+  const [restoring, setRestoring] = useState(false);
 
   const loadTranscript = async () => {
     if (!project) return;
@@ -97,6 +100,29 @@ export const TranscriptEditModal: React.FC<{ open: boolean; onClose: () => void 
     }
   };
 
+  const autoEditBatches = project.autoEditHistory ?? [];
+  const handleRestoreBatch = async (batchId: string, cutIds?: string[]) => {
+    setRestoring(true);
+    setNotice(null);
+    try {
+      const res = await engineApi.autoEditRestoreOp({
+        projectId: project.id,
+        action: 'restore',
+        batchId,
+        cutIds,
+      });
+      if (res.project && res.history) {
+        useEditorStore.setState({ project: res.project, history: res.history });
+      }
+      setSelectedCutIds(new Set());
+      setStatusMessage(`Đã khôi phục ${res.restoredCount ?? 0} đoạn cắt tự động về timeline!`);
+    } catch (err) {
+      setNotice(`Lỗi khôi phục Auto-Edit: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   return (
     <div className="v7-modal-backdrop" onClick={onClose}>
       <div
@@ -114,12 +140,137 @@ export const TranscriptEditModal: React.FC<{ open: boolean; onClose: () => void 
               </div>
             </div>
           </div>
-          <button className="glass-btn" onClick={onClose}>
-            <X size={14} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              className={`glass-btn ${modalTab === 'edit' ? 'glass-btn-active' : ''}`}
+              style={{ fontSize: 11 }}
+              onClick={() => setModalTab('edit')}
+            >
+              <Scissors size={12} /> Cắt theo văn bản
+            </button>
+            <button
+              className={`glass-btn ${modalTab === 'restore' ? 'glass-btn-active' : ''}`}
+              style={{ fontSize: 11 }}
+              onClick={() => setModalTab('restore')}
+            >
+              <History size={12} /> Review &amp; Khôi phục ({autoEditBatches.length})
+            </button>
+            <button className="glass-btn" onClick={onClose}>
+              <X size={14} />
+            </button>
+          </div>
         </div>
 
-        {/* Toolbar */}
+        {modalTab === 'restore' ? (
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {autoEditBatches.length === 0 ? (
+              <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-secondary)', fontSize: 12 }}>
+                Chưa có lịch sử cắt tự động (Auto-Edit History). Sau khi bạn cắt từ đệm/khoảng lặng, từng đoạn cắt sẽ được lưu ở đây để duyệt và khôi phục chọn lọc.
+              </div>
+            ) : (
+              autoEditBatches
+                .slice()
+                .reverse()
+                .map((batch) => {
+                  const batchCutIds = batch.cuts.map((c) => c.id);
+                  const chosenInBatch = batchCutIds.filter((id) => selectedCutIds.has(id));
+                  return (
+                    <div
+                      key={batch.id}
+                      style={{
+                        padding: 12,
+                        borderRadius: 12,
+                        background: 'var(--raised)',
+                        border: '1px solid var(--line)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div>
+                          <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                            Batch Auto-Edit #{batch.id.slice(0, 6)} · Tiết kiệm {batch.savedDurationSec.toFixed(1)}s
+                          </div>
+                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                            {batch.cuts.length} đoạn cắt · Rev {batch.revisionBefore} · {new Date(batch.createdAt).toLocaleTimeString()}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {chosenInBatch.length > 0 && (
+                            <button
+                              className="glass-btn glass-btn-primary"
+                              style={{ fontSize: 11 }}
+                              disabled={restoring}
+                              onClick={() => void handleRestoreBatch(batch.id, chosenInBatch)}
+                            >
+                              <RotateCcw size={12} /> Khôi phục {chosenInBatch.length} đoạn chọn
+                            </button>
+                          )}
+                          <button
+                            className="glass-btn"
+                            style={{ fontSize: 11 }}
+                            disabled={restoring}
+                            onClick={() => void handleRestoreBatch(batch.id)}
+                          >
+                            <RotateCcw size={12} /> Khôi phục toàn bộ
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 6 }}>
+                        {batch.cuts.map((cut) => {
+                          const checked = selectedCutIds.has(cut.id);
+                          const durSec = Math.max(0, (cut.endUs - cut.startUs) / US_PER_SEC);
+                          return (
+                            <label
+                              key={cut.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 7,
+                                padding: '6px 9px',
+                                borderRadius: 8,
+                                cursor: 'pointer',
+                                fontSize: 11.5,
+                                border: checked ? '1px solid var(--cyan)' : '1px solid var(--line)',
+                                background: checked ? 'rgba(34,211,238,0.12)' : 'transparent',
+                                opacity: cut.restored ? 0.55 : 1,
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={cut.restored}
+                                onChange={() => {
+                                  setSelectedCutIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(cut.id)) next.delete(cut.id);
+                                    else next.add(cut.id);
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {cut.label || cut.reason} {cut.restored ? '(Đã khôi phục)' : ''}
+                                </div>
+                                <div className="mono" style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+                                  {(cut.startUs / US_PER_SEC).toFixed(2)}s · -{durSec.toFixed(2)}s · {cut.reason}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+            {notice && <div style={{ fontSize: 11.5, color: 'var(--rose)' }}>{notice}</div>}
+          </div>
+        ) : (
+          <>
+            {/* Toolbar */}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <select className="glass-select" style={{ width: 115 }} value={language} onChange={(e) => setLanguage(e.target.value as 'vi' | 'en')}>
             <option value="vi">Tiếng Việt</option>
@@ -234,19 +385,21 @@ export const TranscriptEditModal: React.FC<{ open: boolean; onClose: () => void 
 
         {notice && <div style={{ fontSize: 11.5, color: 'var(--rose)' }}>{notice}</div>}
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-            Tổng <strong>{doc?.totalWords ?? 0}</strong> từ · Đang chọn cắt <strong>{selectedIds.size}</strong> mục (tiết kiệm{' '}
-            <strong style={{ color: 'var(--cyan)' }}>{selectedDurationSec.toFixed(2)}s</strong>)
-          </div>
-          <button
-            className="glass-btn glass-btn-primary"
-            disabled={applying || selectedIds.size === 0}
-            onClick={() => void handleApply()}
-          >
-            <Scissors size={13} /> {applying ? 'Đang cắt & đồng bộ...' : `Áp dụng cắt (-${selectedDurationSec.toFixed(2)}s)`}
-          </button>
-        </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Tổng <strong>{doc?.totalWords ?? 0}</strong> từ · Đang chọn cắt <strong>{selectedIds.size}</strong> mục (tiết kiệm{' '}
+                <strong style={{ color: 'var(--cyan)' }}>{selectedDurationSec.toFixed(2)}s</strong>)
+              </div>
+              <button
+                className="glass-btn glass-btn-primary"
+                disabled={applying || selectedIds.size === 0}
+                onClick={() => void handleApply()}
+              >
+                <Scissors size={13} /> {applying ? 'Đang cắt & đồng bộ...' : `Áp dụng cắt (-${selectedDurationSec.toFixed(2)}s)`}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

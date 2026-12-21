@@ -303,6 +303,13 @@ const READ_PREFIXES = [
   'parse_',
   'resolve_',
   'export_subtitles',
+  'guide',
+  'source_waveform',
+  'timeline_page',
+  'sfx_list',
+  'music_styles',
+  'motion_guide',
+  'motion_contact_sheet',
 ];
 
 const READ_SUFFIXES = [
@@ -344,6 +351,9 @@ export function classifyTCapCutToolTier(
   }
 
   // Dual-mode tools that mutate state or write arbitrary paths when specific args are supplied
+  if (lower === 'tcapcut_ai_models' && (args?.action === undefined || args?.action === 'list')) {
+    return 'read_only';
+  }
   if (lower === 'tcapcut_audit_timeline' && args?.autoFix === true) {
     return 'safe_control';
   }

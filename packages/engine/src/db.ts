@@ -208,7 +208,8 @@ export class ProjectDatabase {
       throw new Error(`Project not found: ${projectId}`);
     }
 
-    const updated: Project = { ...nextProject, updatedAt: Date.now() };
+    const currentRev = typeof current.revision === 'number' && Number.isFinite(current.revision) ? current.revision : 1;
+    const updated: Project = { ...nextProject, revision: currentRev + 1, updatedAt: Date.now() };
     const afterJson = JSON.stringify(updated);
     const parentId = this.undoCursors.get(projectId) ?? null;
     const cmdId = `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -281,6 +282,8 @@ export class ProjectDatabase {
       return { project: current, undoneLabel: null };
     }
 
+    const currentRev = typeof current.revision === 'number' && Number.isFinite(current.revision) ? current.revision : 1;
+    restored.revision = currentRev + 1;
     restored.updatedAt = Date.now();
     this.db
       .prepare('UPDATE projects SET name = ?, json_data = ?, updated_at = ?, cursor_cmd_id = ? WHERE id = ?')
@@ -321,6 +324,8 @@ export class ProjectDatabase {
       return { project: current, redoneLabel: null };
     }
 
+    const currentRev = typeof current.revision === 'number' && Number.isFinite(current.revision) ? current.revision : 1;
+    restored.revision = currentRev + 1;
     restored.updatedAt = Date.now();
     this.db
       .prepare('UPDATE projects SET name = ?, json_data = ?, updated_at = ?, cursor_cmd_id = ? WHERE id = ?')

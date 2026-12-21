@@ -230,11 +230,11 @@ export const McpConnectModal: React.FC = () => {
             />
             <div>
               <div style={{ fontSize: 15, fontWeight: 700 }}>
-                MCP AI Bridge v10.0 — Kết Nối Ứng Dụng AI &amp; Muse Remote
+                MCP AI Bridge v11.0 — Visual QA · Atomic Batch · Muse Remote
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                 Streamable HTTP (<span className="mono">{data?.mcpUrl ?? 'http://127.0.0.1:47890/mcp'}</span>) + Stdio Bridge ·{' '}
-                <strong>{data?.toolCount ?? 50} công cụ MCP</strong> · Đồng bộ trực tiếp vào GUI qua SSE
+                <strong>{data?.toolCount ?? 81} công cụ MCP</strong> · Native PNG Visual QA · Đồng bộ GUI qua SSE
               </div>
             </div>
           </div>

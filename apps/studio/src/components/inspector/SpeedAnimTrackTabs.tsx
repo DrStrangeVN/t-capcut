@@ -18,6 +18,10 @@ export const SpeedTab: React.FC<InspectorClipProps> = ({
   updateSelectedClip,
 }) => {
   const draggingSpeedIdx = useRef<number | null>(null);
+  const project = useEditorStore((s) => s.project);
+  const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+  const [slowMoBusy, setSlowMoBusy] = useState(false);
+  const [targetFps, setTargetFps] = useState(60);
   return (
     <>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
@@ -54,6 +58,69 @@ export const SpeedTab: React.FC<InspectorClipProps> = ({
         />
         Phát ngược (Reverse)
       </label>
+
+      {/* v11 P2: GPU Block-Motion Optical Flow Slow-Mo */}
+      <div style={{ padding: 9, borderRadius: 11, background: 'rgba(34,211,238,0.08)', border: '1px solid rgba(34,211,238,0.24)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--cyan)' }}>
+          Smooth Slow-Mo (Metal GPU Optical Flow)
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+          {(
+            [
+              { id: 'none', label: 'Tắt' },
+              { id: 'frame_blend', label: 'Frame Blend' },
+              { id: 'optical_flow', label: 'Optical Flow' },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              className={`glass-btn ${(clip.speed.smoothMode ?? 'none') === m.id ? 'glass-btn-active' : ''}`}
+              style={{ fontSize: 10, padding: '4px 3px', justifyContent: 'center' }}
+              onClick={() =>
+                void updateSelectedClip(`Smooth Slow-Mo ${m.id}`, (c) => {
+                  c.speed.smoothMode = m.id;
+                })
+              }
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        {clip.kind === 'video' && (
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+            <select
+              className="glass-select"
+              style={{ width: 74, fontSize: 10.5 }}
+              value={targetFps}
+              onChange={(e) => setTargetFps(Number(e.target.value))}
+            >
+              <option value={60}>60 fps</option>
+              <option value={120}>120 fps</option>
+            </select>
+            <button
+              className="glass-btn glass-btn-primary"
+              style={{ flex: 1, fontSize: 10.5, justifyContent: 'center' }}
+              disabled={slowMoBusy || !project || !clip.assetId}
+              onClick={() => {
+                if (!project || !clip.assetId || slowMoBusy) return;
+                setSlowMoBusy(true);
+                const rate = clip.speed.rate < 0.99 ? clip.speed.rate : 0.5;
+                const mode = clip.speed.smoothMode === 'frame_blend' ? 'frame_blend' : 'optical_flow';
+                void engineApi
+                  .runOpticalFlowSlowMo({ projectId: project.id, clipId: clip.id, rate, mode, targetFps })
+                  .then((res) => {
+                    useEditorStore.setState({ project: res.project, history: res.history });
+                    setStatusMessage(`Render Metal Optical Flow (${rate}x @ ${targetFps}fps) hoàn tất!`);
+                  })
+                  .catch((err) => setStatusMessage(`Lỗi Optical Flow: ${err instanceof Error ? err.message : String(err)}`))
+                  .finally(() => setSlowMoBusy(false));
+              }}
+            >
+              {slowMoBusy ? 'Đang nội suy GPU Metal...' : `Render ${clip.speed.rate < 1 ? `${clip.speed.rate}x` : '0.5x'} Mượt`}
+            </button>
+          </div>
+        )}
+      </div>
 
       <div style={{ fontSize: 11, fontWeight: 600, marginTop: 4 }}>Đồ thị Speed Curve (Kéo điểm để chỉnh)</div>
       {(() => {

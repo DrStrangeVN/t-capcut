@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookmarkPlus,
   ClipboardCopy,
+  ClipboardPaste,
   Copy,
   Diamond,
   Layers,
@@ -13,6 +14,7 @@ import {
   Palette,
   Plus,
   Scissors,
+  Shuffle,
   Snowflake,
   Sparkles,
   Trash2,
@@ -32,7 +34,7 @@ import {
 } from '@t-capcut/schema';
 import { TRANSITIONS_CATALOG } from '@t-capcut/presets/core';
 import type { AudioPreset, ComposedTextTemplate, StickerPreset, StockMediaPreset, TextPreset, VfxPreset } from '@t-capcut/presets';
-import { assetMediaUrl } from '../engine/api';
+import { assetMediaUrl, engineApi } from '../engine/api';
 import { playbackClock } from '../engine/PlaybackClock';
 import {
   computeAudioFadeDragUs,
@@ -57,6 +59,7 @@ const CLIP_THEME: Record<Clip['kind'], { fill: string; border: string; accent: s
   adjustment: { fill: 'rgba(109, 40, 217, 0.52)', border: 'rgba(192, 132, 252, 0.55)', accent: '#c084fc' },
   sticker: { fill: 'rgba(190, 24, 93, 0.52)', border: 'rgba(244, 114, 182, 0.55)', accent: '#f472b6' },
   compound: { fill: 'rgba(51, 65, 85, 0.72)', border: 'rgba(192, 132, 252, 0.7)', accent: '#c084fc' },
+  motion: { fill: 'rgba(14, 165, 233, 0.56)', border: 'rgba(56, 189, 248, 0.72)', accent: '#38bdf8' },
 };
 
 type DragMode =
@@ -144,6 +147,12 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
   const [contextMenu, setContextMenu] = useState<{ clipId: string; kind: Clip['kind']; x: number; y: number } | null>(null);
   const [showKeyframeGraph, setShowKeyframeGraph] = useState(false);
   const [showVoiceoverPopover, setShowVoiceoverPopover] = useState(false);
+  const [showPasteAttrPopover, setShowPasteAttrPopover] = useState(false);
+  const [attrSourceClipId, setAttrSourceClipId] = useState<string | null>(null);
+  const [selectedAttrKeys, setSelectedAttrKeys] = useState<
+    Array<'colorGrade' | 'transform' | 'audio' | 'effects' | 'mask' | 'retouch' | 'subjectStroke' | 'chromaKey' | 'speed' | 'animation'>
+  >(['colorGrade', 'transform', 'effects', 'retouch', 'subjectStroke']);
+  const [v11ToolBusy, setV11ToolBusy] = useState(false);
   const [hoverCursor, setHoverCursor] = useState<string>('default');
   const audioDragHudRef = useRef<{ text: string; x: number; y: number } | null>(null);
   const didMutateDragRef = useRef<boolean>(false);
@@ -1087,6 +1096,201 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({ heightPx = 310 }
               <Unlink size={13} color="#fbbf24" /> Ungroup
             </button>
           )}
+          <button
+            className="glass-btn"
+            disabled={!project || v11ToolBusy}
+            onClick={() => {
+              if (!project) return;
+              setV11ToolBusy(true);
+              const targets = selectedClipIds.length > 0 ? selectedClipIds : selectedClipId ? [selectedClipId] : undefined;
+              void engineApi
+                .applyRandomZoomOp({
+                  projectId: project.id,
+                  clipIds: targets,
+                  minZoom: 1.06,
+                  maxZoom: 1.24,
+                  seed: Date.now() % 100_000,
+                })
+                .then((res) => {
+                  useEditorStore.setState({
+                    project: res.project,
+                    history: res.history,
+                    statusMessage: `Đã áp dụng Random Zoom nhịp điệu lên ${res.updatedCount} clip!`,
+                  });
+                })
+                .catch((err) => {
+                  useEditorStore.setState({
+                    errorMessage: `Random Zoom lỗi: ${err instanceof Error ? err.message : String(err)}`,
+                  });
+                })
+                .finally(() => setV11ToolBusy(false));
+            }}
+            title="Random Zoom tự động (Ken Burns / Punch-in nhịp điệu)"
+          >
+            <Shuffle size={12} color="#38bdf8" /> Zoom
+          </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              className={`glass-btn ${showPasteAttrPopover ? 'glass-btn-active' : ''}`}
+              onClick={() => {
+                if (!showPasteAttrPopover && selectedClipId && !attrSourceClipId) {
+                  setAttrSourceClipId(selectedClipId);
+                }
+                setShowPasteAttrPopover((v) => !v);
+              }}
+              title="Sao chép & Dán thuộc tính có chọn lọc (Selective Paste Attributes)"
+            >
+              <ClipboardPaste size={12} color="#a78bfa" /> Attr
+            </button>
+            {showPasteAttrPopover && project && (
+              <div
+                className="liquid-glass-modal"
+                style={{
+                  position: 'fixed',
+                  bottom: Math.min(typeof window !== 'undefined' ? window.innerHeight - 320 : effectiveHeightPx + 18, effectiveHeightPx + 18),
+                  left: 360,
+                  width: 310,
+                  padding: 12,
+                  zIndex: 88,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700 }}>Dán Thuộc Tính Chọn Lọc (v11)</span>
+                  <button className="glass-btn" style={{ fontSize: 10.5, padding: '2px 7px' }} onClick={() => setShowPasteAttrPopover(false)}>
+                    Đóng
+                  </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+                  <span style={{ color: 'var(--muted)' }}>
+                    Nguồn: <strong style={{ color: 'var(--text)' }}>{attrSourceClipId ? (project.clips[attrSourceClipId]?.name ?? attrSourceClipId.slice(0, 8)) : 'Chưa chọn'}</strong>
+                  </span>
+                  <button
+                    className="glass-btn"
+                    style={{ fontSize: 10.5, padding: '3px 7px' }}
+                    disabled={!selectedClipId}
+                    onClick={() => selectedClipId && setAttrSourceClipId(selectedClipId)}
+                  >
+                    <ClipboardCopy size={11} /> Lấy Clip Đang Chọn
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {(
+                    [
+                      ['colorGrade', 'Màu & Wheels'],
+                      ['transform', 'Transform'],
+                      ['audio', 'Âm thanh'],
+                      ['effects', 'Hiệu ứng FX'],
+                      ['mask', 'Mask / Bezier'],
+                      ['retouch', 'Retouch 3D'],
+                      ['subjectStroke', 'Viền Chủ Thể'],
+                      ['chromaKey', 'Phông Xanh'],
+                      ['speed', 'Tốc độ'],
+                      ['animation', 'Animation'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = selectedAttrKeys.includes(key);
+                    return (
+                      <button
+                        key={key}
+                        className={`glass-btn ${active ? 'glass-btn-active' : ''}`}
+                        style={{ fontSize: 10.5, padding: '3px 7px' }}
+                        onClick={() =>
+                          setSelectedAttrKeys((prev) =>
+                            prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+                          )
+                        }
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <button
+                    className="glass-btn glass-btn-primary"
+                    style={{ fontSize: 11, justifyContent: 'center' }}
+                    disabled={!attrSourceClipId || selectedAttrKeys.length === 0 || v11ToolBusy}
+                    onClick={() => {
+                      if (!attrSourceClipId) return;
+                      const targets = (selectedClipIds.length > 0 ? selectedClipIds : selectedClipId ? [selectedClipId] : []).filter(
+                        (id) => id !== attrSourceClipId
+                      );
+                      if (targets.length === 0) {
+                        useEditorStore.setState({ statusMessage: 'Hãy chọn ít nhất 1 clip đích khác clip nguồn.' });
+                        return;
+                      }
+                      setV11ToolBusy(true);
+                      void engineApi
+                        .pasteClipAttributesOp({
+                          projectId: project.id,
+                          sourceClipId: attrSourceClipId,
+                          targetClipIds: targets,
+                          attributes: selectedAttrKeys,
+                        })
+                        .then((res) => {
+                          useEditorStore.setState({
+                            project: res.project,
+                            history: res.history,
+                            statusMessage: `Đã dán ${selectedAttrKeys.length} nhóm thuộc tính sang ${res.updatedCount} clip!`,
+                          });
+                          setShowPasteAttrPopover(false);
+                        })
+                        .catch((err) => {
+                          useEditorStore.setState({
+                            errorMessage: `Paste Attributes lỗi: ${err instanceof Error ? err.message : String(err)}`,
+                          });
+                        })
+                        .finally(() => setV11ToolBusy(false));
+                    }}
+                  >
+                    Dán Clip Đã Chọn
+                  </button>
+                  <button
+                    className="glass-btn"
+                    style={{ fontSize: 11, justifyContent: 'center' }}
+                    disabled={!attrSourceClipId || selectedAttrKeys.length === 0 || v11ToolBusy}
+                    onClick={() => {
+                      if (!attrSourceClipId) return;
+                      const targets = Object.values(project.clips)
+                        .filter((c) => c.id !== attrSourceClipId && (c.kind === 'video' || c.kind === 'image'))
+                        .map((c) => c.id);
+                      if (targets.length === 0) {
+                        useEditorStore.setState({ statusMessage: 'Không còn clip video/ảnh đích nào khác.' });
+                        return;
+                      }
+                      setV11ToolBusy(true);
+                      void engineApi
+                        .pasteClipAttributesOp({
+                          projectId: project.id,
+                          sourceClipId: attrSourceClipId,
+                          targetClipIds: targets,
+                          attributes: selectedAttrKeys,
+                        })
+                        .then((res) => {
+                          useEditorStore.setState({
+                            project: res.project,
+                            history: res.history,
+                            statusMessage: `Đã đồng bộ ${selectedAttrKeys.length} nhóm thuộc tính lên ${res.updatedCount} clip!`,
+                          });
+                          setShowPasteAttrPopover(false);
+                        })
+                        .catch((err) => {
+                          useEditorStore.setState({
+                            errorMessage: `Paste Attributes lỗi: ${err instanceof Error ? err.message : String(err)}`,
+                          });
+                        })
+                        .finally(() => setV11ToolBusy(false));
+                    }}
+                  >
+                    Dán Toàn Bộ Video
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           <button className="glass-btn" onClick={() => void addMarkerAtPlayhead()} title="Marker (M)">
             <BookmarkPlus size={13} color="#fbbf24" />
           </button>

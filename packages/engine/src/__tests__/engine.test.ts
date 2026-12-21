@@ -259,7 +259,7 @@ describe('@t-capcut/engine', () => {
       assert.equal(healthResp.status, 200);
       const healthJson = (await healthResp.json()) as { ok: boolean; version: string };
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, '10.0.0');
+      assert.equal(healthJson.version, '11.0.0');
 
       // Test SSE /api/export/start + /events progress stream
       const startRes = await fetch(`${url}/api/export/start`, {
@@ -597,7 +597,7 @@ describe('@t-capcut/engine', () => {
       });
       assert.equal(mcpListRes.status, 200);
       const mcpListJson = (await mcpListRes.json()) as { result: { tools: Array<{ name: string }> } };
-      assert.equal(mcpListJson.result.tools.length, 50);
+      assert.equal(mcpListJson.result.tools.length, 81);
 
       // Verify v8.0.0 CapCut Vault endpoints (cloned CapCut 3D LUT, Font, Sticker + Local Vault Sync + MCP fonts/templates search)
       const fontsListRes = await fetch(`${url}/api/presets/fonts`, { headers: authHeaders });

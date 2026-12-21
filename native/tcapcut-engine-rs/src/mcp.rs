@@ -1,7 +1,7 @@
 // language: Rust, file: native/tcapcut-engine-rs/src/mcp.rs, runtime: Tokio/macOS arm64, target: T-CapCut Rust Engine
 use std::collections::{HashMap, VecDeque};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -14,10 +14,22 @@ use crate::catalogs::CatalogRegistry;
 use crate::config::{ENGINE_VERSION, SERVER_NAME};
 use crate::db::{ProjectDatabase, aspect_ratio_dimensions, now_ms};
 use crate::jobs::AsyncJobManager;
+use crate::mcp_v11::{
+    apply_batch_operations, apply_bezier_mask_on_project, apply_retouch_on_project,
+    apply_subject_stroke_on_project, attach_audio_asset_to_project, build_progressive_guide,
+    check_expected_revision, project_revision, render_preview_frame_png,
+};
 use crate::media::{
     generate_proxy_native, probe_media_native, project_can_render_native_metal,
     render_project_native_metal, resolve_vision_binary, should_auto_proxy,
 };
+use crate::onnx_ai::{
+    download_onnx_model, list_onnx_models_status, separate_audio_stems_native,
+    synthesize_local_tts_native,
+};
+use crate::png_util::{encode_base64, extract_audio_waveform_png};
+use crate::synth::{MUSIC_STYLES, SFX_CATALOG, compose_music_wav, generate_sfx_wav};
+use crate::wireless::{WirelessImportStore, detect_lan_ipv4, render_qr_svg};
 
 const US_PER_SEC: f64 = 1_000_000.0;
 const MAX_LOGS: usize = 200;
@@ -79,11 +91,16 @@ pub struct McpEngine {
     pub bridge: Arc<NodeWorkerBridge>,
     pub data_dir: PathBuf,
     pub presets_assets_dir: PathBuf,
+    pub wireless: Arc<WirelessImportStore>,
+    pub wireless_lan_port: Arc<RwLock<Option<u16>>>,
+    pub http_port: u16,
+    idempotency_cache: RwLock<HashMap<String, Value>>,
     logs: RwLock<VecDeque<McpCallLogEntry>>,
     events_tx: broadcast::Sender<StudioBroadcastEvent>,
 }
 
 impl McpEngine {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         db: Arc<ProjectDatabase>,
         catalogs: Arc<CatalogRegistry>,
@@ -91,6 +108,9 @@ impl McpEngine {
         data_dir: PathBuf,
         presets_assets_dir: PathBuf,
         events_tx: broadcast::Sender<StudioBroadcastEvent>,
+        wireless: Arc<WirelessImportStore>,
+        wireless_lan_port: Arc<RwLock<Option<u16>>>,
+        http_port: u16,
     ) -> Self {
         Self {
             db,
@@ -99,6 +119,10 @@ impl McpEngine {
             bridge,
             data_dir,
             presets_assets_dir,
+            wireless,
+            wireless_lan_port,
+            http_port,
+            idempotency_cache: RwLock::new(HashMap::new()),
             logs: RwLock::new(VecDeque::with_capacity(MAX_LOGS)),
             events_tx,
         }
@@ -223,13 +247,33 @@ impl McpEngine {
                     .and_then(Value::as_str)
                     .map(ToString::to_string);
 
+                let req_id_key = args
+                    .get("requestId")
+                    .or_else(|| args.get("request_id"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|rid| format!("{tool_name}:{rid}"));
+
+                if let Some(ref cache_key) = req_id_key
+                    && let Some(cached) = self.idempotency_cache.read().await.get(cache_key).cloned()
+                {
+                    let mut reply_val = cached;
+                    if let Some(obj) = reply_val.as_object_mut() {
+                        obj.insert("idempotentReplay".to_string(), json!(true));
+                    }
+                    return Ok(format_mcp_tool_reply(reply_val));
+                }
+
                 match self.call_tool(tool_name, &args, client_label).await {
                     Ok(result) => {
-                        let text = if let Some(s) = result.as_str() {
-                            s.to_string()
-                        } else {
-                            serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?
-                        };
+                        if let Some(cache_key) = req_id_key {
+                            let mut guard = self.idempotency_cache.write().await;
+                            if guard.len() >= 256 {
+                                guard.clear();
+                            }
+                            guard.insert(cache_key, result.clone());
+                        }
                         self.push_log(McpCallLogEntry {
                             id: format!(
                                 "mcp_{}_{}",
@@ -249,13 +293,7 @@ impl McpEngine {
                             },
                         })
                         .await;
-                        let mut reply = json!({ "content": [{ "type": "text", "text": text }] });
-                        if result.is_object()
-                            && let Some(obj) = reply.as_object_mut()
-                        {
-                            obj.insert("structuredContent".to_string(), result);
-                        }
-                        Ok(reply)
+                        Ok(format_mcp_tool_reply(result))
                     }
                     Err(err_msg) => {
                         self.push_log(McpCallLogEntry {
@@ -324,6 +362,34 @@ impl McpEngine {
                     .collect();
                 Ok(json!({ "total": all.len(), "featured": featured }))
             }
+            "project://document" | "project://timeline" | "project://media" | "project://markers" => {
+                let projects = self.db.list_projects().map_err(|e| e.to_string())?;
+                let first = projects
+                    .first()
+                    .ok_or_else(|| "No projects exist yet. Create one with tcapcut_create_project.".to_string())?;
+                let project = self.require_project(&first.id)?;
+                match uri {
+                    "project://document" => Ok(project),
+                    "project://timeline" => Ok(json!({
+                        "projectId": project.get("id"),
+                        "name": project.get("name"),
+                        "revision": project_revision(&project),
+                        "settings": project.get("settings"),
+                        "tracks": project.get("tracks"),
+                        "clips": project.get("clips"),
+                    })),
+                    "project://media" => Ok(json!({
+                        "projectId": project.get("id"),
+                        "revision": project_revision(&project),
+                        "assets": project.get("assets"),
+                    })),
+                    _ => Ok(json!({
+                        "projectId": project.get("id"),
+                        "revision": project_revision(&project),
+                        "markers": project.get("markers"),
+                    })),
+                }
+            }
             other => {
                 if let Some(pid) = other.strip_prefix("tcapcut://project/") {
                     let project = self
@@ -332,6 +398,32 @@ impl McpEngine {
                         .map_err(|e| e.to_string())?
                         .ok_or_else(|| format!("Project not found: {pid}"))?;
                     return Ok(project);
+                }
+                if let Some(rest) = other.strip_prefix("project://") {
+                    let parts: Vec<&str> = rest.split('/').collect();
+                    if parts.len() == 2 {
+                        let project = self.require_project(parts[0])?;
+                        return match parts[1] {
+                            "document" => Ok(project),
+                            "timeline" => Ok(json!({
+                                "projectId": project.get("id"),
+                                "revision": project_revision(&project),
+                                "tracks": project.get("tracks"),
+                                "clips": project.get("clips"),
+                            })),
+                            "media" => Ok(json!({
+                                "projectId": project.get("id"),
+                                "revision": project_revision(&project),
+                                "assets": project.get("assets"),
+                            })),
+                            "markers" => Ok(json!({
+                                "projectId": project.get("id"),
+                                "revision": project_revision(&project),
+                                "markers": project.get("markers"),
+                            })),
+                            _ => Err(format!("Unknown project resource view: {}", parts[1])),
+                        };
+                    }
                 }
                 Err(format!("Unknown MCP resource URI: {other}"))
             }
@@ -368,6 +460,394 @@ impl McpEngine {
         client: &str,
     ) -> Result<Value, String> {
         match name {
+            // === v11.0 Native Rust Visual QA, Transactions, Guide, Audio Synth, QR & ONNX AI ===
+            "tcapcut_guide" => Ok(build_progressive_guide(&self.catalogs, args)),
+            "tcapcut_preview_frame" => {
+                let pid = req_str(args, "projectId")?;
+                let project = self.require_project(pid)?;
+                let temp_dir = self.data_dir.join("tmp");
+                let (_png, meta) = render_preview_frame_png(&project, args, &temp_dir).await?;
+                Ok(meta)
+            }
+            "tcapcut_source_waveform" => {
+                let source_path = if let Some(fp) = args.get("filePath").and_then(Value::as_str) {
+                    PathBuf::from(fp)
+                } else {
+                    let pid = req_str(args, "projectId")?;
+                    let project = self.require_project(pid)?;
+                    let asset_id = if let Some(aid) = args.get("assetId").and_then(Value::as_str) {
+                        aid.to_string()
+                    } else if let Some(cid) = args.get("clipId").and_then(Value::as_str) {
+                        project
+                            .get("clips")
+                            .and_then(|c| c.get(cid))
+                            .and_then(|c| c.get("assetId"))
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| format!("Clip '{cid}' has no linked media assetId"))?
+                            .to_string()
+                    } else {
+                        return Err("Provide filePath, or projectId + assetId/clipId".to_string());
+                    };
+                    let fp = project
+                        .get("assets")
+                        .and_then(|a| a.get(&asset_id))
+                        .and_then(|a| a.get("filePath"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("Asset '{asset_id}' not found in project '{pid}'"))?;
+                    PathBuf::from(fp)
+                };
+                let start_sec = args.get("startSec").and_then(Value::as_f64).unwrap_or(0.0);
+                let dur_sec = args.get("durationSec").and_then(Value::as_f64).unwrap_or(10.0);
+                let width = args.get("width").and_then(Value::as_u64).unwrap_or(960) as u32;
+                let height = args.get("height").and_then(Value::as_u64).unwrap_or(200) as u32;
+                let (png, mut meta) =
+                    extract_audio_waveform_png(&source_path, start_sec, dur_sec, width, height)
+                        .await?;
+                if let Some(obj) = meta.as_object_mut() {
+                    obj.insert("ok".to_string(), json!(true));
+                    obj.insert(
+                        "filePath".to_string(),
+                        json!(source_path.display().to_string()),
+                    );
+                    obj.insert("__mcpImagePngBase64".to_string(), json!(encode_base64(&png)));
+                    obj.insert("__mcpImageMime".to_string(), json!("image/png"));
+                }
+                Ok(meta)
+            }
+            "tcapcut_timeline_page" => {
+                let pid = req_str(args, "projectId")?;
+                let project = self.require_project(pid)?;
+                let track_filter = args.get("trackId").and_then(Value::as_str);
+                let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .map(|v| (v as usize).clamp(1, 200))
+                    .unwrap_or(40);
+                let mut clips: Vec<Value> = project
+                    .get("clips")
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.values()
+                            .filter(|c| {
+                                track_filter.is_none_or(|tf| {
+                                    c.get("trackId").and_then(Value::as_str) == Some(tf)
+                                })
+                            })
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                clips.sort_by_key(|c| {
+                    c.get("timelineStartUs")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                });
+                let total = clips.len();
+                let page: Vec<Value> = clips.into_iter().skip(offset).take(limit).collect();
+                let next_offset = if offset + page.len() < total {
+                    Some(offset + page.len())
+                } else {
+                    None
+                };
+                Ok(json!({
+                    "ok": true,
+                    "projectId": pid,
+                    "name": project.get("name"),
+                    "revision": project_revision(&project),
+                    "totalClips": total,
+                    "offset": offset,
+                    "limit": limit,
+                    "nextOffset": next_offset,
+                    "hasMore": next_offset.is_some(),
+                    "tracks": project.get("tracks"),
+                    "clips": page,
+                }))
+            }
+            "tcapcut_batch_edit" => {
+                let pid = req_str(args, "projectId")?;
+                let ops = args
+                    .get("operations")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "Missing required array: operations".to_string())?;
+                let label = args
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("MCP Batch Edit");
+                let mut project = self.require_project(pid)?;
+                let prev_rev = check_expected_revision(&project, args)?;
+                let results = apply_batch_operations(&mut project, ops, &self.catalogs)?;
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, label, project)
+                    .map_err(|e| e.to_string())?;
+                let new_rev = project_revision(&saved);
+                self.emit_project_mutated(pid, &saved, label, client);
+                Ok(json!({
+                    "ok": true,
+                    "projectId": pid,
+                    "previousRevision": prev_rev,
+                    "revision": new_rev,
+                    "appliedCount": results.len(),
+                    "results": results,
+                }))
+            }
+            "tcapcut_history_undo" => {
+                let pid = req_str(args, "projectId")?;
+                let restored = self.db.undo(pid).map_err(|e| e.to_string())?;
+                match restored {
+                    Some(proj) => {
+                        let rev = project_revision(&proj);
+                        self.emit_project_mutated(pid, &proj, "MCP Undo", client);
+                        let history = self.db.get_history(pid).map_err(|e| e.to_string())?;
+                        Ok(json!({ "ok": true, "undone": true, "projectId": pid, "revision": rev, "historyCount": history.len() }))
+                    }
+                    None => Ok(json!({ "ok": true, "undone": false, "projectId": pid, "message": "Nothing to undo." })),
+                }
+            }
+            "tcapcut_history_redo" => {
+                let pid = req_str(args, "projectId")?;
+                let restored = self.db.redo(pid).map_err(|e| e.to_string())?;
+                match restored {
+                    Some(proj) => {
+                        let rev = project_revision(&proj);
+                        self.emit_project_mutated(pid, &proj, "MCP Redo", client);
+                        let history = self.db.get_history(pid).map_err(|e| e.to_string())?;
+                        Ok(json!({ "ok": true, "redone": true, "projectId": pid, "revision": rev, "historyCount": history.len() }))
+                    }
+                    None => Ok(json!({ "ok": true, "redone": false, "projectId": pid, "message": "Nothing to redo." })),
+                }
+            }
+            "tcapcut_sfx_list" => Ok(json!({ "count": SFX_CATALOG.len(), "sfx": SFX_CATALOG })),
+            "tcapcut_sfx_generate" => {
+                let kind = req_str(args, "kind")?;
+                let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(1);
+                let pitch = args.get("pitchSemitones").and_then(Value::as_f64).unwrap_or(0.0);
+                let dur = args.get("durationSec").and_then(Value::as_f64);
+                let pan = args.get("pan").and_then(Value::as_f64).unwrap_or(0.0);
+                let out_dir = self.data_dir.join("generated-audio").join("sfx");
+                let (wav_path, mut meta) = generate_sfx_wav(kind, &out_dir, seed, pitch, dur, pan)?;
+                if let Some(pid) = args.get("projectId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    let mut project = self.require_project(pid)?;
+                    let _ = check_expected_revision(&project, args)?;
+                    let insert_sec = args.get("insertAtSec").and_then(Value::as_f64);
+                    let display = format!("SFX: {kind} (#{seed})");
+                    let (aid, cid) =
+                        attach_audio_asset_to_project(&mut project, &wav_path, "sfx", &display, insert_sec)
+                            .await?;
+                    let saved = self
+                        .db
+                        .apply_project_snapshot(pid, &format!("MCP Synth SFX: {kind}"), project)
+                        .map_err(|e| e.to_string())?;
+                    self.emit_project_mutated(pid, &saved, "MCP Synth SFX", client);
+                    if let Some(obj) = meta.as_object_mut() {
+                        obj.insert("projectId".to_string(), json!(pid));
+                        obj.insert("assetId".to_string(), json!(aid));
+                        obj.insert("clipId".to_string(), json!(cid));
+                        obj.insert("revision".to_string(), json!(project_revision(&saved)));
+                    }
+                }
+                if let Some(obj) = meta.as_object_mut() {
+                    obj.insert("ok".to_string(), json!(true));
+                }
+                Ok(meta)
+            }
+            "tcapcut_music_styles" => Ok(json!({ "count": MUSIC_STYLES.len(), "styles": MUSIC_STYLES })),
+            "tcapcut_music_compose" => {
+                let style = req_str(args, "style")?;
+                let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(1);
+                let bpm = args.get("bpm").and_then(Value::as_f64);
+                let dur = args.get("durationSec").and_then(Value::as_f64);
+                let bars = args.get("bars").and_then(Value::as_u64).map(|v| v as u32);
+                let loopable = args.get("loopable").and_then(Value::as_bool).unwrap_or(false);
+                let fade_out = args.get("fadeOut").and_then(Value::as_bool).unwrap_or(!loopable);
+                let out_dir = self.data_dir.join("generated-audio").join("music");
+                let (wav_path, mut meta) =
+                    compose_music_wav(style, &out_dir, seed, bpm, dur, bars, loopable, fade_out)?;
+                if let Some(pid) = args.get("projectId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    let mut project = self.require_project(pid)?;
+                    let _ = check_expected_revision(&project, args)?;
+                    let insert_sec = args.get("insertAtSec").and_then(Value::as_f64);
+                    let display = format!("Music: {style} (#{seed})");
+                    let (aid, cid) =
+                        attach_audio_asset_to_project(&mut project, &wav_path, "bgm", &display, insert_sec)
+                            .await?;
+                    let saved = self
+                        .db
+                        .apply_project_snapshot(pid, &format!("MCP Music: {style}"), project)
+                        .map_err(|e| e.to_string())?;
+                    self.emit_project_mutated(pid, &saved, "MCP Music Compose", client);
+                    if let Some(obj) = meta.as_object_mut() {
+                        obj.insert("projectId".to_string(), json!(pid));
+                        obj.insert("assetId".to_string(), json!(aid));
+                        obj.insert("clipId".to_string(), json!(cid));
+                        obj.insert("revision".to_string(), json!(project_revision(&saved)));
+                    }
+                }
+                if let Some(obj) = meta.as_object_mut() {
+                    obj.insert("ok".to_string(), json!(true));
+                }
+                Ok(meta)
+            }
+            "tcapcut_wireless_import_session" => {
+                let pid = req_str(args, "projectId")?;
+                let _ = self.require_project(pid)?;
+                let ttl = args.get("ttlMinutes").and_then(Value::as_u64).unwrap_or(20);
+                let lan_ip = detect_lan_ipv4();
+                let lan_port = (*self.wireless_lan_port.read().await).unwrap_or(self.http_port);
+                let session = self.wireless.create_session(pid, ttl);
+                let url = format!("http://{lan_ip}:{lan_port}/wireless-import/{}", session.token);
+                let qr_svg = render_qr_svg(&url);
+                Ok(json!({
+                    "ok": true,
+                    "projectId": pid,
+                    "url": url,
+                    "lanIp": lan_ip,
+                    "port": lan_port,
+                    "token": session.token,
+                    "expiresAt": session.expires_at,
+                    "qrSvg": qr_svg,
+                }))
+            }
+            "tcapcut_ai_models" => {
+                let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
+                if action == "download" {
+                    let mid = req_str(args, "modelId")?;
+                    let res = download_onnx_model(&self.data_dir, mid).await?;
+                    Ok(json!({ "ok": true, "result": res }))
+                } else {
+                    Ok(list_onnx_models_status(&self.data_dir))
+                }
+            }
+            "tcapcut_separate_stems" => {
+                let source_path = if let Some(fp) = args.get("filePath").and_then(Value::as_str) {
+                    PathBuf::from(fp)
+                } else {
+                    let pid = req_str(args, "projectId")?;
+                    let project = self.require_project(pid)?;
+                    let aid = req_str(args, "assetId")?;
+                    let fp = project
+                        .get("assets")
+                        .and_then(|a| a.get(aid))
+                        .and_then(|a| a.get("filePath"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("Asset '{aid}' not found"))?;
+                    PathBuf::from(fp)
+                };
+                let out_dir = self.data_dir.join("stems");
+                let mut stems = separate_audio_stems_native(&source_path, &out_dir, &self.data_dir).await?;
+                if let Some(pid) = args.get("projectId").and_then(Value::as_str).filter(|s| !s.is_empty())
+                    && args.get("insertOnTimeline").and_then(Value::as_bool) == Some(true)
+                {
+                    let mut project = self.require_project(pid)?;
+                    let _ = check_expected_revision(&project, args)?;
+                    let start = args.get("insertAtSec").and_then(Value::as_f64).unwrap_or(0.0);
+                    let mut inserted = Map::new();
+                    if let Some(vp) = stems.get("vocalsPath").and_then(Value::as_str) {
+                        let (aid, cid) = attach_audio_asset_to_project(
+                            &mut project,
+                            Path::new(vp),
+                            "stem_voc",
+                            "Stem: Vocals",
+                            Some(start),
+                        )
+                        .await?;
+                        inserted.insert("vocals".to_string(), json!({ "assetId": aid, "clipId": cid }));
+                    }
+                    if let Some(ip) = stems.get("instrumentalPath").and_then(Value::as_str) {
+                        let (aid, cid) = attach_audio_asset_to_project(
+                            &mut project,
+                            Path::new(ip),
+                            "stem_bgm",
+                            "Stem: Instrumental",
+                            Some(start),
+                        )
+                        .await?;
+                        inserted.insert("instrumental".to_string(), json!({ "assetId": aid, "clipId": cid }));
+                    }
+                    let saved = self
+                        .db
+                        .apply_project_snapshot(pid, "MCP Separate Stems", project)
+                        .map_err(|e| e.to_string())?;
+                    self.emit_project_mutated(pid, &saved, "MCP Separate Stems", client);
+                    if let Some(obj) = stems.as_object_mut() {
+                        obj.insert("inserted".to_string(), Value::Object(inserted));
+                        obj.insert("revision".to_string(), json!(project_revision(&saved)));
+                    }
+                }
+                Ok(json!({ "ok": true, "stems": stems }))
+            }
+            "tcapcut_local_tts" => {
+                let text = req_str(args, "text")?;
+                let voice = args.get("voice").and_then(Value::as_str);
+                let rate_wpm = args.get("rateWpm").and_then(Value::as_u64).map(|v| v as u32);
+                let pitch = args.get("pitchSemitones").and_then(Value::as_f64).unwrap_or(0.0);
+                let out_path = self
+                    .data_dir
+                    .join("generated-audio")
+                    .join("tts")
+                    .join(format!("tts_{}_{}.wav", now_ms(), &Uuid::new_v4().simple().to_string()[..5]));
+                let mut res =
+                    synthesize_local_tts_native(text, voice, rate_wpm, pitch, &out_path, &self.data_dir)
+                        .await?;
+                if let Some(pid) = args.get("projectId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    let mut project = self.require_project(pid)?;
+                    let _ = check_expected_revision(&project, args)?;
+                    let insert_sec = args.get("insertAtSec").and_then(Value::as_f64);
+                    let display = format!("TTS: {}", text.chars().take(32).collect::<String>());
+                    let (aid, cid) =
+                        attach_audio_asset_to_project(&mut project, &out_path, "tts", &display, insert_sec)
+                            .await?;
+                    let saved = self
+                        .db
+                        .apply_project_snapshot(pid, "MCP Local TTS", project)
+                        .map_err(|e| e.to_string())?;
+                    self.emit_project_mutated(pid, &saved, "MCP Local TTS", client);
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("projectId".to_string(), json!(pid));
+                        obj.insert("assetId".to_string(), json!(aid));
+                        obj.insert("clipId".to_string(), json!(cid));
+                        obj.insert("revision".to_string(), json!(project_revision(&saved)));
+                    }
+                }
+                Ok(json!({ "ok": true, "tts": res }))
+            }
+            "tcapcut_set_subject_stroke" => {
+                let pid = req_str(args, "projectId")?;
+                let mut project = self.require_project(pid)?;
+                let _ = check_expected_revision(&project, args)?;
+                let res = apply_subject_stroke_on_project(&mut project, args)?;
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, "MCP Set Subject Stroke", project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Set Subject Stroke", client);
+                Ok(json!({ "ok": true, "projectId": pid, "revision": project_revision(&saved), "result": res }))
+            }
+            "tcapcut_set_retouch" => {
+                let pid = req_str(args, "projectId")?;
+                let mut project = self.require_project(pid)?;
+                let _ = check_expected_revision(&project, args)?;
+                let res = apply_retouch_on_project(&mut project, args)?;
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, "MCP Set 3D Retouch", project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Set 3D Retouch", client);
+                Ok(json!({ "ok": true, "projectId": pid, "revision": project_revision(&saved), "result": res }))
+            }
+            "tcapcut_set_bezier_mask" => {
+                let pid = req_str(args, "projectId")?;
+                let mut project = self.require_project(pid)?;
+                let _ = check_expected_revision(&project, args)?;
+                let res = apply_bezier_mask_on_project(&mut project, args)?;
+                let saved = self
+                    .db
+                    .apply_project_snapshot(pid, "MCP Set Bezier Mask", project)
+                    .map_err(|e| e.to_string())?;
+                self.emit_project_mutated(pid, &saved, "MCP Set Bezier Mask", client);
+                Ok(json!({ "ok": true, "projectId": pid, "revision": project_revision(&saved), "result": res }))
+            }
             "tcapcut_get_job_status" => {
                 if let Some(jid) = args
                     .get("jobId")
@@ -714,6 +1194,7 @@ impl McpEngine {
                 let pid = req_str(args, "projectId")?;
                 let cid = req_str(args, "clipId")?;
                 let mut project = self.require_project(pid)?;
+                let _ = check_expected_revision(&project, args)?;
                 let clip = project
                     .get_mut("clips")
                     .and_then(Value::as_object_mut)
@@ -2037,4 +2518,37 @@ pub fn build_tool_index(tools: &[Value]) -> HashMap<String, Value> {
         }
     }
     map
+}
+
+fn format_mcp_tool_reply(mut result: Value) -> Value {
+    if let Some(s) = result.as_str() {
+        return json!({ "content": [{ "type": "text", "text": s }] });
+    }
+    let mut image_b64: Option<String> = None;
+    let mut image_mime = "image/png".to_string();
+    if let Some(obj) = result.as_object_mut() {
+        if let Some(b64) = obj.remove("__mcpImagePngBase64").and_then(|v| v.as_str().map(ToString::to_string)) {
+            image_b64 = Some(b64);
+        }
+        if let Some(m) = obj.remove("__mcpImageMime").and_then(|v| v.as_str().map(ToString::to_string)) {
+            image_mime = m;
+        }
+    }
+    let text = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
+    let mut content = Vec::new();
+    if let Some(b64) = image_b64 {
+        content.push(json!({
+            "type": "image",
+            "data": b64,
+            "mimeType": image_mime,
+        }));
+    }
+    content.push(json!({ "type": "text", "text": text }));
+    let mut reply = json!({ "content": content });
+    if result.is_object()
+        && let Some(obj) = reply.as_object_mut()
+    {
+        obj.insert("structuredContent".to_string(), result);
+    }
+    reply
 }

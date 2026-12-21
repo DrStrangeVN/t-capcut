@@ -5,9 +5,14 @@ mod config;
 mod db;
 mod jobs;
 mod mcp;
+mod mcp_v11;
 mod media;
+mod onnx_ai;
+mod png_util;
 mod security;
 mod server;
+mod synth;
+mod wireless;
 
 use std::fs;
 use std::net::SocketAddr;

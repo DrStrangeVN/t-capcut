@@ -40,6 +40,9 @@ import { handleAiV9Routes } from './routes/routes-ai-v9.js';
 import { handleExportInteropRoutes } from './routes/routes-export-interop.js';
 import { handleMediaPresetsRoutes } from './routes/routes-media-presets.js';
 import { handleProjectRoutes } from './routes/routes-projects.js';
+import { handleV11Routes } from './routes/routes-v11.js';
+import { probeMedia } from './media.js';
+import { WirelessLanImportManager } from './v11-synth-wireless.js';
 import { WatchFolderManager } from './watch-folder.js';
 
 export interface EnginePaths {
@@ -73,6 +76,7 @@ export class TCapCutEngineServer {
   registeredAssets: Map<string, MediaAsset> = new Map();
   exportJobs: Map<string, ExportJobRecord> = new Map();
   watchFolders: WatchFolderManager;
+  wireless: WirelessLanImportManager;
   server: http.Server | null = null;
 
   constructor(paths: EnginePaths, sessionToken?: string) {
@@ -116,6 +120,32 @@ export class TCapCutEngineServer {
       modelsDir: this.modelsDir,
       getVisionBinaryPath: () => getAiCapabilities(this.paths.projectRoot, this.modelsDir).visionBinaryPath,
       onEvent: (ev, data) => this.broadcastStudioEvent(ev, data),
+    });
+
+    this.wireless = new WirelessLanImportManager({
+      mediaDir: this.mediaDir,
+      onFileUploaded: async (projectId, savedPath, displayName) => {
+        const assetId = `wphone_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const asset = await probeMedia(savedPath, assetId);
+        asset.name = displayName;
+        this.registeredAssets.set(asset.id, asset);
+        const cur = this.db.getProject(projectId);
+        if (cur) {
+          const next = structuredClone(cur);
+          next.assets[asset.id] = asset;
+          const saved = this.db.applyProjectSnapshot(projectId, `Wireless Phone Import: ${displayName}`, next);
+          this.broadcastStudioEvent('project-updated', {
+            projectId: saved.id,
+            project: saved,
+            history: this.db.getHistory(saved.id),
+            label: `Wireless Phone Import: ${displayName}`,
+            source: 'wireless-phone',
+            timestamp: Date.now(),
+          });
+          this.broadcastStudioEvent('wireless-upload', { projectId, asset });
+        }
+        return asset;
+      },
     });
 
     this.mcpCore = new TCapCutMcpCore({
@@ -279,7 +309,7 @@ export class TCapCutEngineServer {
     if (process.env.TCAPCUT_SKIP_RUNTIME_FILE === '1') return;
     const payload = JSON.stringify(
       {
-        version: '10.0.0',
+        version: '11.0.0',
         port,
         url: `http://127.0.0.1:${port}`,
         mcpUrl: `http://127.0.0.1:${port}/mcp`,
@@ -549,6 +579,7 @@ export class TCapCutEngineServer {
       }
     }
     this.watchFolders.stopAll();
+    this.wireless.stop();
     this.removeRuntimeDiscoveryFile();
     if (this.server) {
       const srv = this.server;
@@ -578,6 +609,7 @@ export class TCapCutEngineServer {
       isAllowedStreamPath: (p) => this.isAllowedStreamPath(p),
       renderProjectHeadless: (p, opts) => this.renderProjectHeadless(p, opts),
       watchFolders: this.watchFolders,
+      wireless: this.wireless,
     };
   }
 
@@ -870,7 +902,7 @@ export class TCapCutEngineServer {
       const authed = this.isAuthorized(req, reqUrl);
       sendJson(req, res, 200, {
         ok: true,
-        version: '10.0.0',
+        version: '11.0.0',
         port: this.activePort,
         mcpUrl: `http://127.0.0.1:${this.activePort}/mcp`,
         museMcpUrl: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -920,7 +952,7 @@ export class TCapCutEngineServer {
         }
         return sendJson(req, res, 200, {
           name: 'tcapcut-mcp-server',
-          version: '10.0.0',
+          version: '11.0.0',
           transport: 'streamable-http',
           endpoint: `http://127.0.0.1:${this.activePort}/mcp`,
           museEndpoint: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -1042,7 +1074,7 @@ export class TCapCutEngineServer {
       const headersObj = this.mcpRequireAuth ? { Authorization: `Bearer ${this.mcpBearerToken}` } : undefined;
       return sendJson(req, res, 200, {
         online: true,
-        version: '10.0.0',
+        version: '11.0.0',
         port: this.activePort,
         mcpUrl,
         requireAuth: this.mcpRequireAuth,
@@ -1077,6 +1109,7 @@ export class TCapCutEngineServer {
     if (await handleProjectRoutes(routeCtx, req, res, reqUrl, pathname)) return;
     if (await handleMediaPresetsRoutes(routeCtx, req, res, reqUrl, pathname)) return;
     if (await handleAiV9Routes(routeCtx, req, res, pathname)) return;
+    if (await handleV11Routes(routeCtx, req, res, pathname)) return;
     if (await handleExportInteropRoutes(routeCtx, req, res, reqUrl, pathname)) return;
 
     // 6. Serve built Studio frontend with injected session token

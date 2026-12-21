@@ -2,7 +2,9 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  AudioWaveform,
   Bot,
+  Clapperboard,
   Command,
   Cpu,
   Download,
@@ -19,8 +21,10 @@ import {
   PanelLeftClose,
   PanelRightClose,
   Plug,
+  QrCode,
   Redo2,
   Rocket,
+  Sparkles,
   Sun,
   Undo2,
   Wand2,
@@ -52,6 +56,10 @@ const BatchFactoryModal = lazy(() => import('./components/BatchFactoryModal').th
 const AiMediaBridgeModal = lazy(() => import('./components/AiMediaBridgeModal').then((m) => ({ default: m.AiMediaBridgeModal })));
 const TranscriptEditModal = lazy(() => import('./components/TranscriptEditModal').then((m) => ({ default: m.TranscriptEditModal })));
 const HookWatchModal = lazy(() => import('./components/HookWatchModal').then((m) => ({ default: m.HookWatchModal })));
+const WirelessImportModal = lazy(() => import('./components/WirelessImportModal').then((m) => ({ default: m.WirelessImportModal })));
+const MotionStudioModal = lazy(() => import('./components/MotionStudioModal').then((m) => ({ default: m.MotionStudioModal })));
+const AudioSynthModal = lazy(() => import('./components/AudioSynthModal').then((m) => ({ default: m.AudioSynthModal })));
+const AiHubV11Modal = lazy(() => import('./components/AiHubV11Modal').then((m) => ({ default: m.AiHubV11Modal })));
 
 const RATIOS: Array<Exclude<AspectRatioPreset, 'custom'>> = ['16:9', '9:16', '1:1', '4:3', '2.35:1'];
 
@@ -133,6 +141,10 @@ export const App: React.FC = () => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [hookWatchOpen, setHookWatchOpen] = useState(false);
+  const [wirelessOpen, setWirelessOpen] = useState(false);
+  const [motionStudioOpen, setMotionStudioOpen] = useState(false);
+  const [audioSynthOpen, setAudioSynthOpen] = useState(false);
+  const [aiHubV11Open, setAiHubV11Open] = useState(false);
 
   const nativeInsetLeft =
     typeof window !== 'undefined'
@@ -380,7 +392,7 @@ export const App: React.FC = () => {
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
             <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
-            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v9</span>
+            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v11</span>
           </div>
 
           <div style={{ width: 1, height: 18, background: 'var(--line2)', margin: '0 2px', flexShrink: 0 }} />
@@ -496,7 +508,7 @@ export const App: React.FC = () => {
                 position: 'absolute',
                 top: 42,
                 right: 0,
-                width: 240,
+                width: 274,
                 padding: 8,
                 borderRadius: 12,
                 display: 'flex',
@@ -506,6 +518,19 @@ export const App: React.FC = () => {
               }}
               onClick={() => setMoreMenuOpen(false)}
             >
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setWirelessOpen(true)}>
+                <QrCode size={13} style={{ color: 'var(--cyan)' }} /> Nhập QR Điện Thoại (Wi-Fi LAN)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setMotionStudioOpen(true)}>
+                <Clapperboard size={13} style={{ color: 'var(--accent)' }} /> Motion Graphics Studio (DSL + QA)
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setAudioSynthOpen(true)}>
+                <AudioWaveform size={13} style={{ color: 'var(--green)' }} /> Tổng Hợp SFX &amp; Nhạc Nền DSP
+              </button>
+              <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setAiHubV11Open(true)}>
+                <Sparkles size={13} style={{ color: 'var(--amber)' }} /> Local AI Suite (ONNX · Dub · OCR · TTS)
+              </button>
+              <div style={{ height: 1, background: 'var(--line2)', margin: '2px 0' }} />
               <button className="glass-btn" style={{ justifyContent: 'flex-start' }} onClick={() => setTranscriptOpen(true)}>
                 <FileText size={13} style={{ color: 'var(--cyan)' }} /> Transcript Editor (Kiểu Descript)
               </button>
@@ -647,6 +672,10 @@ export const App: React.FC = () => {
         {aiMediaBridgeOpen && <AiMediaBridgeModal />}
         {transcriptOpen && <TranscriptEditModal open={transcriptOpen} onClose={() => setTranscriptOpen(false)} />}
         {hookWatchOpen && <HookWatchModal open={hookWatchOpen} onClose={() => setHookWatchOpen(false)} />}
+        {wirelessOpen && <WirelessImportModal open={wirelessOpen} onClose={() => setWirelessOpen(false)} />}
+        {motionStudioOpen && <MotionStudioModal open={motionStudioOpen} onClose={() => setMotionStudioOpen(false)} />}
+        {audioSynthOpen && <AudioSynthModal open={audioSynthOpen} onClose={() => setAudioSynthOpen(false)} />}
+        {aiHubV11Open && <AiHubV11Modal open={aiHubV11Open} onClose={() => setAiHubV11Open(false)} />}
       </Suspense>
     </div>
   );

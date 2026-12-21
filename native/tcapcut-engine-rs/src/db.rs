@@ -74,6 +74,7 @@ pub fn create_empty_project_json(id: &str, name: &str, aspect_ratio: &str, fps: 
         "id": id,
         "name": name,
         "schemaVersion": 3,
+        "revision": 1,
         "createdAt": ts,
         "updatedAt": ts,
         "settings": {
@@ -325,9 +326,15 @@ impl ProjectDatabase {
             return Err(DbError::ProjectNotFound(project_id.to_string()));
         };
         let current: Value = serde_json::from_str(&current_raw)?;
+        let next_rev = current
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .saturating_add(1);
         let ts = now_ms();
         if let Some(obj) = next_project.as_object_mut() {
             obj.insert("updatedAt".to_string(), json!(ts));
+            obj.insert("revision".to_string(), json!(next_rev));
         }
         let name = next_project
             .get("name")
@@ -437,9 +444,16 @@ impl ProjectDatabase {
             return Ok(None);
         };
 
+        let current_val: Value = serde_json::from_str(&current_raw)?;
+        let next_rev = current_val
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .saturating_add(1);
         let ts = now_ms();
         if let Some(obj) = restored.as_object_mut() {
             obj.insert("updatedAt".to_string(), json!(ts));
+            obj.insert("revision".to_string(), json!(next_rev));
         }
         let restored_name = restored
             .get("name")
@@ -508,9 +522,16 @@ impl ProjectDatabase {
             return Ok(None);
         };
 
+        let current_val: Value = serde_json::from_str(&current_raw)?;
+        let next_rev = current_val
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .saturating_add(1);
         let ts = now_ms();
         if let Some(obj) = restored.as_object_mut() {
             obj.insert("updatedAt".to_string(), json!(ts));
+            obj.insert("revision".to_string(), json!(next_rev));
         }
         let restored_name = restored
             .get("name")

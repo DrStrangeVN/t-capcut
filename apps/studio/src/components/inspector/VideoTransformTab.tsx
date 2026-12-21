@@ -11,9 +11,16 @@ import {
 } from 'lucide-react';
 import {
   EASING_PRESETS,
+  createDefaultRetouch,
+  createDefaultSubjectStroke,
+  evaluateBezierMaskAtTime,
+  presetBezierPolygon,
   type BlendMode,
   type MaskShape,
 } from '@t-capcut/schema';
+import { engineApi } from '../../engine/api';
+import { playbackClock } from '../../engine/PlaybackClock';
+import { useEditorStore } from '../../store/useEditorStore';
 import { BLEND_MODES, type InspectorClipProps } from './InspectorShared';
 
 export const VideoTransformTab: React.FC<
@@ -43,6 +50,8 @@ export const VideoTransformTab: React.FC<
   runAiTask,
 }) => {
   const [videoSubTab, setVideoSubTab] = useState<'basic' | 'remove_bg' | 'mask' | 'retouch'>('basic');
+  const [analyzingRetouch, setAnalyzingRetouch] = useState(false);
+  const project = useEditorStore((s) => s.project);
 
   return (
     <>
@@ -303,6 +312,113 @@ export const VideoTransformTab: React.FC<
             </label>
           </div>
 
+          {/* v11 P0.4: Subject Stroke Outline around Matted Subject */}
+          <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
+              <span>Viền Chủ Thể (Subject Stroke)</span>
+              <input
+                type="checkbox"
+                checked={Boolean(clip.subjectStroke?.enabled)}
+                onChange={(e) => {
+                  const en = e.target.checked;
+                  void updateSelectedClip('Bật/tắt Subject Stroke', (c) => {
+                    c.subjectStroke = { ...createDefaultSubjectStroke(), ...(c.subjectStroke ?? {}), enabled: en };
+                    if (en) c.aiMattingEnabled = true;
+                  });
+                }}
+              />
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+              <span>Màu viền</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                {['#ffffff', '#facc15', '#22d3ee', '#f43f5e', '#a855f7'].map((col) => (
+                  <button
+                    key={col}
+                    onClick={() =>
+                      void updateSelectedClip('Màu Subject Stroke', (c) => {
+                        c.subjectStroke = { ...createDefaultSubjectStroke(), ...(c.subjectStroke ?? {}), enabled: true, color: col };
+                        c.aiMattingEnabled = true;
+                      })
+                    }
+                    style={{
+                      width: 16,
+                      height: 16,
+                      borderRadius: '50%',
+                      background: col,
+                      border: clip.subjectStroke?.color === col ? '2px solid var(--accent)' : '1px solid rgba(255,255,255,0.3)',
+                      cursor: 'pointer',
+                    }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={clip.subjectStroke?.color ?? '#ffffff'}
+                  onChange={(e) => {
+                    const hex = e.target.value;
+                    void updateSelectedClip('Màu Subject Stroke', (c) => {
+                      c.subjectStroke = { ...createDefaultSubjectStroke(), ...(c.subjectStroke ?? {}), color: hex };
+                    });
+                  }}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+              {(['solid', 'dashed', 'glow'] as const).map((st) => (
+                <button
+                  key={st}
+                  className={`glass-btn ${(clip.subjectStroke?.style ?? 'solid') === st ? 'glass-btn-active' : ''}`}
+                  style={{ fontSize: 10, padding: '4px 4px', justifyContent: 'center' }}
+                  onClick={() =>
+                    void updateSelectedClip(`Stroke ${st}`, (c) => {
+                      c.subjectStroke = { ...createDefaultSubjectStroke(), ...(c.subjectStroke ?? {}), style: st, enabled: true };
+                      c.aiMattingEnabled = true;
+                    })
+                  }
+                >
+                  {st === 'solid' ? 'Liền nét' : st === 'dashed' ? 'Nét đứt' : 'Phát sáng'}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5 }}>
+              <span>Độ dày viền</span>
+              <span className="mono">{Math.round(clip.subjectStroke?.width ?? 8)}px</span>
+            </div>
+            <input
+              type="range"
+              className="glass-slider"
+              min={1}
+              max={36}
+              step={1}
+              value={clip.subjectStroke?.width ?? 8}
+              onChange={(e) => {
+                const wPx = Number(e.target.value);
+                previewSelectedClip((c) => {
+                  c.subjectStroke = { ...createDefaultSubjectStroke(), ...(c.subjectStroke ?? {}), width: wPx };
+                });
+              }}
+              onPointerUp={() => void commitCurrentProject('Subject Stroke Width')}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5 }}>
+              <span>Độ rõ viền (Opacity)</span>
+              <span className="mono">{Math.round((clip.subjectStroke?.opacity ?? 1) * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              className="glass-slider"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={clip.subjectStroke?.opacity ?? 1}
+              onChange={(e) => {
+                const op = Number(e.target.value);
+                previewSelectedClip((c) => {
+                  c.subjectStroke = { ...createDefaultSubjectStroke(), ...(c.subjectStroke ?? {}), opacity: op };
+                });
+              }}
+              onPointerUp={() => void commitCurrentProject('Subject Stroke Opacity')}
+            />
+          </div>
+
           <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
               <span>Phông Xanh (Chroma Key)</span>
@@ -401,6 +517,10 @@ export const VideoTransformTab: React.FC<
               const sh = e.target.value as MaskShape;
               void updateSelectedClip(`Mask ${sh}`, (c) => {
                 c.mask.shape = sh;
+                if (sh === 'bezier' && (!c.mask.bezierPoints || c.mask.bezierPoints.length < 3)) {
+                  c.mask.bezierPoints = presetBezierPolygon('oval');
+                  c.mask.bezierClosed = true;
+                }
               });
             }}
           >
@@ -411,7 +531,83 @@ export const VideoTransformTab: React.FC<
             <option value="star">Ngôi Sao (Star SDF)</option>
             <option value="linear">Chia đôi (Linear)</option>
             <option value="mirror">Gương (Mirror)</option>
+            <option value="bezier">Đường cong Bezier (Pen Path)</option>
           </select>
+          {clip.mask.shape === 'bezier' && (
+            <div style={{ padding: 8, borderRadius: 10, background: 'rgba(34,211,238,0.08)', border: '1px solid rgba(34,211,238,0.24)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--cyan)' }}>
+                Bezier Pen Path · Kéo trực tiếp đỉnh trên Video Player
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+                {(['oval', 'pill', 'heart', 'star', 'arrow', 'speech'] as const).map((preset) => (
+                  <button
+                    key={preset}
+                    className="glass-btn"
+                    style={{ fontSize: 10, padding: '3px 4px', justifyContent: 'center' }}
+                    onClick={() =>
+                      void updateSelectedClip(`Bezier Preset ${preset}`, (c) => {
+                        c.mask.shape = 'bezier';
+                        c.mask.bezierPoints = presetBezierPolygon(preset);
+                        c.mask.bezierClosed = true;
+                      })
+                    }
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10 }}>
+                <span>Co giãn viền (Expand)</span>
+                <span className="mono">{(clip.mask.expand ?? 0).toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                className="glass-slider"
+                min={-0.25}
+                max={0.25}
+                step={0.01}
+                value={clip.mask.expand ?? 0}
+                onChange={(e) => {
+                  const ex = Number(e.target.value);
+                  previewSelectedClip((c) => {
+                    c.mask.expand = ex;
+                  });
+                }}
+                onPointerUp={() => void commitCurrentProject('Bezier Mask Expand')}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                <button
+                  className="glass-btn glass-btn-primary"
+                  style={{ fontSize: 10, justifyContent: 'center' }}
+                  onClick={() => {
+                    const localUs = Math.max(0, playbackClock.getTimeUs() - clip.timelineStartUs);
+                    const curPts = evaluateBezierMaskAtTime(clip.mask, localUs);
+                    void updateSelectedClip('Thêm Keyframe Bezier Mask', (c) => {
+                      const kfs = [...(c.mask.bezierKeyframes ?? [])].filter((k) => Math.abs(k.timeUs - localUs) > 40_000);
+                      kfs.push({ timeUs: localUs, points: curPts.length >= 3 ? curPts : presetBezierPolygon('oval') });
+                      kfs.sort((a, b) => a.timeUs - b.timeUs);
+                      c.mask.bezierKeyframes = kfs;
+                    });
+                    setStatusMessage(`Đã ghi Bezier Mask keyframe tại ${(localUs / 1_000_000).toFixed(2)}s`);
+                  }}
+                >
+                  <Diamond size={11} /> + Keyframe ({clip.mask.bezierKeyframes?.length ?? 0})
+                </button>
+                <button
+                  className="glass-btn"
+                  style={{ fontSize: 10, justifyContent: 'center' }}
+                  disabled={!clip.mask.bezierKeyframes?.length}
+                  onClick={() =>
+                    void updateSelectedClip('Xóa Bezier Keyframes', (c) => {
+                      c.mask.bezierKeyframes = [];
+                    })
+                  }
+                >
+                  Xóa KF
+                </button>
+              </div>
+            </div>
+          )}
           <div style={{ fontSize: 11 }}>Feather ({clip.mask.feather.toFixed(2)})</div>
           <input
             type="range"
@@ -501,30 +697,53 @@ export const VideoTransformTab: React.FC<
       {videoSubTab === 'retouch' && (
         <div style={{ padding: 10, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--rose)' }}>Làm Đẹp Khuôn Mặt &amp; Da (Retouch)</span>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--rose)' }}>3D Face Mesh &amp; Body Retouch</span>
             <button
               className="glass-btn"
               style={{ padding: '3px 7px', fontSize: 10 }}
               onClick={() =>
                 void updateSelectedClip('Reset Retouch', (c) => {
-                  c.retouch = { smoothSkin: 0, brighten: 0, glow: 0 };
+                  c.retouch = createDefaultRetouch();
                 })
               }
             >
               Reset
             </button>
           </div>
+          <button
+            className="glass-btn glass-btn-primary"
+            style={{ fontSize: 10.5, justifyContent: 'center' }}
+            disabled={!project || !clip.assetId || analyzingRetouch}
+            onClick={() => {
+              if (!project || !clip.assetId) return;
+              setAnalyzingRetouch(true);
+              void engineApi
+                .analyzeRetouchLandmarks({ projectId: project.id, clipId: clip.id, sampleFps: 10 })
+                .then((res) => {
+                  useEditorStore.setState({ project: res.project, history: res.history });
+                  setStatusMessage(`Đã quét 3D Face/Body Landmarks (${res.frameCount} frame)`);
+                })
+                .catch((err) => setStatusMessage(`Lỗi phân tích Retouch: ${err instanceof Error ? err.message : String(err)}`))
+                .finally(() => setAnalyzingRetouch(false));
+            }}
+          >
+            <Sparkles size={11} /> {analyzingRetouch ? 'Đang quét Apple Vision 3D...' : clip.retouch?.landmarksPath ? 'Đã khóa 3D Face/Body Landmarks ✓' : 'Quét Apple Vision 3D Landmarks'}
+          </button>
+
+          <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Làn Da &amp; Ánh Sáng</div>
           {(
             [
-              { key: 'smoothSkin', label: 'Mịn da tự nhiên (Smooth Skin)' },
+              { key: 'smoothSkin', label: 'Mịn da Bilateral (Smooth)' },
               { key: 'brighten', label: 'Sáng tông da (Brighten)' },
-              { key: 'glow', label: 'Rạng rỡ hào quang (Beauty Glow)' },
+              { key: 'glow', label: 'Hào quang mềm (Glow)' },
+              { key: 'teethWhiten', label: 'Làm trắng răng (Teeth)' },
+              { key: 'eyeBrighten', label: 'Sáng mắt (Eye Bright)' },
             ] as const
           ).map((item) => {
             const val = clip.retouch?.[item.key] ?? 0;
             return (
-              <div key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+              <div key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5 }}>
                   <span>{item.label}</span>
                   <span className="mono">{Math.round(val * 100)}%</span>
                 </div>
@@ -538,12 +757,7 @@ export const VideoTransformTab: React.FC<
                   onChange={(e) => {
                     const v = Number(e.target.value);
                     previewSelectedClip((c) => {
-                      c.retouch = {
-                        smoothSkin: c.retouch?.smoothSkin ?? 0,
-                        brighten: c.retouch?.brighten ?? 0,
-                        glow: c.retouch?.glow ?? 0,
-                        [item.key]: v,
-                      };
+                      c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), [item.key]: v };
                     });
                   }}
                   onPointerUp={() => void commitCurrentProject(`Retouch ${item.key}`)}
@@ -551,6 +765,120 @@ export const VideoTransformTab: React.FC<
               </div>
             );
           })}
+
+          <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginTop: 4 }}>Điêu Khắc Mặt &amp; Dáng (3D Sculpt)</div>
+          {(
+            [
+              { key: 'faceSlim', label: 'Thon gọn mặt (Face Slim)' },
+              { key: 'jawSlim', label: 'Gọt hàm V-Line (Jaw)' },
+              { key: 'noseSlim', label: 'Thon mũi (Nose Slim)' },
+              { key: 'eyeEnlarge', label: 'Mở to mắt (Eye Enlarge)' },
+              { key: 'bodySlim', label: 'Thon dáng (Body Slim)' },
+              { key: 'legLengthen', label: 'Kéo dài chân (Leg)' },
+            ] as const
+          ).map((item) => {
+            const val = clip.retouch?.[item.key] ?? 0;
+            return (
+              <div key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5 }}>
+                  <span>{item.label}</span>
+                  <span className="mono">{Math.round(val * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  className="glass-slider"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={val}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    previewSelectedClip((c) => {
+                      c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), [item.key]: v };
+                    });
+                  }}
+                  onPointerUp={() => void commitCurrentProject(`Retouch ${item.key}`)}
+                />
+              </div>
+            );
+          })}
+
+          <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginTop: 4 }}>Trang Điểm (Makeup)</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5 }}>
+            <span>Son môi ({Math.round((clip.retouch?.lipIntensity ?? 0) * 100)}%)</span>
+            <input
+              type="color"
+              value={clip.retouch?.lipColor ?? '#d6336c'}
+              onChange={(e) => {
+                const hex = e.target.value;
+                void updateSelectedClip('Màu son', (c) => {
+                  c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), lipColor: hex };
+                });
+              }}
+            />
+          </div>
+          <input
+            type="range"
+            className="glass-slider"
+            min={0}
+            max={1}
+            step={0.02}
+            value={clip.retouch?.lipIntensity ?? 0}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              previewSelectedClip((c) => {
+                c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), lipIntensity: v };
+              });
+            }}
+            onPointerUp={() => void commitCurrentProject('Makeup Lip')}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5 }}>
+            <span>Má hồng ({Math.round((clip.retouch?.blushIntensity ?? 0) * 100)}%)</span>
+            <input
+              type="color"
+              value={clip.retouch?.blushColor ?? '#f06595'}
+              onChange={(e) => {
+                const hex = e.target.value;
+                void updateSelectedClip('Màu má hồng', (c) => {
+                  c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), blushColor: hex };
+                });
+              }}
+            />
+          </div>
+          <input
+            type="range"
+            className="glass-slider"
+            min={0}
+            max={1}
+            step={0.02}
+            value={clip.retouch?.blushIntensity ?? 0}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              previewSelectedClip((c) => {
+                c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), blushIntensity: v };
+              });
+            }}
+            onPointerUp={() => void commitCurrentProject('Makeup Blush')}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5 }}>
+            <span>Tạo khối (Contour)</span>
+            <span className="mono">{Math.round((clip.retouch?.contour ?? 0) * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            className="glass-slider"
+            min={0}
+            max={1}
+            step={0.02}
+            value={clip.retouch?.contour ?? 0}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              previewSelectedClip((c) => {
+                c.retouch = { ...createDefaultRetouch(), ...(c.retouch ?? {}), contour: v };
+              });
+            }}
+            onPointerUp={() => void commitCurrentProject('Makeup Contour')}
+          />
         </div>
       )}
     </>

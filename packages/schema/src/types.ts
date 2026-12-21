@@ -30,9 +30,70 @@ export type BlendMode =
 
 export type TrackType = 'video' | 'overlay' | 'audio' | 'text' | 'effect' | 'adjustment';
 
-export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'sticker' | 'effect' | 'adjustment' | 'compound';
+export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'sticker' | 'effect' | 'adjustment' | 'compound' | 'motion';
 
-export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rectangle' | 'heart' | 'star';
+export type MaskShape = 'none' | 'linear' | 'mirror' | 'circle' | 'rectangle' | 'heart' | 'star' | 'bezier';
+
+export interface BezierMaskPoint {
+  x: number; // 0..1 normalized
+  y: number; // 0..1 normalized
+  inX: number; // cubic handle relative/normalized 0..1
+  inY: number;
+  outX: number;
+  outY: number;
+}
+
+export interface BezierMaskKeyframe {
+  timeUs: Microseconds;
+  points: BezierMaskPoint[];
+}
+
+export interface SubjectStrokeState {
+  enabled: boolean;
+  color: string;
+  width: number; // pixels 1..32
+  opacity: number; // 0..1
+  style: 'solid' | 'dashed' | 'glow';
+  presetId?: string;
+}
+
+export interface RetouchState {
+  smoothSkin: number; // 0..1
+  brighten: number; // 0..1
+  glow: number; // 0..1
+  teethWhiten?: number; // 0..1
+  eyeBrighten?: number; // 0..1
+  eyeEnlarge?: number; // 0..1
+  faceSlim?: number; // 0..1
+  jawSlim?: number; // 0..1
+  noseSlim?: number; // 0..1
+  lipColor?: string; // hex
+  lipIntensity?: number; // 0..1
+  blushColor?: string; // hex
+  blushIntensity?: number; // 0..1
+  contour?: number; // 0..1
+  bodySlim?: number; // 0..1
+  legLengthen?: number; // 0..1
+  landmarksPath?: string | null;
+}
+
+export interface AutoEditAppliedCut {
+  id: string;
+  startUs: Microseconds;
+  endUs: Microseconds;
+  reason: 'word' | 'filler' | 'silence';
+  label: string;
+  restored?: boolean;
+}
+
+export interface AutoEditBatchRecord {
+  id: string;
+  createdAt: number;
+  revisionBefore: number;
+  savedDurationSec: number;
+  cuts: AutoEditAppliedCut[];
+  snapshotClipsBefore?: Record<string, Clip>;
+}
 
 export interface MediaAsset {
   id: string;
@@ -61,6 +122,10 @@ export interface MediaAsset {
   beatsUs?: Microseconds[];
   scenesUs?: Microseconds[];
   transcript?: TranscriptSegment[];
+  vocalsStemPath?: string | null;
+  instrumentalStemPath?: string | null;
+  retouchLandmarksPath?: string | null;
+  ocrSubtitles?: TranscriptSegment[];
 }
 
 export interface WordTimestamp {
@@ -173,6 +238,10 @@ export interface MaskState {
   feather: number; // 0..1
   roundness: number; // 0..1
   inverted: boolean;
+  expand?: number; // -0.2..0.2
+  bezierPoints?: BezierMaskPoint[];
+  bezierClosed?: boolean;
+  bezierKeyframes?: BezierMaskKeyframe[];
 }
 
 export interface SpeedCurvePoint {
@@ -185,6 +254,7 @@ export interface SpeedState {
   rate: number; // 0.1..16
   pitchPreserved: boolean;
   reverse: boolean;
+  smoothMode?: 'none' | 'frame_blend' | 'optical_flow';
   presetName?: 'custom' | 'montage' | 'hero' | 'bullet' | 'jump_cut' | 'flash_in' | 'flash_out';
   curvePoints: SpeedCurvePoint[];
 }
@@ -425,7 +495,13 @@ export interface Clip {
   compoundTimelineId?: string | null;
   motionTrackPoints?: MotionTrackPoint[];
   animation?: ClipAnimationState;
-  retouch?: { smoothSkin: number; brighten: number; glow: number };
+  retouch?: RetouchState;
+  subjectStroke?: SubjectStrokeState;
+  customObjectMaskPath?: string | null;
+  motion?: {
+    recipePath?: string | null;
+    recipe: unknown;
+  };
   templateSlotIndex?: number;
   templateSlotLabel?: string;
 }
@@ -555,6 +631,7 @@ export interface SavedLutAsset {
 export interface Project {
   id: string;
   name: string;
+  revision?: number;
   createdAt: number;
   updatedAt: number;
   settings: ProjectSettings;
@@ -564,6 +641,7 @@ export interface Project {
   clips: Record<string, Clip>;
   markers: TimelineMarker[];
   nestedTimelines?: Record<string, { id: string; name: string; tracks: Track[]; clips: Record<string, Clip> }>;
+  autoEditHistory?: AutoEditBatchRecord[];
   inPointUs?: Microseconds | null;
   outPointUs?: Microseconds | null;
   templateId?: string | null;
@@ -786,11 +864,44 @@ export function createDefaultTextStyle(text = 'T-CapCut Title'): TextStyleState 
   };
 }
 
+export function createDefaultSubjectStroke(): SubjectStrokeState {
+  return {
+    enabled: false,
+    color: '#FFFFFF',
+    width: 6,
+    opacity: 1,
+    style: 'solid',
+  };
+}
+
+export function createDefaultRetouch(): RetouchState {
+  return {
+    smoothSkin: 0,
+    brighten: 0,
+    glow: 0,
+    teethWhiten: 0,
+    eyeBrighten: 0,
+    eyeEnlarge: 0,
+    faceSlim: 0,
+    jawSlim: 0,
+    noseSlim: 0,
+    lipColor: '#d94668',
+    lipIntensity: 0,
+    blushColor: '#f472b6',
+    blushIntensity: 0,
+    contour: 0,
+    bodySlim: 0,
+    legLengthen: 0,
+    landmarksPath: null,
+  };
+}
+
 export function createEmptyProject(id: string, name = 'Dự án T-CapCut Mới'): Project {
   const now = Date.now();
   return {
     id,
     name,
+    revision: 1,
     createdAt: now,
     updatedAt: now,
     settings: {

@@ -592,6 +592,13 @@ const READ_PREFIXES: &[&str] = &[
     "parse_",
     "resolve_",
     "export_subtitles",
+    "guide",
+    "source_waveform",
+    "timeline_page",
+    "sfx_list",
+    "music_styles",
+    "motion_guide",
+    "motion_contact_sheet",
 ];
 
 const READ_SUFFIXES: &[&str] = &[
@@ -653,6 +660,11 @@ pub fn classify_tool_tier(tool: &Value, args: Option<&Value>) -> MusePermissionT
         return MusePermissionTier::Full;
     }
 
+    if lower == "tcapcut_ai_models"
+        && args.and_then(|a| a.get("action")).and_then(Value::as_str).unwrap_or("list") == "list"
+    {
+        return MusePermissionTier::ReadOnly;
+    }
     if lower == "tcapcut_audit_timeline"
         && args.and_then(|a| a.get("autoFix")).and_then(Value::as_bool) == Some(true)
     {

@@ -1,6 +1,7 @@
 import type {
   BrandKitRecord,
   ChatCutPlan,
+  Clip,
   CustomTemplateRecord,
   MediaAsset,
   Project,
@@ -1078,6 +1079,485 @@ export const engineApi = {
         timestamp: number;
       }>;
     }>('/api/ai/watch-folder', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // === v11.0 P0–P2 APIs ===
+  fetchSynthCatalog: async () => {
+    const raw = await reqJson<{
+      ok?: boolean;
+      sfx?: Array<{ id?: string; kind?: string; category?: string; label?: string; description?: string; defaultDurationSec?: number }>;
+      music?: Array<{ id?: string; style?: string; label?: string; description?: string; defaultBpm?: number; defaultDurationSec?: number; defaultKey?: string }>;
+      musicStyles?: Array<{ id?: string; style?: string; label?: string; description?: string; defaultBpm?: number; defaultDurationSec?: number; defaultKey?: string }>;
+    }>('/api/synth/catalog');
+    const sfx = (raw.sfx ?? []).map((item) => {
+      const id = item.id ?? item.kind ?? 'whoosh';
+      return {
+        id,
+        category: item.category ?? 'fx',
+        label: item.label ?? id.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()),
+        defaultDurationSec: item.defaultDurationSec ?? 0.8,
+      };
+    });
+    const musicList = raw.music ?? raw.musicStyles ?? [];
+    const music = musicList.map((m) => {
+      const id = m.id ?? m.style ?? 'lofi';
+      return {
+        id,
+        label: m.label ?? id.replace(/_/g, ' ').replace(/\b\w/g, (m2) => m2.toUpperCase()),
+        defaultBpm: m.defaultBpm ?? 96,
+        defaultDurationSec: m.defaultDurationSec ?? 16,
+        defaultKey: m.defaultKey ?? 'C',
+      };
+    });
+    return {
+      ok: raw.ok !== false,
+      sfxCount: sfx.length,
+      musicCount: music.length,
+      sfx,
+      music,
+    };
+  },
+
+  generateSynthSfx: (payload: {
+    kind: string;
+    durationSec?: number;
+    seed?: number;
+    pitch?: number;
+    intensity?: number;
+    projectId?: string;
+    timelineStartUs?: number;
+    name?: string;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      filePath: string;
+      kind: string;
+      durationSec: number;
+      sampleRate: number;
+      channels: number;
+      seed: number;
+      asset?: MediaAsset;
+      clipId?: string;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/synth/sfx', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  composeSynthMusic: (payload: {
+    style: string;
+    durationSec?: number;
+    bpm?: number;
+    seed?: number;
+    key?: string;
+    intensity?: number;
+    projectId?: string;
+    timelineStartUs?: number;
+    name?: string;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      filePath: string;
+      style: string;
+      durationSec: number;
+      bpm: number;
+      key: string;
+      seed: number;
+      asset?: MediaAsset;
+      clipId?: string;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/synth/music', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createWirelessSession: (payload: { projectId?: string; ttlMinutes?: number } = {}) =>
+    reqJson<{
+      ok: boolean;
+      token: string;
+      url: string;
+      lanIp: string;
+      port: number;
+      expiresAt: number;
+      uploadedCount: number;
+      files: Array<{ name: string; size: number; path: string; assetId?: string }>;
+      qrSvg: string;
+    }>('/api/wireless/session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  pollWirelessSession: (token: string) =>
+    reqJson<{
+      ok: boolean;
+      token: string;
+      url: string;
+      expiresAt: number;
+      uploadedCount: number;
+      files: Array<{ name: string; size: number; path: string; assetId?: string }>;
+      qrSvg: string;
+    }>(`/api/wireless/session/${encodeURIComponent(token)}`),
+
+  closeWirelessSession: (token: string) =>
+    reqJson<{ ok: boolean }>(`/api/wireless/session/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+
+  fetchMotionGuide: () =>
+    reqJson<{
+      ok: boolean;
+      nodeTypes: string[];
+      verbs: Record<string, { summary: string; params: string[]; example: Record<string, unknown> }>;
+      builtinRecipes: Array<{ id: string; name: string; durationSec: number; width: number; height: number; nodeCount: number }>;
+    }>('/api/v11/motion/guide'),
+
+  generateMotionClip: (payload: {
+    projectId?: string;
+    presetId?: string;
+    recipe?: Record<string, unknown>;
+    textOverrides?: Record<string, string>;
+    timelineStartUs?: number;
+    name?: string;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      clipId?: string;
+      recipePath?: string;
+      scene: Record<string, unknown>;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/v11/motion/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  renderMotionContactSheet: (payload: {
+    presetId?: string;
+    recipe?: Record<string, unknown>;
+    textOverrides?: Record<string, string>;
+    frames?: number;
+    columns?: number;
+    tileWidth?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      width: number;
+      height: number;
+      frames: number;
+      pngDataUrl: string;
+    }>('/api/v11/motion/contact-sheet', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  fetchAiModels: () =>
+    reqJson<{
+      ok: boolean;
+      modelsDir: string;
+      models: Array<{
+        id: string;
+        name: string;
+        category: string;
+        sizeMb: number;
+        installed: boolean;
+        fileSizeBytes: number;
+        path: string;
+        runtime: string;
+        description: string;
+      }>;
+    }>('/api/ai/models'),
+
+  downloadAiModel: (modelId: string) =>
+    reqJson<{ ok: boolean; modelId: string; status: string; path?: string; sizeBytes?: number; error?: string }>(
+      '/api/ai/models/download',
+      {
+        method: 'POST',
+        body: JSON.stringify({ modelId }),
+      }
+    ),
+
+  separateAudioStems: (payload: { projectId?: string; clipId?: string; filePath?: string; insertToTimeline?: boolean }) =>
+    reqJson<{
+      ok: boolean;
+      engine: string;
+      vocalsPath: string;
+      instrumentalPath: string;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/ai/stems', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  generateLocalTts: (payload: {
+    text: string;
+    voice?: string;
+    rate?: number;
+    projectId?: string;
+    timelineStartUs?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      engine: string;
+      filePath: string;
+      durationSec: number;
+      clipId?: string;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/ai/local-tts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  generateDialogueTts: (payload: {
+    projectId: string;
+    lines: Array<{ speaker: string; text: string; voice?: string; rate?: number; pauseAfterSec?: number }>;
+    timelineStartUs?: number;
+    insertCaptions?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      lineCount: number;
+      clipIds: string[];
+      captionClipIds: string[];
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/dialogue-tts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  runAutoFilmDub: (payload: {
+    projectId: string;
+    clipId?: string;
+    sourceMode?: 'auto' | 'ocr' | 'asr' | 'script';
+    script?: string;
+    voice?: string;
+    rate?: number;
+    duckBgmDb?: number;
+    insertCaptions?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      lineCount: number;
+      stemsSeparated: boolean;
+      bgmClipId?: string;
+      dubClipIds: string[];
+      captionClipIds: string[];
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/auto-film-dub', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  runOcrSubtitles: (payload: {
+    projectId?: string;
+    clipId?: string;
+    filePath?: string;
+    languages?: string[];
+    region?: 'bottom' | 'top' | 'full';
+    sampleFps?: number;
+    insertTextClips?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      engine: string;
+      lineCount: number;
+      lines: Array<{ startSec: number; endSec: number; text: string; confidence: number }>;
+      insertedClipIds: string[];
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/ai/ocr-subtitles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  segmentObjectInteractive: (payload: {
+    projectId: string;
+    clipId: string;
+    points: Array<{ x: number; y: number; positive: boolean }>;
+    timeSec?: number;
+    enableSubjectStroke?: boolean;
+    strokeColor?: string;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      maskPath: string;
+      engine: string;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/segment-object', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  analyzeRetouchLandmarks: (payload: { projectId: string; clipId: string; sampleFps?: number }) =>
+    reqJson<{
+      ok: boolean;
+      landmarksPath: string;
+      frameCount: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/analyze-retouch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  runOpticalFlowSlowMo: (payload: {
+    projectId: string;
+    clipId: string;
+    rate?: number;
+    mode?: 'optical_flow' | 'frame_blend';
+    targetFps?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      outputPath: string;
+      engine: string;
+      rate: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/ai/optical-flow-slowmo', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  compoundClipOp: (payload: { projectId: string; action: 'create' | 'expand'; clipIds?: string[]; compoundClipId?: string; name?: string }) =>
+    reqJson<{
+      ok: boolean;
+      compoundClipId?: string;
+      restoredClipIds?: string[];
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/compound', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  pasteClipAttributesOp: (payload: {
+    projectId: string;
+    sourceClipId: string;
+    targetClipIds: string[];
+    attributes: Array<'colorGrade' | 'transform' | 'audio' | 'effects' | 'mask' | 'retouch' | 'subjectStroke' | 'chromaKey' | 'speed' | 'animation'>;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      updatedCount: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/paste-attributes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyRandomZoomOp: (payload: {
+    projectId: string;
+    clipIds?: string[];
+    minZoom?: number;
+    maxZoom?: number;
+    seed?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      updatedCount: number;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/random-zoom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createFreezeFrameOp: (payload: {
+    projectId: string;
+    clipId: string;
+    atUs: number;
+    durationSec?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      freezeClipId: string;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/freeze-frame', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  autoEditRestoreOp: (payload: { projectId: string; action?: 'list' | 'restore'; batchId?: string; cutIds?: string[] }) =>
+    reqJson<{
+      ok: boolean;
+      batches?: NonNullable<Project['autoEditHistory']>;
+      restoredCount?: number;
+      project?: Project;
+      history?: HistoryItem[];
+    }>('/api/v11/edit/restore-auto-edit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  setSubjectStrokeOp: (payload: {
+    projectId: string;
+    clipId: string;
+    enabled: boolean;
+    color?: string;
+    width?: number;
+    style?: 'solid' | 'dashed' | 'glow';
+    opacity?: number;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      subjectStroke: NonNullable<Clip['subjectStroke']>;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/subject-stroke', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  setRetouchOp: (payload: { projectId: string; clipId: string; retouch: Partial<NonNullable<Clip['retouch']>> }) =>
+    reqJson<{
+      ok: boolean;
+      retouch: NonNullable<Clip['retouch']>;
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/retouch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  setBezierMaskOp: (payload: {
+    projectId: string;
+    clipId: string;
+    enabled?: boolean;
+    bezierPoints?: Clip['mask']['bezierPoints'];
+    bezierKeyframes?: Clip['mask']['bezierKeyframes'];
+    bezierClosed?: boolean;
+    feather?: number;
+    expand?: number;
+    inverted?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      mask: Clip['mask'];
+      project: Project;
+      history: HistoryItem[];
+    }>('/api/v11/edit/bezier-mask', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  fetchWaveformPng: (payload: { projectId?: string; assetId?: string; clipId?: string; startSec?: number; durationSec?: number; width?: number; height?: number }) =>
+    reqJson<{
+      ok: boolean;
+      width: number;
+      height: number;
+      peakDb: number;
+      rmsDb: number;
+      pngDataUrl: string;
+    }>('/api/waveform-png', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

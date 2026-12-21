@@ -13,6 +13,7 @@ import {
 } from './AnimatedImageCache';
 import { preloadLottieEngine, renderLottieFrameToCanvas, subscribeLottieReady } from './LottieCache';
 import { presetStickerUrl } from './api';
+import { drawMotionClip2D } from './MotionRenderer';
 import { collectFontLoadSpecsForClips, preloadTextFontsForClips } from './overlayPreloadHelpers';
 
 export { collectFontLoadSpecsForClips, preloadTextFontsForClips };
@@ -881,6 +882,16 @@ export function renderAllOverlays2D(
     ctx.clearRect(0, 0, w, h);
   }
   const filterMode = options?.layerFilter ?? 'all';
+
+  // 0. Render Procedural Motion Graphics DSL clips (v11 P0.2)
+  if (filterMode !== 'behind') {
+    const activeMotion = flatClips.filter(
+      (c) => c.kind === 'motion' && c.motion?.recipe && playheadUs >= c.timelineStartUs && playheadUs < c.timelineStartUs + c.durationUs
+    );
+    for (const mc of activeMotion) {
+      drawMotionClip2D(ctx, mc, playheadUs, w, h, options?.selectedClipId === mc.id);
+    }
+  }
 
   // 1. Render Stickers & Particles (only in 'all' or 'front')
   if (filterMode !== 'behind') {

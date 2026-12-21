@@ -1007,6 +1007,22 @@ struct MetalRenderWord: Codable {
     let endUs: Int64
 }
 
+struct MetalSubjectStroke: Codable {
+    let enabled: Bool?
+    let color: String?
+    let width: Double?
+    let style: String?
+    let opacity: Double?
+    let maskPath: String?
+}
+
+struct MetalRetouchSpec: Codable {
+    let enabled: Bool?
+    let smooth: Double?
+    let brighten: Double?
+    let glow: Double?
+}
+
 struct MetalRenderVideoClip: Codable {
     let sourcePath: String
     let kind: String // "video" | "image"
@@ -1025,8 +1041,19 @@ struct MetalRenderVideoClip: Codable {
     let contrast: Double?
     let saturation: Double?
     let exposure: Double?
+    let liftR: Double?
+    let liftG: Double?
+    let liftB: Double?
+    let gammaR: Double?
+    let gammaG: Double?
+    let gammaB: Double?
+    let gainR: Double?
+    let gainG: Double?
+    let gainB: Double?
     let lutCubePath: String?
     let lutIntensity: Double?
+    let subjectStroke: MetalSubjectStroke?
+    let retouch: MetalRetouchSpec?
     let zIndex: Int?
 }
 
@@ -1457,6 +1484,77 @@ func runMetalRender(manifestPath: String, outputPath: String) throws {
                     if let out = f.outputImage { layer = out }
                 }
 
+                // v11 Color Wheels (Lift / Gamma / Gain) GPU pass
+                let liftR = clip.liftR ?? 0.0, liftG = clip.liftG ?? 0.0, liftB = clip.liftB ?? 0.0
+                let gamR = clip.gammaR ?? 0.0, gamG = clip.gammaG ?? 0.0, gamB = clip.gammaB ?? 0.0
+                let gainR = clip.gainR ?? 0.0, gainG = clip.gainG ?? 0.0, gainB = clip.gainB ?? 0.0
+                if abs(liftR) + abs(liftG) + abs(liftB) + abs(gamR) + abs(gamG) + abs(gamB) + abs(gainR) + abs(gainG) + abs(gainB) > 0.002 {
+                    if let poly = CIFilter(name: "CIColorPolynomial") {
+                        poly.setValue(layer, forKey: kCIInputImageKey)
+                        // Approximate Lift/Gamma/Gain via cubic polynomial per channel: c0=lift, c1=gain, c2=midtone curve
+                        poly.setValue(CIVector(x: CGFloat(liftR * 0.25), y: CGFloat(1.0 + gainR * 0.6 + gamR * 0.45), z: CGFloat(-gamR * 0.45), w: 0), forKey: "inputRedCoefficients")
+                        poly.setValue(CIVector(x: CGFloat(liftG * 0.25), y: CGFloat(1.0 + gainG * 0.6 + gamG * 0.45), z: CGFloat(-gamG * 0.45), w: 0), forKey: "inputGreenCoefficients")
+                        poly.setValue(CIVector(x: CGFloat(liftB * 0.25), y: CGFloat(1.0 + gainB * 0.6 + gamB * 0.45), z: CGFloat(-gamB * 0.45), w: 0), forKey: "inputBlueCoefficients")
+                        poly.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputAlphaCoefficients")
+                        if let out = poly.outputImage { layer = out }
+                    }
+                }
+
+                // v11 Portrait Retouch GPU pass (bilateral smooth + brighten + soft glow)
+                if let ret = clip.retouch, ret.enabled == true {
+                    let smoothAmt = max(0.0, min(1.0, ret.smooth ?? 0.0))
+                    let brightenAmt = max(0.0, min(1.0, ret.brighten ?? 0.0))
+                    let glowAmt = max(0.0, min(1.0, ret.glow ?? 0.0))
+                    if smoothAmt > 0.02, let blur = CIFilter(name: "CIGaussianBlur"), let blend = CIFilter(name: "CIDissolveTransition") {
+                        blur.setValue(layer.clampedToExtent(), forKey: kCIInputImageKey)
+                        blur.setValue(CGFloat(2.0 + smoothAmt * 6.0), forKey: kCIInputRadiusKey)
+                        if let blurred = blur.outputImage?.cropped(to: layer.extent) {
+                            blend.setValue(layer, forKey: kCIInputImageKey)
+                            blend.setValue(blurred, forKey: kCIInputTargetImageKey)
+                            blend.setValue(CGFloat(smoothAmt * 0.42), forKey: kCIInputTimeKey)
+                            if let out = blend.outputImage { layer = out }
+                        }
+                    }
+                    if brightenAmt > 0.02, let expF = CIFilter(name: "CIExposureAdjust") {
+                        expF.setValue(layer, forKey: kCIInputImageKey)
+                        expF.setValue(CGFloat(brightenAmt * 0.35), forKey: kCIInputEVKey)
+                        if let out = expF.outputImage { layer = out }
+                    }
+                    if glowAmt > 0.02, let bloom = CIFilter(name: "CIBloom") {
+                        bloom.setValue(layer, forKey: kCIInputImageKey)
+                        bloom.setValue(CGFloat(6.0 + glowAmt * 12.0), forKey: kCIInputRadiusKey)
+                        bloom.setValue(CGFloat(glowAmt * 0.45), forKey: kCIInputIntensityKey)
+                        if let out = bloom.outputImage { layer = out.cropped(to: layer.extent) }
+                    }
+                }
+
+                // v11 Subject Stroke GPU outline pass (dilated mask ring behind subject)
+                if let stroke = clip.subjectStroke, stroke.enabled == true {
+                    let strokeRadius = max(1.0, min(48.0, stroke.width ?? 8.0))
+                    let strokeOpacity = max(0.0, min(1.0, stroke.opacity ?? 1.0))
+                    let sc = parseHexColor(stroke.color, fallback: (1, 1, 1, 1))
+                    if let morph = CIFilter(name: "CIMorphologyMaximum") {
+                        let baseExtent = layer.extent.insetBy(dx: -CGFloat(strokeRadius * 2), dy: -CGFloat(strokeRadius * 2))
+                        morph.setValue(layer, forKey: kCIInputImageKey)
+                        morph.setValue(CGFloat(strokeRadius), forKey: kCIInputRadiusKey)
+                        if var dilated = morph.outputImage {
+                            if (stroke.style ?? "solid") == "glow", let glowBlur = CIFilter(name: "CIGaussianBlur") {
+                                glowBlur.setValue(dilated, forKey: kCIInputImageKey)
+                                glowBlur.setValue(CGFloat(strokeRadius * 0.8), forKey: kCIInputRadiusKey)
+                                if let gb = glowBlur.outputImage { dilated = gb }
+                            }
+                            let solidCol = CIImage(color: CIColor(red: sc.0, green: sc.1, blue: sc.2, alpha: CGFloat(strokeOpacity))).cropped(to: baseExtent)
+                            if let maskFilter = CIFilter(name: "CISourceInCompositing") {
+                                maskFilter.setValue(solidCol, forKey: kCIInputImageKey)
+                                maskFilter.setValue(dilated, forKey: kCIInputBackgroundImageKey)
+                                if let outlineImg = maskFilter.outputImage {
+                                    layer = layer.composited(over: outlineImg)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 3D LUT GPU pass (CIColorCubeWithColorSpace)
                 if let lp = clip.lutCubePath, let lut = lutCache[lp], let f = CIFilter(name: "CIColorCubeWithColorSpace") {
                     let intensity = max(0.0, min(1.0, clip.lutIntensity ?? 1.0))
@@ -1522,6 +1620,1040 @@ func runMetalRender(manifestPath: String, outputPath: String) throws {
     let elapsedMs = Int(Date().timeIntervalSince(t0) * 1000.0)
     let devName = mtlDevice?.name ?? "Software"
     print("{\"ok\":true,\"frames\":\(renderedFrames),\"durationMs\":\(elapsedMs),\"codec\":\"\(useHevc ? "hevc" : "h264")\",\"metalDevice\":\"\(devName)\",\"output\":\"\(outputPath)\"}")
+}
+
+// MARK: - v11 CLI Flag Helpers
+
+func parseFlagValue(_ args: [String], _ flag: String) -> String? {
+    if let idx = args.firstIndex(of: flag), idx + 1 < args.count {
+        return args[idx + 1]
+    }
+    return nil
+}
+
+// MARK: - v11 P1: Apple Vision Hardsub Subtitle OCR Extractor
+
+struct OcrSubtitleLineOut: Codable {
+    let startSec: Double
+    let endSec: Double
+    let text: String
+    let confidence: Double
+}
+
+struct OcrSubtitleReport: Codable {
+    let ok: Bool
+    let engine: String
+    let lineCount: Int
+    let lines: [OcrSubtitleLineOut]
+}
+
+func normalizeOcrText(_ s: String) -> String {
+    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+    return parts.joined(separator: " ")
+}
+
+func ocrTextSimilarity(_ a: String, _ b: String) -> Double {
+    let la = a.lowercased()
+    let lb = b.lowercased()
+    if la == lb { return 1.0 }
+    if la.isEmpty || lb.isEmpty { return 0.0 }
+    let setA = Set(la.unicodeScalars.map { Character($0) })
+    let setB = Set(lb.unicodeScalars.map { Character($0) })
+    let inter = Double(setA.intersection(setB).count)
+    let union = Double(max(1, setA.union(setB).count))
+    let charJaccard = inter / union
+    let wordsA = Set(la.split(separator: " "))
+    let wordsB = Set(lb.split(separator: " "))
+    let wInter = Double(wordsA.intersection(wordsB).count)
+    let wUnion = Double(max(1, wordsA.union(wordsB).count))
+    let wordJaccard = wInter / wUnion
+    return max(charJaccard * 0.45 + wordJaccard * 0.55, (la.contains(lb) || lb.contains(la)) ? 0.85 : 0.0)
+}
+
+func runOcrSubtitles(inputPath: String, languages: [String], region: String, sampleFps: Double) throws {
+    let ext = URL(fileURLWithPath: inputPath).pathExtension.lowercased()
+    let isImage = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "bmp"].contains(ext)
+
+    let roi: CGRect
+    switch region.lowercased() {
+    case "top":
+        roi = CGRect(x: 0.03, y: 0.64, width: 0.94, height: 0.34)
+    case "full":
+        roi = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
+    default: // "bottom" — Vision origin is bottom-left
+        roi = CGRect(x: 0.03, y: 0.02, width: 0.94, height: 0.38)
+    }
+
+    let req = VNRecognizeTextRequest()
+    req.recognitionLevel = .fast
+    req.usesLanguageCorrection = false
+    req.regionOfInterest = roi
+    if !languages.isEmpty {
+        req.recognitionLanguages = languages
+    }
+
+    func recognizeOnImage(_ cgImg: CGImage) -> (String, Double) {
+        let handler = VNImageRequestHandler(cgImage: cgImg, options: [:])
+        try? handler.perform([req])
+        let obsList = (req.results ?? []).sorted { a, b in
+            // Sort top-to-bottom (higher Vision Y first), then left-to-right
+            if abs(a.boundingBox.midY - b.boundingBox.midY) > 0.03 {
+                return a.boundingBox.midY > b.boundingBox.midY
+            }
+            return a.boundingBox.minX < b.boundingBox.minX
+        }
+        var chunks: [String] = []
+        var confSum: Double = 0
+        var count = 0
+        for obs in obsList {
+            if let top = obs.topCandidates(1).first {
+                let txt = normalizeOcrText(top.string)
+                if txt.count >= 1 && top.confidence >= 0.25 {
+                    chunks.append(txt)
+                    confSum += Double(top.confidence)
+                    count += 1
+                }
+            }
+        }
+        let joined = normalizeOcrText(chunks.joined(separator: " "))
+        let avgConf = count > 0 ? (confSum / Double(count)) : 0.0
+        return (joined, avgConf)
+    }
+
+    var merged: [OcrSubtitleLineOut] = []
+
+    if isImage {
+        if let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: inputPath) as CFURL, nil),
+           let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            let (text, conf) = recognizeOnImage(cg)
+            if !text.isEmpty {
+                merged.append(OcrSubtitleLineOut(startSec: 0, endSec: 3.0, text: text, confidence: (conf * 1000).rounded() / 1000))
+            }
+        }
+        printJson(OcrSubtitleReport(ok: true, engine: "apple-vision-ocr", lineCount: merged.count, lines: merged))
+        return
+    }
+
+    let asset = AVURLAsset(url: URL(fileURLWithPath: inputPath))
+    let sem = DispatchSemaphore(value: 0)
+    var durationSec: Double = 0
+    Task {
+        let dur = try? await asset.load(.duration)
+        durationSec = dur?.seconds ?? 0
+        sem.signal()
+    }
+    sem.wait()
+
+    let fps = max(0.5, min(6.0, sampleFps))
+    let step = 1.0 / fps
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.requestedTimeToleranceBefore = CMTime(seconds: step * 0.35, preferredTimescale: 600)
+    generator.requestedTimeToleranceAfter = CMTime(seconds: step * 0.35, preferredTimescale: 600)
+    generator.maximumSize = CGSize(width: 1280, height: 1280)
+
+    var currentStart: Double = 0
+    var currentEnd: Double = 0
+    var currentText: String = ""
+    var currentConfSum: Double = 0
+    var currentHits: Int = 0
+
+    func flushCurrent() {
+        if !currentText.isEmpty {
+            let avgConf = currentHits > 0 ? currentConfSum / Double(currentHits) : 0.8
+            merged.append(OcrSubtitleLineOut(
+                startSec: (currentStart * 1000).rounded() / 1000,
+                endSec: (max(currentStart + step, currentEnd) * 1000).rounded() / 1000,
+                text: currentText,
+                confidence: (avgConf * 1000).rounded() / 1000
+            ))
+        }
+        currentText = ""
+        currentConfSum = 0
+        currentHits = 0
+    }
+
+    var t: Double = 0
+    let maxDuration = min(durationSec, 1800.0)
+    while t <= maxDuration + 0.001 {
+        autoreleasepool {
+            let cm = CMTime(seconds: min(durationSec, t), preferredTimescale: 600)
+            if let cg = try? generator.copyCGImage(at: cm, actualTime: nil) {
+                let (txt, conf) = recognizeOnImage(cg)
+                if txt.isEmpty {
+                    if !currentText.isEmpty && (t - currentEnd) >= step * 1.1 {
+                        flushCurrent()
+                    }
+                } else if currentText.isEmpty {
+                    currentStart = t
+                    currentEnd = t + step
+                    currentText = txt
+                    currentConfSum = conf
+                    currentHits = 1
+                } else if ocrTextSimilarity(currentText, txt) >= 0.72 {
+                    currentEnd = t + step
+                    if txt.count > currentText.count {
+                        currentText = txt
+                    }
+                    currentConfSum += conf
+                    currentHits += 1
+                } else {
+                    flushCurrent()
+                    currentStart = t
+                    currentEnd = t + step
+                    currentText = txt
+                    currentConfSum = conf
+                    currentHits = 1
+                }
+            }
+        }
+        t += step
+    }
+    flushCurrent()
+
+    printJson(OcrSubtitleReport(ok: true, engine: "apple-vision-ocr", lineCount: merged.count, lines: merged))
+}
+
+// MARK: - v11 P1: 3D Face Mesh & Body Pose Retouch Landmarks Analyzer
+
+struct RetouchPoint2D: Codable {
+    let x: Double
+    let y: Double
+}
+
+struct RetouchFaceSample: Codable {
+    let boxX: Double
+    let boxY: Double
+    let boxW: Double
+    let boxH: Double
+    let leftEye: RetouchPoint2D?
+    let rightEye: RetouchPoint2D?
+    let nose: RetouchPoint2D?
+    let lips: RetouchPoint2D?
+    let jawWidth: Double
+    let contour: [RetouchPoint2D]
+}
+
+struct RetouchBodySample: Codable {
+    let neck: RetouchPoint2D?
+    let leftShoulder: RetouchPoint2D?
+    let rightShoulder: RetouchPoint2D?
+    let rootHip: RetouchPoint2D?
+    let leftAnkle: RetouchPoint2D?
+    let rightAnkle: RetouchPoint2D?
+}
+
+struct RetouchFrameSample: Codable {
+    let timeUs: Int64
+    let faces: [RetouchFaceSample]
+    let bodies: [RetouchBodySample]
+}
+
+struct RetouchAnalysisFile: Codable {
+    let width: Int
+    let height: Int
+    let durationUs: Int64
+    let fps: Double
+    let samples: [RetouchFrameSample]
+}
+
+func runAnalyzeRetouch(inputPath: String, outputJsonPath: String, targetFps: Double) throws {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: inputPath))
+    let sem = DispatchSemaphore(value: 0)
+    var videoTrack: AVAssetTrack?
+    var durationSec: Double = 0
+    var naturalSize = CGSize(width: 1920, height: 1080)
+    Task {
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        videoTrack = tracks?.first
+        let dur = try? await asset.load(.duration)
+        durationSec = dur?.seconds ?? 0
+        if let vt = videoTrack {
+            naturalSize = (try? await vt.load(.naturalSize)) ?? naturalSize
+        }
+        sem.signal()
+    }
+    sem.wait()
+
+    let fps = max(1.0, min(30.0, targetFps))
+    let step = 1.0 / fps
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.requestedTimeToleranceBefore = CMTime(seconds: step * 0.4, preferredTimescale: 600)
+    generator.requestedTimeToleranceAfter = CMTime(seconds: step * 0.4, preferredTimescale: 600)
+    generator.maximumSize = CGSize(width: 720, height: 720)
+
+    func landmarkCenter(_ region: VNFaceLandmarkRegion2D?, in box: CGRect) -> RetouchPoint2D? {
+        guard let r = region, r.pointCount > 0 else { return nil }
+        let pts = r.normalizedPoints
+        var sx = 0.0, sy = 0.0
+        for p in pts {
+            sx += Double(box.origin.x + p.x * box.width)
+            sy += Double(1.0 - (box.origin.y + p.y * box.height))
+        }
+        let n = Double(pts.count)
+        return RetouchPoint2D(x: (sx / n * 10000).rounded() / 10000, y: (sy / n * 10000).rounded() / 10000)
+    }
+
+    func bodyPt(_ obs: VNHumanBodyPoseObservation, _ key: VNHumanBodyPoseObservation.JointName) -> RetouchPoint2D? {
+        guard let p = try? obs.recognizedPoint(key), p.confidence > 0.25 else { return nil }
+        return RetouchPoint2D(
+            x: (Double(p.location.x) * 10000).rounded() / 10000,
+            y: (Double(1.0 - p.location.y) * 10000).rounded() / 10000
+        )
+    }
+
+    var samples: [RetouchFrameSample] = []
+    var facesDetected = 0
+    var bodiesDetected = 0
+
+    let faceReq = VNDetectFaceLandmarksRequest()
+    let bodyReq = VNDetectHumanBodyPoseRequest()
+
+    var t = 0.0
+    let maxDur = min(durationSec, 600.0)
+    while t <= maxDur + 0.001 {
+        autoreleasepool {
+            let cm = CMTime(seconds: min(durationSec, t), preferredTimescale: 600)
+            if let cg = try? generator.copyCGImage(at: cm, actualTime: nil) {
+                let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+                try? handler.perform([faceReq, bodyReq])
+
+                var faceSamples: [RetouchFaceSample] = []
+                for f in faceReq.results ?? [] {
+                    let b = f.boundingBox
+                    let lm = f.landmarks
+                    var contourPts: [RetouchPoint2D] = []
+                    if let c = lm?.faceContour {
+                        for p in c.normalizedPoints {
+                            contourPts.append(RetouchPoint2D(
+                                x: (Double(b.origin.x + p.x * b.width) * 10000).rounded() / 10000,
+                                y: (Double(1.0 - (b.origin.y + p.y * b.height)) * 10000).rounded() / 10000
+                            ))
+                        }
+                    }
+                    faceSamples.append(RetouchFaceSample(
+                        boxX: Double(b.origin.x),
+                        boxY: Double(1.0 - b.origin.y - b.height),
+                        boxW: Double(b.width),
+                        boxH: Double(b.height),
+                        leftEye: landmarkCenter(lm?.leftEye, in: b),
+                        rightEye: landmarkCenter(lm?.rightEye, in: b),
+                        nose: landmarkCenter(lm?.nose, in: b),
+                        lips: landmarkCenter(lm?.outerLips, in: b),
+                        jawWidth: Double(b.width),
+                        contour: contourPts
+                    ))
+                }
+                if !faceSamples.isEmpty { facesDetected += faceSamples.count }
+
+                var bodySamples: [RetouchBodySample] = []
+                for bp in bodyReq.results ?? [] {
+                    bodySamples.append(RetouchBodySample(
+                        neck: bodyPt(bp, .neck),
+                        leftShoulder: bodyPt(bp, .leftShoulder),
+                        rightShoulder: bodyPt(bp, .rightShoulder),
+                        rootHip: bodyPt(bp, .root),
+                        leftAnkle: bodyPt(bp, .leftAnkle),
+                        rightAnkle: bodyPt(bp, .rightAnkle)
+                    ))
+                }
+                if !bodySamples.isEmpty { bodiesDetected += bodySamples.count }
+
+                samples.append(RetouchFrameSample(
+                    timeUs: Int64((t * 1_000_000.0).rounded()),
+                    faces: faceSamples,
+                    bodies: bodySamples
+                ))
+            }
+        }
+        t += step
+    }
+
+    let report = RetouchAnalysisFile(
+        width: Int(naturalSize.width),
+        height: Int(naturalSize.height),
+        durationUs: Int64((durationSec * 1_000_000.0).rounded()),
+        fps: fps,
+        samples: samples
+    )
+    let data = try JSONEncoder().encode(report)
+    try data.write(to: URL(fileURLWithPath: outputJsonPath))
+    print("{\"ok\":true,\"sampleCount\":\(samples.count),\"facesDetected\":\(facesDetected),\"bodiesDetected\":\(bodiesDetected),\"output\":\"\(outputJsonPath)\"}")
+}
+
+// MARK: - v11 P1: Interactive Multi-Point Object Cutout & Temporal Instance Tracking
+
+struct InteractivePointPrompt: Codable {
+    let x: Double
+    let y: Double
+    let positive: Bool?
+}
+
+func runSegmentObjectInteractive(
+    inputPath: String,
+    outputPath: String,
+    points: [InteractivePointPrompt],
+    refTimeSec: Double
+) throws {
+    let url = URL(fileURLWithPath: inputPath)
+    let asset = AVURLAsset(url: url)
+
+    let sem = DispatchSemaphore(value: 0)
+    var videoTrack: AVAssetTrack?
+    var naturalSize = CGSize(width: 1280, height: 720)
+    var nominalFps: Float = 30.0
+    var preferredTransform = CGAffineTransform.identity
+
+    Task {
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        videoTrack = tracks?.first
+        if let vt = videoTrack {
+            naturalSize = (try? await vt.load(.naturalSize)) ?? naturalSize
+            nominalFps = (try? await vt.load(.nominalFrameRate)) ?? 30.0
+            preferredTransform = (try? await vt.load(.preferredTransform)) ?? .identity
+        }
+        sem.signal()
+    }
+    sem.wait()
+
+    guard let track = videoTrack else {
+        throw NSError(domain: "tcapcut-vision", code: 50, userInfo: [NSLocalizedDescriptionKey: "No video track found"])
+    }
+
+    let width = max(2, Int(abs(naturalSize.width)) & ~1)
+    let height = max(2, Int(abs(naturalSize.height)) & ~1)
+
+    let reader = try AVAssetReader(asset: asset)
+    let readerOutput = AVAssetReaderTrackOutput(
+        track: track,
+        outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    )
+    readerOutput.alwaysCopiesSampleData = false
+    guard reader.canAdd(readerOutput) else {
+        throw NSError(domain: "tcapcut-vision", code: 51, userInfo: [NSLocalizedDescriptionKey: "Cannot add reader output"])
+    }
+    reader.add(readerOutput)
+
+    let outUrl = URL(fileURLWithPath: outputPath)
+    if FileManager.default.fileExists(atPath: outputPath) {
+        try FileManager.default.removeItem(at: outUrl)
+    }
+
+    let writer = try AVAssetWriter(outputURL: outUrl, fileType: .mp4)
+    let writerInput = AVAssetWriterInput(
+        mediaType: .video,
+        outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 4_000_000,
+                AVVideoExpectedSourceFrameRateKey: nominalFps
+            ]
+        ]
+    )
+    writerInput.expectsMediaDataInRealTime = false
+    writerInput.transform = preferredTransform
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: writerInput,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height
+        ]
+    )
+    guard writer.canAdd(writerInput) else {
+        throw NSError(domain: "tcapcut-vision", code: 52, userInfo: [NSLocalizedDescriptionKey: "Cannot add writer input"])
+    }
+    writer.add(writerInput)
+    guard reader.startReading() else {
+        throw NSError(domain: "tcapcut-vision", code: 53, userInfo: [NSLocalizedDescriptionKey: "Reader failed"])
+    }
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+
+    let posPts = points.filter { $0.positive != false }
+    let negPts = points.filter { $0.positive == false }
+    let primaryPt = posPts.first ?? InteractivePointPrompt(x: 0.5, y: 0.5, positive: true)
+    var trackedCentroid = CGPoint(x: primaryPt.x, y: primaryPt.y)
+
+    let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    let blackFrame = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+    var frameCount = 0
+
+    while reader.status == .reading {
+        guard let sampleBuffer = readerOutput.copyNextSampleBuffer() else { break }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { continue }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let ptsSec = pts.seconds
+
+        var renderedMask: CIImage = blackFrame
+        if #available(macOS 14.0, *) {
+            let fgRequest = VNGenerateForegroundInstanceMaskRequest()
+            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
+            try? handler.perform([fgRequest])
+            if let obs = fgRequest.results?.first, !obs.allInstances.isEmpty {
+                let instanceMap = obs.instanceMask
+                CVPixelBufferLockBaseAddress(instanceMap, .readOnly)
+                let mw = CVPixelBufferGetWidth(instanceMap)
+                let mh = CVPixelBufferGetHeight(instanceMap)
+                let bpr = CVPixelBufferGetBytesPerRow(instanceMap)
+                var chosenInstances = IndexSet()
+                var negLabels = Set<Int>()
+                var centroids: [Int: (sx: Double, sy: Double, count: Int)] = [:]
+
+                if let base = CVPixelBufferGetBaseAddress(instanceMap) {
+                    // Sample centroids of all detected foreground instances (stride 2 for speed)
+                    for py in stride(from: 0, to: mh, by: 2) {
+                        let row = base.advanced(by: py * bpr)
+                        for px in stride(from: 0, to: mw, by: 2) {
+                            let lbl = Int(row.advanced(by: px).load(as: UInt8.self))
+                            if lbl > 0 {
+                                let cur = centroids[lbl] ?? (0.0, 0.0, 0)
+                                centroids[lbl] = (cur.sx + Double(px) / Double(max(1, mw - 1)), cur.sy + Double(1.0 - Double(py) / Double(max(1, mh - 1))), cur.count + 1)
+                            }
+                        }
+                    }
+
+                    // Collect negative labels
+                    for np in negPts {
+                        let px = min(mw - 1, max(0, Int(round(np.x * Double(mw - 1)))))
+                        let py = min(mh - 1, max(0, Int(round((1.0 - np.y) * Double(mh - 1)))))
+                        let lbl = Int(base.advanced(by: py * bpr + px).load(as: UInt8.self))
+                        if lbl > 0 { negLabels.insert(lbl) }
+                    }
+
+                    // On first frame or near refTimeSec, honor exact positive prompts; otherwise track closest centroid
+                    if frameCount == 0 || abs(ptsSec - refTimeSec) < 0.08 {
+                        for pp in posPts {
+                            let cx = min(mw - 1, max(0, Int(round(pp.x * Double(mw - 1)))))
+                            let cy = min(mh - 1, max(0, Int(round((1.0 - pp.y) * Double(mh - 1)))))
+                            var hitLbl = Int(base.advanced(by: cy * bpr + cx).load(as: UInt8.self))
+                            if hitLbl == 0 {
+                                // Small spiral search +-12px in case user clicked right on edge
+                                outer: for r in 1...12 {
+                                    for dy in [-r, 0, r] {
+                                        for dx in [-r, 0, r] {
+                                            let nx = min(mw - 1, max(0, cx + dx))
+                                            let ny = min(mh - 1, max(0, cy + dy))
+                                            let l = Int(base.advanced(by: ny * bpr + nx).load(as: UInt8.self))
+                                            if l > 0 && !negLabels.contains(l) {
+                                                hitLbl = l
+                                                break outer
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if hitLbl > 0 && obs.allInstances.contains(hitLbl) && !negLabels.contains(hitLbl) {
+                                chosenInstances.insert(hitLbl)
+                            }
+                        }
+                    }
+
+                    // Temporal tracking fallback: match instance closest to trackedCentroid
+                    if chosenInstances.isEmpty && !centroids.isEmpty {
+                        var bestLbl: Int?
+                        var bestDist = Double.greatestFiniteMagnitude
+                        for (lbl, st) in centroids where obs.allInstances.contains(lbl) && !negLabels.contains(lbl) && st.count > 4 {
+                            let cx = st.sx / Double(st.count)
+                            let cy = st.sy / Double(st.count)
+                            let dist = hypot(cx - Double(trackedCentroid.x), cy - Double(trackedCentroid.y))
+                            if dist < bestDist {
+                                bestDist = dist
+                                bestLbl = lbl
+                            }
+                        }
+                        if let bl = bestLbl {
+                            chosenInstances.insert(bl)
+                        }
+                    }
+
+                    // Update tracked centroid from selected instance(s)
+                    var sumX = 0.0, sumY = 0.0, sumN = 0
+                    for lbl in chosenInstances {
+                        if let st = centroids[lbl] {
+                            sumX += st.sx
+                            sumY += st.sy
+                            sumN += st.count
+                        }
+                    }
+                    if sumN > 0 {
+                        trackedCentroid = CGPoint(x: sumX / Double(sumN), y: sumY / Double(sumN))
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(instanceMap, .readOnly)
+
+                if chosenInstances.isEmpty {
+                    chosenInstances = obs.allInstances
+                }
+                if let maskBuf = try? obs.generateScaledMaskForImage(forInstances: chosenInstances, from: handler) {
+                    let mCI = CIImage(cvPixelBuffer: maskBuf)
+                    renderedMask = mCI.transformed(by: CGAffineTransform(
+                        scaleX: CGFloat(width) / max(1, mCI.extent.width),
+                        y: CGFloat(height) / max(1, mCI.extent.height)
+                    ))
+                }
+            }
+        }
+
+        while !writerInput.isReadyForMoreMediaData {
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        if let pool = adaptor.pixelBufferPool {
+            var outBuffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &outBuffer)
+            if let dst = outBuffer {
+                ciContext.render(renderedMask, to: dst)
+                adaptor.append(dst, withPresentationTime: pts)
+                frameCount += 1
+            }
+        }
+    }
+
+    writerInput.markAsFinished()
+    let finishSem = DispatchSemaphore(value: 0)
+    writer.finishWriting { finishSem.signal() }
+    finishSem.wait()
+    print("{\"ok\":true,\"engine\":\"apple-vision-foreground-instance\",\"frames\":\(frameCount),\"output\":\"\(outputPath)\"}")
+}
+
+// MARK: - v11 P2: Metal GPU Block-Motion Optical Flow Slow-Mo Compute Pipeline
+
+private let OPTICAL_FLOW_MSL = """
+#include <metal_stdlib>
+using namespace metal;
+
+inline float luma(float4 c) {
+    return dot(c.rgb, float3(0.299f, 0.587f, 0.114f));
+}
+
+kernel void compute_block_flow(
+    texture2d<float, access::read> texA [[texture(0)]],
+    texture2d<float, access::read> texB [[texture(1)]],
+    texture2d<float, access::write> flowOut [[texture(2)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint fw = flowOut.get_width();
+    uint fh = flowOut.get_height();
+    if (gid.x >= fw || gid.y >= fh) return;
+
+    int w = int(texA.get_width());
+    int h = int(texA.get_height());
+    int bx = int(gid.x) * 8;
+    int by = int(gid.y) * 8;
+
+    float bestSad = 1e9f;
+    float2 bestVec = float2(0.0f, 0.0f);
+
+    // Coarse search (step 2, radius +-8)
+    for (int dy = -8; dy <= 8; dy += 2) {
+        for (int dx = -8; dx <= 8; dx += 2) {
+            float sad = 0.0f;
+            for (int py = 0; py < 8; py += 2) {
+                int ay = clamp(by + py, 0, h - 1);
+                int b_y = clamp(ay + dy, 0, h - 1);
+                for (int px = 0; px < 8; px += 2) {
+                    int ax = clamp(bx + px, 0, w - 1);
+                    int b_x = clamp(ax + dx, 0, w - 1);
+                    float la = luma(texA.read(uint2(ax, ay)));
+                    float lb = luma(texB.read(uint2(b_x, b_y)));
+                    sad += fabs(la - lb);
+                }
+            }
+            // Mild regularization toward zero motion to prevent flat-region jitter
+            sad += (abs(dx) + abs(dy)) * 0.004f;
+            if (sad < bestSad) {
+                bestSad = sad;
+                bestVec = float2(float(dx), float(dy));
+            }
+        }
+    }
+
+    // Fine 1px refinement around coarse winner
+    int cx = int(bestVec.x);
+    int cy = int(bestVec.y);
+    for (int dy = cy - 1; dy <= cy + 1; dy++) {
+        for (int dx = cx - 1; dx <= cx + 1; dx++) {
+            float sad = 0.0f;
+            for (int py = 0; py < 8; py += 2) {
+                int ay = clamp(by + py, 0, h - 1);
+                int b_y = clamp(ay + dy, 0, h - 1);
+                for (int px = 0; px < 8; px += 2) {
+                    int ax = clamp(bx + px, 0, w - 1);
+                    int b_x = clamp(ax + dx, 0, w - 1);
+                    float la = luma(texA.read(uint2(ax, ay)));
+                    float lb = luma(texB.read(uint2(b_x, b_y)));
+                    sad += fabs(la - lb);
+                }
+            }
+            sad += (abs(dx) + abs(dy)) * 0.004f;
+            if (sad < bestSad) {
+                bestSad = sad;
+                bestVec = float2(float(dx), float(dy));
+            }
+        }
+    }
+
+    flowOut.write(float4(bestVec.x, bestVec.y, 0.0f, 1.0f), gid);
+}
+
+kernel void warp_interpolate_frame(
+    texture2d<float, access::sample> texA [[texture(0)]],
+    texture2d<float, access::sample> texB [[texture(1)]],
+    texture2d<float, access::sample> flowTex [[texture(2)]],
+    texture2d<float, access::write> outTex [[texture(3)]],
+    constant float &alpha [[buffer(0)]],
+    constant uint &mode [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint w = outTex.get_width();
+    uint h = outTex.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = (float2(gid) + 0.5f) / float2(float(w), float(h));
+
+    if (mode == 1u) {
+        // Pure frame blend
+        float4 a = texA.sample(s, uv);
+        float4 b = texB.sample(s, uv);
+        outTex.write(mix(a, b, alpha), gid);
+        return;
+    }
+
+    float2 flowPx = flowTex.sample(s, uv).xy;
+    float2 flowUv = flowPx / float2(float(w), float(h));
+
+    float2 uvA = clamp(uv - flowUv * alpha, float2(0.0f), float2(1.0f));
+    float2 uvB = clamp(uv + flowUv * (1.0f - alpha), float2(0.0f), float2(1.0f));
+
+    float4 colA = texA.sample(s, uvA);
+    float4 colB = texB.sample(s, uvB);
+    float4 warped = mix(colA, colB, alpha);
+
+    // Occlusion confidence fallback: if warped endpoints diverge strongly, blend softly with linear cross-fade
+    float diff = length(colA.rgb - colB.rgb);
+    float occWeight = smoothstep(0.18f, 0.55f, diff);
+    float4 linearBlend = mix(texA.sample(s, uv), texB.sample(s, uv), alpha);
+    float4 finalCol = mix(warped, linearBlend, occWeight * 0.65f);
+    finalCol.a = 1.0f;
+    outTex.write(finalCol, gid);
+}
+"""
+
+func runMetalOpticalFlowSlowMo(
+    inputPath: String,
+    outputPath: String,
+    rate: Double,
+    mode: String,
+    targetFps: Double
+) throws {
+    guard let device = MTLCreateSystemDefaultDevice(),
+          let queue = device.makeCommandQueue() else {
+        throw NSError(domain: "tcapcut-vision", code: 60, userInfo: [NSLocalizedDescriptionKey: "Metal GPU device unavailable"])
+    }
+
+    let library = try device.makeLibrary(source: OPTICAL_FLOW_MSL, options: nil)
+    guard let flowFn = library.makeFunction(name: "compute_block_flow"),
+          let warpFn = library.makeFunction(name: "warp_interpolate_frame") else {
+        throw NSError(domain: "tcapcut-vision", code: 61, userInfo: [NSLocalizedDescriptionKey: "Failed to load Metal optical flow kernels"])
+    }
+    let flowPipeline = try device.makeComputePipelineState(function: flowFn)
+    let warpPipeline = try device.makeComputePipelineState(function: warpFn)
+
+    let asset = AVURLAsset(url: URL(fileURLWithPath: inputPath))
+    let sem = DispatchSemaphore(value: 0)
+    var videoTrack: AVAssetTrack?
+    var naturalSize = CGSize(width: 1280, height: 720)
+    var durationSec: Double = 0
+    var preferredTransform = CGAffineTransform.identity
+
+    Task {
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        videoTrack = tracks?.first
+        let dur = try? await asset.load(.duration)
+        durationSec = dur?.seconds ?? 0
+        if let vt = videoTrack {
+            naturalSize = (try? await vt.load(.naturalSize)) ?? naturalSize
+            preferredTransform = (try? await vt.load(.preferredTransform)) ?? .identity
+        }
+        sem.signal()
+    }
+    sem.wait()
+
+    guard let track = videoTrack else {
+        throw NSError(domain: "tcapcut-vision", code: 62, userInfo: [NSLocalizedDescriptionKey: "No video track found"])
+    }
+
+    let width = max(16, Int(abs(naturalSize.width)) & ~1)
+    let height = max(16, Int(abs(naturalSize.height)) & ~1)
+    let clampedRate = max(0.15, min(0.85, rate))
+    let outFps = max(24.0, min(120.0, targetFps))
+    let outDurationSec = max(0.1, durationSec / clampedRate)
+    let totalOutFrames = max(1, Int(round(outDurationSec * outFps)))
+    let useFrameBlend: UInt32 = (mode == "frame_blend") ? 1 : 0
+
+    let reader = try AVAssetReader(asset: asset)
+    let readerOut = AVAssetReaderTrackOutput(
+        track: track,
+        outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    )
+    readerOut.alwaysCopiesSampleData = false
+    guard reader.canAdd(readerOut) else {
+        throw NSError(domain: "tcapcut-vision", code: 63, userInfo: [NSLocalizedDescriptionKey: "Cannot add reader output"])
+    }
+    reader.add(readerOut)
+    guard reader.startReading() else {
+        throw NSError(domain: "tcapcut-vision", code: 64, userInfo: [NSLocalizedDescriptionKey: "Reader failed to start"])
+    }
+
+    let outUrl = URL(fileURLWithPath: outputPath)
+    if FileManager.default.fileExists(atPath: outputPath) {
+        try FileManager.default.removeItem(at: outUrl)
+    }
+
+    let writer = try AVAssetWriter(outputURL: outUrl, fileType: .mp4)
+    let writerInput = AVAssetWriterInput(
+        mediaType: .video,
+        outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 12_000_000,
+                AVVideoExpectedSourceFrameRateKey: Float(outFps)
+            ]
+        ]
+    )
+    writerInput.expectsMediaDataInRealTime = false
+    writerInput.transform = preferredTransform
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: writerInput,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true
+        ]
+    )
+    guard writer.canAdd(writerInput) else {
+        throw NSError(domain: "tcapcut-vision", code: 65, userInfo: [NSLocalizedDescriptionKey: "Cannot add writer input"])
+    }
+    writer.add(writerInput)
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+
+    let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+    texDesc.usage = [.shaderRead, .shaderWrite]
+    guard var texA = device.makeTexture(descriptor: texDesc),
+          var texB = device.makeTexture(descriptor: texDesc),
+          let outTex = device.makeTexture(descriptor: texDesc) else {
+        throw NSError(domain: "tcapcut-vision", code: 66, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate Metal textures"])
+    }
+
+    let flowW = max(1, (width + 7) / 8)
+    let flowH = max(1, (height + 7) / 8)
+    let flowDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: flowW, height: flowH, mipmapped: false)
+    flowDesc.usage = [.shaderRead, .shaderWrite]
+    guard let flowTex = device.makeTexture(descriptor: flowDesc) else {
+        throw NSError(domain: "tcapcut-vision", code: 67, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate Metal flow texture"])
+    }
+
+    func uploadPixelBuffer(_ pb: CVPixelBuffer, to tex: MTLTexture) {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        if let base = CVPixelBufferGetBaseAddress(pb) {
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            let rw = min(width, CVPixelBufferGetWidth(pb))
+            let rh = min(height, CVPixelBufferGetHeight(pb))
+            tex.replace(region: MTLRegionMake2D(0, 0, rw, rh), mipmapLevel: 0, withBytes: base, bytesPerRow: bpr)
+        }
+    }
+
+    func readNextSourceFrame() -> (Double, CVPixelBuffer)? {
+        while reader.status == .reading {
+            guard let sb = readerOut.copyNextSampleBuffer() else { return nil }
+            if let pb = CMSampleBufferGetImageBuffer(sb) {
+                let pts = CMSampleBufferGetPresentationTimeStamp(sb).seconds
+                return (pts, pb)
+            }
+        }
+        return nil
+    }
+
+    guard let first = readNextSourceFrame() else {
+        throw NSError(domain: "tcapcut-vision", code: 68, userInfo: [NSLocalizedDescriptionKey: "Source video had zero frames"])
+    }
+    var ptsA = first.0
+    uploadPixelBuffer(first.1, to: texA)
+
+    var ptsB = ptsA
+    if let second = readNextSourceFrame() {
+        ptsB = second.0
+        uploadPixelBuffer(second.1, to: texB)
+    } else {
+        uploadPixelBuffer(first.1, to: texB)
+    }
+
+    var flowDirty = true
+    var renderedFrames = 0
+    let timescale: CMTimeScale = 600
+
+    for frameIdx in 0..<totalOutFrames {
+        autoreleasepool {
+            let outSec = Double(frameIdx) / outFps
+            let srcTargetSec = outSec * clampedRate
+
+            while srcTargetSec > ptsB {
+                if let next = readNextSourceFrame() {
+                    swap(&texA, &texB)
+                    ptsA = ptsB
+                    ptsB = next.0
+                    uploadPixelBuffer(next.1, to: texB)
+                    flowDirty = true
+                } else {
+                    break
+                }
+            }
+
+            let span = max(0.0001, ptsB - ptsA)
+            let alpha = Float(max(0.0, min(1.0, (srcTargetSec - ptsA) / span)))
+
+            guard let cmdBuf = queue.makeCommandBuffer() else { return }
+
+            if flowDirty && useFrameBlend == 0 {
+                if let enc = cmdBuf.makeComputeCommandEncoder() {
+                    enc.setComputePipelineState(flowPipeline)
+                    enc.setTexture(texA, index: 0)
+                    enc.setTexture(texB, index: 1)
+                    enc.setTexture(flowTex, index: 2)
+                    let tg = MTLSize(width: 8, height: 8, depth: 1)
+                    let grid = MTLSize(width: flowW, height: flowH, depth: 1)
+                    enc.dispatchThreads(grid, threadsPerThreadgroup: tg)
+                    enc.endEncoding()
+                }
+                flowDirty = false
+            }
+
+            if let enc = cmdBuf.makeComputeCommandEncoder() {
+                enc.setComputePipelineState(warpPipeline)
+                enc.setTexture(texA, index: 0)
+                enc.setTexture(texB, index: 1)
+                enc.setTexture(flowTex, index: 2)
+                enc.setTexture(outTex, index: 3)
+                var aVal = alpha
+                var mVal = useFrameBlend
+                enc.setBytes(&aVal, length: MemoryLayout<Float>.size, index: 0)
+                enc.setBytes(&mVal, length: MemoryLayout<UInt32>.size, index: 1)
+                let tg = MTLSize(width: 16, height: 16, depth: 1)
+                let grid = MTLSize(width: width, height: height, depth: 1)
+                enc.dispatchThreads(grid, threadsPerThreadgroup: tg)
+                enc.endEncoding()
+            }
+
+            cmdBuf.commit()
+            cmdBuf.waitUntilCompleted()
+
+            while !writerInput.isReadyForMoreMediaData {
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            if let pool = adaptor.pixelBufferPool {
+                var dstBuf: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dstBuf)
+                if let dst = dstBuf {
+                    CVPixelBufferLockBaseAddress(dst, [])
+                    if let dstBase = CVPixelBufferGetBaseAddress(dst) {
+                        let dstBpr = CVPixelBufferGetBytesPerRow(dst)
+                        outTex.getBytes(dstBase, bytesPerRow: dstBpr, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+                    }
+                    CVPixelBufferUnlockBaseAddress(dst, [])
+                    let pts = CMTime(value: CMTimeValue(round(outSec * Double(timescale))), timescale: timescale)
+                    if adaptor.append(dst, withPresentationTime: pts) {
+                        renderedFrames += 1
+                    }
+                }
+            }
+        }
+    }
+
+    writerInput.markAsFinished()
+    let finishSem = DispatchSemaphore(value: 0)
+    writer.finishWriting { finishSem.signal() }
+    finishSem.wait()
+
+    let engineLabel = useFrameBlend == 1 ? "metal-frame-blend" : "metal-block-motion-optical-flow"
+    print("{\"ok\":true,\"engine\":\"\(engineLabel)\",\"frames\":\(renderedFrames),\"rate\":\(clampedRate),\"targetFps\":\(Int(outFps)),\"metalDevice\":\"\(device.name)\",\"output\":\"\(outputPath)\"}")
+}
+
+// MARK: - v11 Single-Frame Metal GPU Visual QA Renderer
+
+func runRenderFramePng(manifestPath: String, timeSec: Double, outputPngPath: String) throws {
+    let data = try Data(contentsOf: URL(fileURLWithPath: manifestPath))
+    let manifest = try JSONDecoder().decode(MetalRenderManifest.self, from: data)
+    let width = max(2, manifest.width & ~1)
+    let height = max(2, manifest.height & ~1)
+    let playheadUs = Int64(round(max(0.0, timeSec) * 1_000_000.0))
+
+    let mtlDevice = MTLCreateSystemDefaultDevice()
+    let ciContext = mtlDevice != nil
+        ? CIContext(mtlDevice: mtlDevice!, options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
+        : CIContext(options: [.useSoftwareRenderer: false])
+    let bgCol = parseHexColor(manifest.backgroundHex, fallback: (0, 0, 0, 1))
+    let canvasRect = CGRect(x: 0, y: 0, width: width, height: height)
+    var composed = CIImage(color: CIColor(red: bgCol.0, green: bgCol.1, blue: bgCol.2, alpha: 1.0)).cropped(to: canvasRect)
+    let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+
+    let sortedClips = manifest.videoClips.sorted { ($0.zIndex ?? 0) < ($1.zIndex ?? 0) }
+    for clip in sortedClips {
+        if playheadUs < clip.timelineStartUs || playheadUs >= clip.timelineStartUs + clip.durationUs { continue }
+        let localSec = Double(playheadUs - clip.timelineStartUs) / 1_000_000.0
+        let srcSec = Double(clip.sourceStartUs) / 1_000_000.0 + localSec * max(0.1, clip.speedRate ?? 1.0)
+        var layerOpt: CIImage?
+        if clip.kind == "image" {
+            layerOpt = CIImage(contentsOf: URL(fileURLWithPath: clip.sourcePath))
+        } else {
+            let gen = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: clip.sourcePath)))
+            gen.appliesPreferredTrackTransform = true
+            gen.requestedTimeToleranceBefore = CMTime(seconds: 0.04, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter = CMTime(seconds: 0.04, preferredTimescale: 600)
+            if let cg = try? gen.copyCGImage(at: CMTime(seconds: srcSec, preferredTimescale: 600), actualTime: nil) {
+                layerOpt = CIImage(cgImage: cg)
+            }
+        }
+        guard var layer = layerOpt, layer.extent.width > 0, layer.extent.height > 0 else { continue }
+        let fitScale = (clip.fillMode == "cover")
+            ? max(CGFloat(width) / layer.extent.width, CGFloat(height) / layer.extent.height)
+            : min(CGFloat(width) / layer.extent.width, CGFloat(height) / layer.extent.height)
+        let sx = fitScale * CGFloat(clip.scaleX ?? 1.0)
+        let sy = fitScale * CGFloat(clip.scaleY ?? 1.0)
+        let rotRad = -CGFloat(clip.rotationDeg ?? 0.0) * .pi / 180.0
+        let cx = (0.5 + CGFloat(clip.x ?? 0.0) * 0.5) * CGFloat(width)
+        let cy = CGFloat(height) - (0.5 + CGFloat(clip.y ?? 0.0) * 0.5) * CGFloat(height)
+        var xform = CGAffineTransform(translationX: -layer.extent.midX, y: -layer.extent.midY)
+        xform = xform.concatenating(CGAffineTransform(scaleX: sx, y: sy))
+        if abs(rotRad) > 0.0001 { xform = xform.concatenating(CGAffineTransform(rotationAngle: rotRad)) }
+        xform = xform.concatenating(CGAffineTransform(translationX: cx, y: cy))
+        layer = layer.transformed(by: xform)
+        composed = layer.composited(over: composed).cropped(to: canvasRect)
+    }
+
+    for ov in manifest.textOverlays ?? [] {
+        if playheadUs < ov.timelineStartUs || playheadUs >= ov.timelineStartUs + ov.durationUs { continue }
+        if let txtImg = renderMetalTextOverlayImage(overlay: ov, playheadUs: playheadUs, canvasW: width, canvasH: height) {
+            composed = txtImg.composited(over: composed).cropped(to: canvasRect)
+        }
+    }
+
+    guard let cgOut = ciContext.createCGImage(composed, from: canvasRect, format: .RGBA8, colorSpace: rgbColorSpace),
+          let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outputPngPath) as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        throw NSError(domain: "tcapcut-vision", code: 70, userInfo: [NSLocalizedDescriptionKey: "Failed to encode rendered Metal frame PNG"])
+    }
+    CGImageDestinationAddImage(dest, cgOut, nil)
+    CGImageDestinationFinalize(dest)
+    print("{\"ok\":true,\"width\":\(width),\"height\":\(height),\"timeSec\":\(timeSec),\"output\":\"\(outputPngPath)\"}")
 }
 
 let args = CommandLine.arguments
@@ -1604,6 +2736,48 @@ do {
             exit(1)
         }
         try runMetalRender(manifestPath: args[2], outputPath: args[3])
+    case "render-frame":
+        guard args.count >= 5 else {
+            fputs("Usage: tcapcut-vision render-frame <manifest.json> <timeSec> <output.png>\n", stderr)
+            exit(1)
+        }
+        try runRenderFramePng(manifestPath: args[2], timeSec: Double(args[3]) ?? 0.0, outputPngPath: args[4])
+    case "ocr-subtitles":
+        guard args.count >= 3 else {
+            fputs("Usage: tcapcut-vision ocr-subtitles <input> [--langs vi-VN,en-US] [--region bottom|top|full] [--fps 2]\n", stderr)
+            exit(1)
+        }
+        let langsStr = parseFlagValue(args, "--langs") ?? "vi-VN,en-US"
+        let langs = langsStr.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let region = parseFlagValue(args, "--region") ?? "bottom"
+        let sampleFps = Double(parseFlagValue(args, "--fps") ?? "2.0") ?? 2.0
+        try runOcrSubtitles(inputPath: args[2], languages: langs, region: region, sampleFps: sampleFps)
+    case "analyze-retouch":
+        guard args.count >= 4 else {
+            fputs("Usage: tcapcut-vision analyze-retouch <input> <output.json> [--fps 10]\n", stderr)
+            exit(1)
+        }
+        let fpsVal = Double(parseFlagValue(args, "--fps") ?? "10.0") ?? 10.0
+        try runAnalyzeRetouch(inputPath: args[2], outputJsonPath: args[3], targetFps: fpsVal)
+    case "segment-object":
+        guard args.count >= 4 else {
+            fputs("Usage: tcapcut-vision segment-object <input> <output_mask.mp4> [--points <json>] [--time 0]\n", stderr)
+            exit(1)
+        }
+        let ptsRaw = parseFlagValue(args, "--points") ?? "[{\"x\":0.5,\"y\":0.5,\"positive\":true}]"
+        let decodedPts = (try? JSONDecoder().decode([InteractivePointPrompt].self, from: Data(ptsRaw.utf8)))
+            ?? [InteractivePointPrompt(x: 0.5, y: 0.5, positive: true)]
+        let refTime = Double(parseFlagValue(args, "--time") ?? "0.0") ?? 0.0
+        try runSegmentObjectInteractive(inputPath: args[2], outputPath: args[3], points: decodedPts, refTimeSec: refTime)
+    case "optical-flow-slowmo":
+        guard args.count >= 4 else {
+            fputs("Usage: tcapcut-vision optical-flow-slowmo <input> <output.mp4> [--rate 0.5] [--mode optical_flow|frame_blend] [--fps 60]\n", stderr)
+            exit(1)
+        }
+        let rateVal = Double(parseFlagValue(args, "--rate") ?? "0.5") ?? 0.5
+        let modeVal = parseFlagValue(args, "--mode") ?? "optical_flow"
+        let fpsVal = Double(parseFlagValue(args, "--fps") ?? "60") ?? 60.0
+        try runMetalOpticalFlowSlowMo(inputPath: args[2], outputPath: args[3], rate: rateVal, mode: modeVal, targetFps: fpsVal)
     case "fonts":
         runListFonts()
     default:

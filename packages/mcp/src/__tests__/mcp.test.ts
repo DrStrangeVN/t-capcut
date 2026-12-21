@@ -18,12 +18,12 @@ describe('@t-capcut/mcp', () => {
         serverInfo: { name: string; version: string };
       };
       assert.equal(init.serverInfo.name, 'tcapcut-mcp-server');
-      assert.equal(init.serverInfo.version, '10.0.0');
+      assert.equal(init.serverInfo.version, '11.0.0');
 
       const listed = (await handler.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as {
         tools: typeof MCP_TOOLS;
       };
-      assert.equal(listed.tools.length, 50);
+      assert.equal(listed.tools.length, 81);
 
       // Async MCP job status list
       const jobsRes = (await handler.handleRpc({

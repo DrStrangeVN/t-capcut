@@ -1,5 +1,7 @@
 export * from './types.js';
 export * from './bezier.js';
+export * from './bezier-mask.js';
+export * from './motion-dsl.js';
 export * from './capcut-draft.js';
 export * from './interop.js';
 export * from './compound.js';

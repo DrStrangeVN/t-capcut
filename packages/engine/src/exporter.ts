@@ -671,8 +671,35 @@ export async function exportProject(
             contrast: clip.colorGrade.contrast,
             saturation: clip.colorGrade.saturation,
             exposure: clip.colorGrade.exposure,
+            liftR: clip.colorGrade.wheels?.lift?.[0] ?? 0,
+            liftG: clip.colorGrade.wheels?.lift?.[1] ?? 0,
+            liftB: clip.colorGrade.wheels?.lift?.[2] ?? 0,
+            gammaR: clip.colorGrade.wheels?.gamma?.[0] ?? 0,
+            gammaG: clip.colorGrade.wheels?.gamma?.[1] ?? 0,
+            gammaB: clip.colorGrade.wheels?.gamma?.[2] ?? 0,
+            gainR: clip.colorGrade.wheels?.gain?.[0] ?? 0,
+            gainG: clip.colorGrade.wheels?.gain?.[1] ?? 0,
+            gainB: clip.colorGrade.wheels?.gain?.[2] ?? 0,
             lutCubePath,
             lutIntensity: clip.colorGrade.lutIntensity ?? 1,
+            subjectStroke: clip.subjectStroke?.enabled
+              ? {
+                  enabled: true,
+                  color: clip.subjectStroke.color,
+                  width: clip.subjectStroke.width,
+                  style: clip.subjectStroke.style,
+                  opacity: clip.subjectStroke.opacity,
+                  maskPath: clip.customObjectMaskPath ?? project.assets[clip.assetId ?? '']?.mattingMaskPath,
+                }
+              : undefined,
+            retouch: clip.retouch && (clip.retouch.smoothSkin > 0 || clip.retouch.brighten > 0 || clip.retouch.glow > 0)
+              ? {
+                  enabled: true,
+                  smooth: clip.retouch.smoothSkin,
+                  brighten: clip.retouch.brighten,
+                  glow: clip.retouch.glow,
+                }
+              : undefined,
             zIndex: trackZ.get(clip.trackId) ?? 0,
           };
         });

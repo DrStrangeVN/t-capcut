@@ -15,7 +15,7 @@ export const VideoScopesPanel: React.FC<VideoScopesPanelProps> = ({ sourceCanvas
   const setShowScopes = useEditorStore((s) => s.setShowScopes);
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [mode, setMode] = useState<'parade' | 'luma' | 'vector'>('parade');
+  const [mode, setMode] = useState<'parade' | 'luma' | 'vector' | 'histogram'>('parade');
 
   useEffect(() => {
     if (!showScopes) return;
@@ -84,6 +84,55 @@ export const VideoScopesPanel: React.FC<VideoScopesPanelProps> = ({ sourceCanvas
             dCtx.fillRect(dx, h - (luma / 255) * h, 2, 2);
           }
         }
+      } else if (mode === 'histogram') {
+        const bins = 64;
+        const rHist = new Uint32Array(bins);
+        const gHist = new Uint32Array(bins);
+        const bHist = new Uint32Array(bins);
+        const yHist = new Uint32Array(bins);
+        let maxBin = 1;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i] ?? 0;
+          const g = px[i + 1] ?? 0;
+          const b = px[i + 2] ?? 0;
+          const y = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
+          const rb = Math.min(bins - 1, r >> 2);
+          const gb = Math.min(bins - 1, g >> 2);
+          const bb = Math.min(bins - 1, b >> 2);
+          const yb = Math.min(bins - 1, y >> 2);
+          rHist[rb]++;
+          gHist[gb]++;
+          bHist[bb]++;
+          yHist[yb]++;
+          if (rHist[rb] > maxBin) maxBin = rHist[rb];
+          if (gHist[gb] > maxBin) maxBin = gHist[gb];
+          if (bHist[bb] > maxBin) maxBin = bHist[bb];
+          if (yHist[yb] > maxBin) maxBin = yHist[yb];
+        }
+        const drawCurve = (arr: Uint32Array, fill: string, stroke: string) => {
+          dCtx.beginPath();
+          dCtx.moveTo(0, h);
+          for (let i = 0; i < bins; i++) {
+            const x = (i / (bins - 1)) * w;
+            const norm = Math.sqrt(arr[i]! / maxBin);
+            const y = h - norm * (h - 6);
+            dCtx.lineTo(x, y);
+          }
+          dCtx.lineTo(w, h);
+          dCtx.closePath();
+          dCtx.fillStyle = fill;
+          dCtx.fill();
+          dCtx.strokeStyle = stroke;
+          dCtx.lineWidth = 1.1;
+          dCtx.stroke();
+        };
+        dCtx.save();
+        dCtx.globalCompositeOperation = 'screen';
+        drawCurve(rHist, 'rgba(239,68,68,0.28)', 'rgba(248,113,113,0.85)');
+        drawCurve(gHist, 'rgba(34,197,94,0.28)', 'rgba(74,222,128,0.85)');
+        drawCurve(bHist, 'rgba(59,130,246,0.28)', 'rgba(96,165,250,0.85)');
+        drawCurve(yHist, 'rgba(226,232,240,0.12)', 'rgba(248,250,252,0.75)');
+        dCtx.restore();
       } else {
         const cx = w * 0.5;
         const cy = h * 0.5;
@@ -131,7 +180,7 @@ export const VideoScopesPanel: React.FC<VideoScopesPanelProps> = ({ sourceCanvas
         position: 'absolute',
         top: 46,
         right: 12,
-        width: 268,
+        width: 304,
         padding: 10,
         zIndex: 12,
         display: 'flex',
@@ -160,10 +209,17 @@ export const VideoScopesPanel: React.FC<VideoScopesPanelProps> = ({ sourceCanvas
           </button>
           <button
             className={`glass-btn ${mode === 'vector' ? 'glass-btn-active' : ''}`}
-            style={{ padding: '2px 7px', fontSize: 10 }}
+            style={{ padding: '2px 6px', fontSize: 10 }}
             onClick={() => setMode('vector')}
           >
             Vector
+          </button>
+          <button
+            className={`glass-btn ${mode === 'histogram' ? 'glass-btn-active' : ''}`}
+            style={{ padding: '2px 6px', fontSize: 10 }}
+            onClick={() => setMode('histogram')}
+          >
+            Hist
           </button>
           <button className="glass-btn" style={{ padding: '2px 5px' }} onClick={() => setShowScopes(false)}>
             <X size={11} />
