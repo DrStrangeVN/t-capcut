@@ -506,14 +506,15 @@ pub async fn render_project_native_metal(
 
     let stamp = now_ms();
     let manifest_path = temp_dir.join(format!("rs_metal_{stamp}.json"));
-    let video_only = temp_dir.join(format!("rs_metal_vid_{stamp}.mp4"));
+    let ext = if codec == "prores" { "mov" } else { "mp4" };
+    let video_only = temp_dir.join(format!("rs_metal_vid_{stamp}.{ext}"));
 
     let manifest = json!({
         "width": width,
         "height": height,
         "fps": fps,
         "durationUs": max_end_us,
-        "codec": if codec == "hevc" { "hevc" } else { "h264" },
+        "codec": codec,
         "bitrateKbps": bitrate_kbps,
         "backgroundHex": settings
             .and_then(|s| s.get("canvasBackground"))
@@ -618,7 +619,7 @@ pub async fn render_project_native_metal(
     Ok(json!({
         "ok": true,
         "outputPath": output_path.display().to_string(),
-        "modeUsed": format!("rust-native-metal-{}", if codec == "hevc" { "hevc" } else { "h264" }),
+        "modeUsed": format!("rust-native-metal-{codec}"),
         "durationMs": t0.elapsed().as_millis() as u64,
         "fileSizeBytes": file_size
     }))

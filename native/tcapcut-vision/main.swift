@@ -1349,7 +1349,9 @@ func runMetalRender(manifestPath: String, outputPath: String) throws {
     let fps = max(12.0, min(120.0, manifest.fps))
     let totalDurationSec = max(0.1, Double(manifest.durationUs) / 1_000_000.0)
     let totalFrames = max(1, Int(round(totalDurationSec * fps)))
-    let useHevc = (manifest.codec ?? "h264").lowercased() == "hevc"
+    let codec = (manifest.codec ?? "h264").lowercased()
+    let useProRes = codec == "prores"
+    let videoCodec: AVVideoCodecType = useProRes ? .proRes422 : (codec == "hevc" ? .hevc : .h264)
     let bitrateBps = max(1_000_000, (manifest.bitrateKbps ?? 12_000) * 1000)
 
     let outUrl = URL(fileURLWithPath: outputPath)
@@ -1357,17 +1359,19 @@ func runMetalRender(manifestPath: String, outputPath: String) throws {
         try FileManager.default.removeItem(at: outUrl)
     }
 
-    let writer = try AVAssetWriter(outputURL: outUrl, fileType: .mp4)
-    let writerSettings: [String: Any] = [
-        AVVideoCodecKey: useHevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+    let writer = try AVAssetWriter(outputURL: outUrl, fileType: useProRes ? .mov : .mp4)
+    var writerSettings: [String: Any] = [
+        AVVideoCodecKey: videoCodec,
         AVVideoWidthKey: width,
-        AVVideoHeightKey: height,
-        AVVideoCompressionPropertiesKey: [
+        AVVideoHeightKey: height
+    ]
+    if !useProRes {
+        writerSettings[AVVideoCompressionPropertiesKey] = [
             AVVideoAverageBitRateKey: bitrateBps,
             AVVideoExpectedSourceFrameRateKey: Float(fps),
             AVVideoMaxKeyFrameIntervalKey: Int(fps * 2)
-        ]
-    ]
+        ] as [String: Any]
+    }
     let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: writerSettings)
     writerInput.expectsMediaDataInRealTime = false
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(
@@ -1423,203 +1427,221 @@ func runMetalRender(manifestPath: String, outputPath: String) throws {
     let timescale: CMTimeScale = 600
     var renderedFrames = 0
 
-    for frameIdx in 0..<totalFrames {
-        autoreleasepool {
-            let playheadSec = Double(frameIdx) / fps
-            let playheadUs = Int64(round(playheadSec * 1_000_000.0))
-            var composed = baseBgImage
+    func colorCoefficients(_ lift: Double, _ gamma: Double, _ gain: Double) -> CIVector {
+        let mid = gamma * 0.45
+        let slope = 1.0 + gain * 0.6 + mid
+        return CIVector(x: CGFloat(lift * 0.25), y: CGFloat(slope), z: CGFloat(-mid), w: 0)
+    }
 
-            for (idx, clip) in sortedClips {
-                if playheadUs < clip.timelineStartUs || playheadUs >= clip.timelineStartUs + clip.durationUs {
-                    continue
-                }
-                let localSec = Double(playheadUs - clip.timelineStartUs) / 1_000_000.0
-                let speed = max(0.1, clip.speedRate ?? 1.0)
-                let srcSec = Double(clip.sourceStartUs) / 1_000_000.0 + localSec * speed
+    func renderMetalFrame(_ frameIdx: Int) throws {
+        let playheadSec = Double(frameIdx) / fps
+        let playheadUs = Int64(round(playheadSec * 1_000_000.0))
+        var composed = baseBgImage
 
-                var layerOpt: CIImage?
-                if clip.kind == "image" {
-                    layerOpt = imageCache[clip.sourcePath]
-                } else {
-                    layerOpt = videoReaders[idx]?.imageAt(sourceSec: srcSec)
-                }
-                guard var layer = layerOpt, layer.extent.width > 0, layer.extent.height > 0 else { continue }
+        for (idx, clip) in sortedClips {
+            if playheadUs < clip.timelineStartUs || playheadUs >= clip.timelineStartUs + clip.durationUs {
+                continue
+            }
+            let localSec = Double(playheadUs - clip.timelineStartUs) / 1_000_000.0
+            let speed = max(0.1, clip.speedRate ?? 1.0)
+            let srcSec = Double(clip.sourceStartUs) / 1_000_000.0 + localSec * speed
 
-                // Fit or Cover scaling to canvas
-                let srcW = layer.extent.width
-                let srcH = layer.extent.height
-                let fitScale = (clip.fillMode == "cover")
-                    ? max(CGFloat(width) / srcW, CGFloat(height) / srcH)
-                    : min(CGFloat(width) / srcW, CGFloat(height) / srcH)
-                let sx = fitScale * CGFloat(clip.scaleX ?? 1.0)
-                let sy = fitScale * CGFloat(clip.scaleY ?? 1.0)
-                let rotRad = -CGFloat(clip.rotationDeg ?? 0.0) * .pi / 180.0
-                let cx = (0.5 + CGFloat(clip.x ?? 0.0) * 0.5) * CGFloat(width)
-                let cy = CGFloat(height) - (0.5 + CGFloat(clip.y ?? 0.0) * 0.5) * CGFloat(height)
+            var layerOpt: CIImage?
+            if clip.kind == "image" {
+                layerOpt = imageCache[clip.sourcePath]
+            } else {
+                layerOpt = videoReaders[idx]?.imageAt(sourceSec: srcSec)
+            }
+            guard var layer = layerOpt, layer.extent.width > 0, layer.extent.height > 0 else { continue }
 
-                var xform = CGAffineTransform(translationX: -layer.extent.midX, y: -layer.extent.midY)
-                xform = xform.concatenating(CGAffineTransform(scaleX: sx, y: sy))
-                if abs(rotRad) > 0.0001 {
-                    xform = xform.concatenating(CGAffineTransform(rotationAngle: rotRad))
-                }
-                xform = xform.concatenating(CGAffineTransform(translationX: cx, y: cy))
-                layer = layer.transformed(by: xform)
+            // Fit or Cover scaling to canvas
+            let srcW = layer.extent.width
+            let srcH = layer.extent.height
+            let fitScale = (clip.fillMode == "cover")
+                ? max(CGFloat(width) / srcW, CGFloat(height) / srcH)
+                : min(CGFloat(width) / srcW, CGFloat(height) / srcH)
+            let sx = fitScale * CGFloat(clip.scaleX ?? 1.0)
+            let sy = fitScale * CGFloat(clip.scaleY ?? 1.0)
+            let rotRad = -CGFloat(clip.rotationDeg ?? 0.0) * .pi / 180.0
+            let cx = (0.5 + CGFloat(clip.x ?? 0.0) * 0.5) * CGFloat(width)
+            let cy = CGFloat(height) - (0.5 + CGFloat(clip.y ?? 0.0) * 0.5) * CGFloat(height)
 
-                // Color Grade (Metal GPU CoreImage filters)
-                let br = clip.brightness ?? 0.0
-                let ct = clip.contrast ?? 0.0
-                let st = clip.saturation ?? 0.0
-                if abs(br) > 0.001 || abs(ct) > 0.001 || abs(st) > 0.001 {
-                    if let f = CIFilter(name: "CIColorControls") {
-                        f.setValue(layer, forKey: kCIInputImageKey)
-                        f.setValue(br * 0.5, forKey: kCIInputBrightnessKey)
-                        f.setValue(1.0 + ct * 0.6, forKey: kCIInputContrastKey)
-                        f.setValue(max(0.0, 1.0 + st), forKey: kCIInputSaturationKey)
-                        if let out = f.outputImage { layer = out }
-                    }
-                }
-                if let exp = clip.exposure, abs(exp) > 0.001, let f = CIFilter(name: "CIExposureAdjust") {
+            var xform = CGAffineTransform(translationX: -layer.extent.midX, y: -layer.extent.midY)
+            xform = xform.concatenating(CGAffineTransform(scaleX: sx, y: sy))
+            if abs(rotRad) > 0.0001 {
+                xform = xform.concatenating(CGAffineTransform(rotationAngle: rotRad))
+            }
+            xform = xform.concatenating(CGAffineTransform(translationX: cx, y: cy))
+            layer = layer.transformed(by: xform)
+
+            // Color Grade (Metal GPU CoreImage filters)
+            let br = clip.brightness ?? 0.0
+            let ct = clip.contrast ?? 0.0
+            let st = clip.saturation ?? 0.0
+            if abs(br) > 0.001 || abs(ct) > 0.001 || abs(st) > 0.001 {
+                if let f = CIFilter(name: "CIColorControls") {
                     f.setValue(layer, forKey: kCIInputImageKey)
-                    f.setValue(exp * 2.0, forKey: kCIInputEVKey)
+                    f.setValue(br * 0.5, forKey: kCIInputBrightnessKey)
+                    f.setValue(1.0 + ct * 0.6, forKey: kCIInputContrastKey)
+                    f.setValue(max(0.0, 1.0 + st), forKey: kCIInputSaturationKey)
                     if let out = f.outputImage { layer = out }
                 }
+            }
+            if let exp = clip.exposure, abs(exp) > 0.001, let f = CIFilter(name: "CIExposureAdjust") {
+                f.setValue(layer, forKey: kCIInputImageKey)
+                f.setValue(exp * 2.0, forKey: kCIInputEVKey)
+                if let out = f.outputImage { layer = out }
+            }
 
-                // v11 Color Wheels (Lift / Gamma / Gain) GPU pass
-                let liftR = clip.liftR ?? 0.0, liftG = clip.liftG ?? 0.0, liftB = clip.liftB ?? 0.0
-                let gamR = clip.gammaR ?? 0.0, gamG = clip.gammaG ?? 0.0, gamB = clip.gammaB ?? 0.0
-                let gainR = clip.gainR ?? 0.0, gainG = clip.gainG ?? 0.0, gainB = clip.gainB ?? 0.0
-                if abs(liftR) + abs(liftG) + abs(liftB) + abs(gamR) + abs(gamG) + abs(gamB) + abs(gainR) + abs(gainG) + abs(gainB) > 0.002 {
-                    if let poly = CIFilter(name: "CIColorPolynomial") {
-                        poly.setValue(layer, forKey: kCIInputImageKey)
-                        // Approximate Lift/Gamma/Gain via cubic polynomial per channel: c0=lift, c1=gain, c2=midtone curve
-                        poly.setValue(CIVector(x: CGFloat(liftR * 0.25), y: CGFloat(1.0 + gainR * 0.6 + gamR * 0.45), z: CGFloat(-gamR * 0.45), w: 0), forKey: "inputRedCoefficients")
-                        poly.setValue(CIVector(x: CGFloat(liftG * 0.25), y: CGFloat(1.0 + gainG * 0.6 + gamG * 0.45), z: CGFloat(-gamG * 0.45), w: 0), forKey: "inputGreenCoefficients")
-                        poly.setValue(CIVector(x: CGFloat(liftB * 0.25), y: CGFloat(1.0 + gainB * 0.6 + gamB * 0.45), z: CGFloat(-gamB * 0.45), w: 0), forKey: "inputBlueCoefficients")
-                        poly.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputAlphaCoefficients")
-                        if let out = poly.outputImage { layer = out }
+            // v11 Color Wheels (Lift / Gamma / Gain) GPU pass
+            let liftR = clip.liftR ?? 0.0, liftG = clip.liftG ?? 0.0, liftB = clip.liftB ?? 0.0
+            let gamR = clip.gammaR ?? 0.0, gamG = clip.gammaG ?? 0.0, gamB = clip.gammaB ?? 0.0
+            let gainR = clip.gainR ?? 0.0, gainG = clip.gainG ?? 0.0, gainB = clip.gainB ?? 0.0
+            let liftAmount = abs(liftR) + abs(liftG) + abs(liftB)
+            let gammaAmount = abs(gamR) + abs(gamG) + abs(gamB)
+            let gainAmount = abs(gainR) + abs(gainG) + abs(gainB)
+            if liftAmount + gammaAmount + gainAmount > 0.002 {
+                if let poly = CIFilter(name: "CIColorPolynomial") {
+                    poly.setValue(layer, forKey: kCIInputImageKey)
+                    // Approximate Lift/Gamma/Gain via cubic polynomial per channel: c0=lift, c1=gain, c2=midtone curve
+                    poly.setValue(colorCoefficients(liftR, gamR, gainR), forKey: "inputRedCoefficients")
+                    poly.setValue(colorCoefficients(liftG, gamG, gainG), forKey: "inputGreenCoefficients")
+                    poly.setValue(colorCoefficients(liftB, gamB, gainB), forKey: "inputBlueCoefficients")
+                    poly.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputAlphaCoefficients")
+                    if let out = poly.outputImage { layer = out }
+                }
+            }
+
+            // v11 Portrait Retouch GPU pass (bilateral smooth + brighten + soft glow)
+            if let ret = clip.retouch, ret.enabled == true {
+                let smoothAmt = max(0.0, min(1.0, ret.smooth ?? 0.0))
+                let brightenAmt = max(0.0, min(1.0, ret.brighten ?? 0.0))
+                let glowAmt = max(0.0, min(1.0, ret.glow ?? 0.0))
+                if smoothAmt > 0.02, let blur = CIFilter(name: "CIGaussianBlur"), let blend = CIFilter(name: "CIDissolveTransition") {
+                    blur.setValue(layer.clampedToExtent(), forKey: kCIInputImageKey)
+                    blur.setValue(CGFloat(2.0 + smoothAmt * 6.0), forKey: kCIInputRadiusKey)
+                    if let blurred = blur.outputImage?.cropped(to: layer.extent) {
+                        blend.setValue(layer, forKey: kCIInputImageKey)
+                        blend.setValue(blurred, forKey: kCIInputTargetImageKey)
+                        blend.setValue(CGFloat(smoothAmt * 0.42), forKey: kCIInputTimeKey)
+                        if let out = blend.outputImage { layer = out }
                     }
                 }
+                if brightenAmt > 0.02, let expF = CIFilter(name: "CIExposureAdjust") {
+                    expF.setValue(layer, forKey: kCIInputImageKey)
+                    expF.setValue(CGFloat(brightenAmt * 0.35), forKey: kCIInputEVKey)
+                    if let out = expF.outputImage { layer = out }
+                }
+                if glowAmt > 0.02, let bloom = CIFilter(name: "CIBloom") {
+                    bloom.setValue(layer, forKey: kCIInputImageKey)
+                    bloom.setValue(CGFloat(6.0 + glowAmt * 12.0), forKey: kCIInputRadiusKey)
+                    bloom.setValue(CGFloat(glowAmt * 0.45), forKey: kCIInputIntensityKey)
+                    if let out = bloom.outputImage { layer = out.cropped(to: layer.extent) }
+                }
+            }
 
-                // v11 Portrait Retouch GPU pass (bilateral smooth + brighten + soft glow)
-                if let ret = clip.retouch, ret.enabled == true {
-                    let smoothAmt = max(0.0, min(1.0, ret.smooth ?? 0.0))
-                    let brightenAmt = max(0.0, min(1.0, ret.brighten ?? 0.0))
-                    let glowAmt = max(0.0, min(1.0, ret.glow ?? 0.0))
-                    if smoothAmt > 0.02, let blur = CIFilter(name: "CIGaussianBlur"), let blend = CIFilter(name: "CIDissolveTransition") {
-                        blur.setValue(layer.clampedToExtent(), forKey: kCIInputImageKey)
-                        blur.setValue(CGFloat(2.0 + smoothAmt * 6.0), forKey: kCIInputRadiusKey)
-                        if let blurred = blur.outputImage?.cropped(to: layer.extent) {
-                            blend.setValue(layer, forKey: kCIInputImageKey)
-                            blend.setValue(blurred, forKey: kCIInputTargetImageKey)
-                            blend.setValue(CGFloat(smoothAmt * 0.42), forKey: kCIInputTimeKey)
-                            if let out = blend.outputImage { layer = out }
+            // v11 Subject Stroke GPU outline pass (dilated mask ring behind subject)
+            if let stroke = clip.subjectStroke, stroke.enabled == true {
+                let strokeRadius = max(1.0, min(48.0, stroke.width ?? 8.0))
+                let strokeOpacity = max(0.0, min(1.0, stroke.opacity ?? 1.0))
+                let sc = parseHexColor(stroke.color, fallback: (1, 1, 1, 1))
+                if let morph = CIFilter(name: "CIMorphologyMaximum") {
+                    let baseExtent = layer.extent.insetBy(dx: -CGFloat(strokeRadius * 2), dy: -CGFloat(strokeRadius * 2))
+                    morph.setValue(layer, forKey: kCIInputImageKey)
+                    morph.setValue(CGFloat(strokeRadius), forKey: kCIInputRadiusKey)
+                    if var dilated = morph.outputImage {
+                        if (stroke.style ?? "solid") == "glow", let glowBlur = CIFilter(name: "CIGaussianBlur") {
+                            glowBlur.setValue(dilated, forKey: kCIInputImageKey)
+                            glowBlur.setValue(CGFloat(strokeRadius * 0.8), forKey: kCIInputRadiusKey)
+                            if let gb = glowBlur.outputImage { dilated = gb }
                         }
-                    }
-                    if brightenAmt > 0.02, let expF = CIFilter(name: "CIExposureAdjust") {
-                        expF.setValue(layer, forKey: kCIInputImageKey)
-                        expF.setValue(CGFloat(brightenAmt * 0.35), forKey: kCIInputEVKey)
-                        if let out = expF.outputImage { layer = out }
-                    }
-                    if glowAmt > 0.02, let bloom = CIFilter(name: "CIBloom") {
-                        bloom.setValue(layer, forKey: kCIInputImageKey)
-                        bloom.setValue(CGFloat(6.0 + glowAmt * 12.0), forKey: kCIInputRadiusKey)
-                        bloom.setValue(CGFloat(glowAmt * 0.45), forKey: kCIInputIntensityKey)
-                        if let out = bloom.outputImage { layer = out.cropped(to: layer.extent) }
-                    }
-                }
-
-                // v11 Subject Stroke GPU outline pass (dilated mask ring behind subject)
-                if let stroke = clip.subjectStroke, stroke.enabled == true {
-                    let strokeRadius = max(1.0, min(48.0, stroke.width ?? 8.0))
-                    let strokeOpacity = max(0.0, min(1.0, stroke.opacity ?? 1.0))
-                    let sc = parseHexColor(stroke.color, fallback: (1, 1, 1, 1))
-                    if let morph = CIFilter(name: "CIMorphologyMaximum") {
-                        let baseExtent = layer.extent.insetBy(dx: -CGFloat(strokeRadius * 2), dy: -CGFloat(strokeRadius * 2))
-                        morph.setValue(layer, forKey: kCIInputImageKey)
-                        morph.setValue(CGFloat(strokeRadius), forKey: kCIInputRadiusKey)
-                        if var dilated = morph.outputImage {
-                            if (stroke.style ?? "solid") == "glow", let glowBlur = CIFilter(name: "CIGaussianBlur") {
-                                glowBlur.setValue(dilated, forKey: kCIInputImageKey)
-                                glowBlur.setValue(CGFloat(strokeRadius * 0.8), forKey: kCIInputRadiusKey)
-                                if let gb = glowBlur.outputImage { dilated = gb }
+                        let solidCol = CIImage(color: CIColor(red: sc.0, green: sc.1, blue: sc.2, alpha: CGFloat(strokeOpacity))).cropped(to: baseExtent)
+                        if let maskFilter = CIFilter(name: "CISourceInCompositing") {
+                            maskFilter.setValue(solidCol, forKey: kCIInputImageKey)
+                            maskFilter.setValue(dilated, forKey: kCIInputBackgroundImageKey)
+                            if let outlineImg = maskFilter.outputImage {
+                                layer = layer.composited(over: outlineImg)
                             }
-                            let solidCol = CIImage(color: CIColor(red: sc.0, green: sc.1, blue: sc.2, alpha: CGFloat(strokeOpacity))).cropped(to: baseExtent)
-                            if let maskFilter = CIFilter(name: "CISourceInCompositing") {
-                                maskFilter.setValue(solidCol, forKey: kCIInputImageKey)
-                                maskFilter.setValue(dilated, forKey: kCIInputBackgroundImageKey)
-                                if let outlineImg = maskFilter.outputImage {
-                                    layer = layer.composited(over: outlineImg)
-                                }
-                            }
                         }
                     }
                 }
+            }
 
-                // 3D LUT GPU pass (CIColorCubeWithColorSpace)
-                if let lp = clip.lutCubePath, let lut = lutCache[lp], let f = CIFilter(name: "CIColorCubeWithColorSpace") {
-                    let intensity = max(0.0, min(1.0, clip.lutIntensity ?? 1.0))
-                    f.setValue(lut.dimension, forKey: "inputCubeDimension")
-                    f.setValue(lut.data, forKey: "inputCubeData")
-                    f.setValue(rgbColorSpace, forKey: "inputColorSpace")
-                    f.setValue(layer, forKey: kCIInputImageKey)
-                    if let lutOut = f.outputImage {
-                        if intensity >= 0.99 {
-                            layer = lutOut
-                        } else if let blend = CIFilter(name: "CIDissolveTransition") {
-                            blend.setValue(layer, forKey: kCIInputImageKey)
-                            blend.setValue(lutOut, forKey: kCIInputTargetImageKey)
-                            blend.setValue(intensity, forKey: kCIInputTimeKey)
-                            if let bOut = blend.outputImage { layer = bOut }
-                        }
+            // 3D LUT GPU pass (CIColorCubeWithColorSpace)
+            if let lp = clip.lutCubePath, let lut = lutCache[lp], let f = CIFilter(name: "CIColorCubeWithColorSpace") {
+                let intensity = max(0.0, min(1.0, clip.lutIntensity ?? 1.0))
+                f.setValue(lut.dimension, forKey: "inputCubeDimension")
+                f.setValue(lut.data, forKey: "inputCubeData")
+                f.setValue(rgbColorSpace, forKey: "inputColorSpace")
+                f.setValue(layer, forKey: kCIInputImageKey)
+                if let lutOut = f.outputImage {
+                    if intensity >= 0.99 {
+                        layer = lutOut
+                    } else if let blend = CIFilter(name: "CIDissolveTransition") {
+                        blend.setValue(layer, forKey: kCIInputImageKey)
+                        blend.setValue(lutOut, forKey: kCIInputTargetImageKey)
+                        blend.setValue(intensity, forKey: kCIInputTimeKey)
+                        if let bOut = blend.outputImage { layer = bOut }
                     }
                 }
-
-                // Opacity multiply
-                let alpha = max(0.0, min(1.0, clip.opacity ?? 1.0))
-                if alpha < 0.999, let f = CIFilter(name: "CIColorMatrix") {
-                    f.setValue(layer, forKey: kCIInputImageKey)
-                    f.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(alpha)), forKey: "inputAVector")
-                    if let out = f.outputImage { layer = out }
-                }
-
-                composed = layer.composited(over: composed).cropped(to: canvasRect)
             }
 
-            // Text / Karaoke overlays
-            for ov in overlays {
-                if playheadUs < ov.timelineStartUs || playheadUs >= ov.timelineStartUs + ov.durationUs {
-                    continue
-                }
-                if let txtImg = renderMetalTextOverlayImage(overlay: ov, playheadUs: playheadUs, canvasW: width, canvasH: height) {
-                    composed = txtImg.composited(over: composed).cropped(to: canvasRect)
-                }
+            // Opacity multiply
+            let alpha = max(0.0, min(1.0, clip.opacity ?? 1.0))
+            if alpha < 0.999, let f = CIFilter(name: "CIColorMatrix") {
+                f.setValue(layer, forKey: kCIInputImageKey)
+                f.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(alpha)), forKey: "inputAVector")
+                if let out = f.outputImage { layer = out }
             }
 
-            while !writerInput.isReadyForMoreMediaData {
-                Thread.sleep(forTimeInterval: 0.001)
+            composed = layer.composited(over: composed).cropped(to: canvasRect)
+        }
+
+        // Text / Karaoke overlays
+        for ov in overlays {
+            if playheadUs < ov.timelineStartUs || playheadUs >= ov.timelineStartUs + ov.durationUs {
+                continue
             }
-            if let pool = adaptor.pixelBufferPool {
-                var dstBuf: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dstBuf)
-                if let dst = dstBuf {
-                    ciContext.render(composed, to: dst, bounds: canvasRect, colorSpace: rgbColorSpace)
-                    let pts = CMTime(value: CMTimeValue(round(playheadSec * Double(timescale))), timescale: timescale)
-                    if adaptor.append(dst, withPresentationTime: pts) {
-                        renderedFrames += 1
-                    }
-                }
+            if let txtImg = renderMetalTextOverlayImage(overlay: ov, playheadUs: playheadUs, canvasW: width, canvasH: height) {
+                composed = txtImg.composited(over: composed).cropped(to: canvasRect)
             }
         }
+
+        while !writerInput.isReadyForMoreMediaData {
+            guard writer.status == .writing else {
+                throw writer.error ?? NSError(domain: "tcapcut-vision", code: 42)
+            }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        var dstBuf: CVPixelBuffer?
+        guard let pool = adaptor.pixelBufferPool,
+              CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dstBuf) == kCVReturnSuccess,
+              let dst = dstBuf else {
+            throw NSError(domain: "tcapcut-vision", code: 43)
+        }
+        ciContext.render(composed, to: dst, bounds: canvasRect, colorSpace: rgbColorSpace)
+        let pts = CMTime(value: CMTimeValue(round(playheadSec * Double(timescale))), timescale: timescale)
+        guard adaptor.append(dst, withPresentationTime: pts) else {
+            throw writer.error ?? NSError(domain: "tcapcut-vision", code: 44)
+        }
+        renderedFrames += 1
+    }
+
+    for frameIdx in 0..<totalFrames {
+        try autoreleasepool { try renderMetalFrame(frameIdx) }
     }
 
     writerInput.markAsFinished()
     let finishSem = DispatchSemaphore(value: 0)
     writer.finishWriting { finishSem.signal() }
     finishSem.wait()
+    guard writer.status == .completed else {
+        throw writer.error ?? NSError(domain: "tcapcut-vision", code: 45)
+    }
 
     let elapsedMs = Int(Date().timeIntervalSince(t0) * 1000.0)
     let devName = mtlDevice?.name ?? "Software"
-    print("{\"ok\":true,\"frames\":\(renderedFrames),\"durationMs\":\(elapsedMs),\"codec\":\"\(useHevc ? "hevc" : "h264")\",\"metalDevice\":\"\(devName)\",\"output\":\"\(outputPath)\"}")
+    print("{\"ok\":true,\"frames\":\(renderedFrames),\"durationMs\":\(elapsedMs),\"codec\":\"\(codec)\",\"metalDevice\":\"\(devName)\",\"output\":\"\(outputPath)\"}")
 }
 
 // MARK: - v11 CLI Flag Helpers

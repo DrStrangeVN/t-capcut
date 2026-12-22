@@ -220,7 +220,7 @@ export class TCapCutEngineServer {
 
     Object.values(project.assets).forEach((a) => this.registeredAssets.set(a.id, a));
     const safeTitle = project.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const outPath = options.outputPath || path.join(this.exportsDir, `${safeTitle}_wysiwyg_${Date.now()}.mp4`);
+    const outPath = options.outputPath || path.join(this.exportsDir, `${safeTitle}_wysiwyg_${Date.now()}.${options.codec === 'prores' ? 'mov' : 'mp4'}`);
     const codec = options.codec ?? 'h264';
     const fps = options.fps ?? project.settings.fps ?? 30;
     const width = options.width ?? project.settings.width;

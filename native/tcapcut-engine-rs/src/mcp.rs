@@ -2075,6 +2075,11 @@ impl McpEngine {
                     .and_then(Value::as_str)
                     .unwrap_or("h264")
                     .to_string();
+                let ext = match codec.as_str() {
+                    "h264" | "hevc" => "mp4",
+                    "prores" => "mov",
+                    _ => return Err(format!("Unsupported video codec: {codec}")),
+                };
                 let out_path = args
                     .get("outputPath")
                     .and_then(Value::as_str)
@@ -2084,7 +2089,7 @@ impl McpEngine {
                     .unwrap_or_else(|| {
                         self.data_dir
                             .join("exports")
-                            .join(format!("{pid}_metal_{}.mp4", now_ms()))
+                            .join(format!("{pid}_metal_{}.{ext}", now_ms()))
                     });
                 let width = args.get("width").and_then(Value::as_u64).map(|v| v as u32);
                 let height = args.get("height").and_then(Value::as_u64).map(|v| v as u32);

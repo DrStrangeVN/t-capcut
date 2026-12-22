@@ -91,7 +91,7 @@ export async function handleV9McpTool(
 
     const outPath =
       (typeof args.outputPath === 'string' && args.outputPath.trim()) ||
-      path.join(ctx.exportsDir, `${project.id}_render_${Date.now()}.mp4`);
+      path.join(ctx.exportsDir, `${project.id}_render_${Date.now()}.${args.codec === 'prores' ? 'mov' : 'mp4'}`);
     const codec = (args.codec === 'hevc' || args.codec === 'prores' ? args.codec : 'h264') as 'h264' | 'hevc' | 'prores';
 
     if (preferNativeMetal && caps.visionBinaryPath) {

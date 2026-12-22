@@ -428,7 +428,7 @@ export function startWysiwygPipeExport(
       ? ['-c:v', 'copy']
       : [
           '-c:v', encoderName,
-          ...(options.codec === 'prores' ? [] : ['-b:v', `${options.bitrateKbps ?? 12000}k`]),
+          ...(options.codec === 'prores' ? ['-profile:v', 'standard', '-allow_sw', '1'] : ['-b:v', `${options.bitrateKbps ?? 12000}k`]),
           ...(options.codec === 'hevc' && options.tenBitHevc
             ? ['-profile:v', 'main10', '-pix_fmt', 'p010le']
             : ['-pix_fmt', 'yuv420p']),
@@ -743,7 +743,7 @@ export async function exportProject(
         : [];
 
       const manifestPath = path.join(tempDir, `metal_manifest_${Date.now()}.json`);
-      const videoOnlyPath = path.join(tempDir, `metal_vid_${Date.now()}.mp4`);
+      const videoOnlyPath = path.join(tempDir, `metal_vid_${Date.now()}.${options.codec === 'prores' ? 'mov' : 'mp4'}`);
       try {
         fs.writeFileSync(
           manifestPath,
@@ -752,7 +752,7 @@ export async function exportProject(
             height: outH,
             fps: outFps,
             durationUs: totalDurationUs,
-            codec: options.codec === 'hevc' ? 'hevc' : 'h264',
+            codec: options.codec ?? 'h264',
             bitrateKbps: options.bitrateKbps ?? 12000,
             backgroundHex: project.settings.canvasBackground?.color ?? '#000000',
             videoClips,
@@ -812,7 +812,7 @@ export async function exportProject(
         options.onProgress?.({ percent: 100, outTimeUs: totalDurationUs, fps: outFps, speed: 'Metal-GPU', totalSizeBytes: sz });
         return {
           outputPath: options.outputPath,
-          modeUsed: `native-metal-${options.codec === 'hevc' ? 'hevc' : 'h264'}`,
+          modeUsed: `native-metal-${options.codec ?? 'h264'}`,
           durationMs: Date.now() - t0,
           fileSizeBytes: sz,
         };
@@ -824,7 +824,7 @@ export async function exportProject(
   }
 
   // Smart Lossless Hybrid Fast Path (stream-copy GOP spans without re-encoding)
-  if (options.mode === 'lossless-hybrid' && canUseLosslessHybrid(project, allClips)) {
+  if (options.mode === 'lossless-hybrid' && options.codec !== 'prores' && canUseLosslessHybrid(project, allClips)) {
     const spans = allClips
       .filter((c) => c.kind === 'video' && c.assetId)
       .sort((a, b) => a.timelineStartUs - b.timelineStartUs);
@@ -1177,7 +1177,7 @@ export async function exportProject(
     '-map', lastVideoLabel,
     ...(audioOutLabel ? ['-map', audioOutLabel, '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
     '-c:v', encoderName,
-    ...(options.codec === 'prores' ? [] : ['-b:v', bitrate]),
+    ...(options.codec === 'prores' ? ['-profile:v', 'standard', '-allow_sw', '1'] : ['-b:v', bitrate]),
     '-pix_fmt', 'yuv420p',
     '-movflags', '+faststart',
     '-t', totalSec,
@@ -1189,6 +1189,7 @@ export async function exportProject(
       await runFfmpegWithProgress(args, totalDurationUs, options.onProgress, options.abortSignal);
     } catch (err) {
       if (options.abortSignal?.aborted) throw err;
+      if (options.codec === 'prores') throw err;
       const fallbackArgs = args.map((a) => (a === encoderName ? 'libx264' : a));
       await runFfmpegWithProgress(fallbackArgs, totalDurationUs, options.onProgress, options.abortSignal);
     }

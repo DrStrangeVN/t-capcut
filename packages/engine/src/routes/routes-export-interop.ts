@@ -123,7 +123,7 @@ export async function handleExportInteropRoutes(
     }
     const safeTitle = project.name.replace(/[^a-zA-Z0-9_-]/g, '_');
     const mode = body.options?.mode ?? 'hardware';
-    const ext = mode === 'audio-only' ? 'wav' : mode === 'subtitle-only' ? body.options?.subtitleFormat ?? 'srt' : 'mp4';
+    const ext = mode === 'audio-only' ? 'wav' : mode === 'subtitle-only' ? body.options?.subtitleFormat ?? 'srt' : body.options?.codec === 'prores' ? 'mov' : 'mp4';
     const outPath = body.options?.outputPath || path.join(ctx.exportsDir, `${safeTitle}_${Date.now()}.${ext}`);
     const jobId = `exp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const abortController = new AbortController();
@@ -316,7 +316,7 @@ export async function handleExportInteropRoutes(
       return true;
     }
     const safeTitle = project.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const ext = body.options.mode === 'audio-only' ? 'wav' : body.options.mode === 'subtitle-only' ? body.options.subtitleFormat ?? 'srt' : 'mp4';
+    const ext = body.options.mode === 'audio-only' ? 'wav' : body.options.mode === 'subtitle-only' ? body.options.subtitleFormat ?? 'srt' : body.options?.codec === 'prores' ? 'mov' : 'mp4';
     const outPath = body.options.outputPath || path.join(ctx.exportsDir, `${safeTitle}_${Date.now()}.${ext}`);
     const result = await exportProject(project, {
       mode: body.options.mode ?? 'hardware',
@@ -347,7 +347,7 @@ export async function handleExportInteropRoutes(
       const project = ctx.db.getProject(job.projectId);
       if (!project) continue;
       const safeTitle = project.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const outPath = job.options.outputPath || path.join(ctx.exportsDir, `${safeTitle}_${Date.now()}.mp4`);
+      const outPath = job.options.outputPath || path.join(ctx.exportsDir, `${safeTitle}_${Date.now()}.${job.options.codec === 'prores' ? 'mov' : 'mp4'}`);
       const resExport = await exportProject(project, {
         mode: job.options.mode ?? 'hardware',
         codec: job.options.codec ?? 'h264',
