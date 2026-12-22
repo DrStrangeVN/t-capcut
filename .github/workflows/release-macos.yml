@@ -30,6 +30,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build native helpers and test Rust engine
+        run: |
+          pnpm build:native
+          cargo test --locked --manifest-path native/tcapcut-engine-rs/Cargo.toml
+
       - name: Run full test suite
         run: pnpm test
 

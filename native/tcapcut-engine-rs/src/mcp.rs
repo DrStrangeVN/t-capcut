@@ -1848,6 +1848,12 @@ impl McpEngine {
                     "durationSec": (dur_us as f64 / US_PER_SEC * 100.0).round() / 100.0
                 }))
             }
+            "tcapcut_apply_lut" | "tcapcut_add_effect"
+                if args.get("clipId").is_none_or(Value::is_null) =>
+            {
+                // The studio owns track-level effect clips and multi-clip LUT edits.
+                self.proxy_to_node_bridge(name, args, client).await
+            }
             "tcapcut_apply_lut" => {
                 let pid = req_str(args, "projectId")?;
                 let cid = req_str(args, "clipId")?;
@@ -1895,7 +1901,7 @@ impl McpEngine {
             "tcapcut_add_effect" => {
                 let pid = req_str(args, "projectId")?;
                 let cid = req_str(args, "clipId")?;
-                let fx_id = req_str(args, "effectId")?;
+                let fx_id = effect_shader(args)?;
                 let intensity = args
                     .get("intensity")
                     .and_then(Value::as_f64)
@@ -1945,6 +1951,7 @@ impl McpEngine {
                         "shaderId": fx_id,
                         "intensity": intensity,
                         "speed": speed,
+                        "scale": args.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
                         "enabled": true,
                         "scope": "clip"
                     }));
@@ -2002,11 +2009,7 @@ impl McpEngine {
                 let pid = req_str(args, "projectId")?;
                 let cid = req_str(args, "clipId")?;
                 let prop = req_str(args, "property")?;
-                let time_us = secs_to_us(
-                    args.get("timeSec")
-                        .and_then(Value::as_f64)
-                        .ok_or_else(|| "timeSec is required.".to_string())?,
-                );
+                let time_us = keyframe_time_us(args)?;
                 let val = args
                     .get("value")
                     .and_then(Value::as_f64)
@@ -2029,6 +2032,9 @@ impl McpEngine {
                 if let Some(kfs) = clip.get_mut("keyframes").and_then(Value::as_object_mut) {
                     let list = kfs.entry(prop.to_string()).or_insert_with(|| json!([]));
                     if let Some(arr) = list.as_array_mut() {
+                        arr.retain(|k| {
+                            k["timeUs"].as_i64().is_none_or(|t| t.abs_diff(time_us) > 15_000)
+                        });
                         arr.push(
                             json!({ "id": kid, "timeUs": time_us, "value": val, "easing": easing }),
                         );
@@ -2197,6 +2203,32 @@ fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("Missing required string parameter: {key}"))
+}
+
+fn effect_shader(args: &Value) -> Result<&str, String> {
+    req_str(args, "shaderId").or_else(|err| req_str(args, "effectId").map_err(|_| err))
+}
+
+fn keyframe_time_us(args: &Value) -> Result<i64, String> {
+    args.get("localTimeSec")
+        .or_else(|| args.get("timeSec"))
+        .and_then(Value::as_f64)
+        .map(secs_to_us)
+        .ok_or_else(|| "localTimeSec is required.".to_string())
+}
+
+#[test]
+fn advertised_and_legacy_edit_arguments() -> Result<(), String> {
+    assert_eq!(effect_shader(&json!({"shaderId":"vhs"}))?, "vhs");
+    assert_eq!(effect_shader(&json!({"effectId":"blur"}))?, "blur");
+    assert!(effect_shader(&json!({})).is_err());
+    assert_eq!(
+        keyframe_time_us(&json!({"localTimeSec":0.25,"timeSec":1}))?,
+        250_000
+    );
+    assert_eq!(keyframe_time_us(&json!({"timeSec":0.5}))?, 500_000);
+    assert!(keyframe_time_us(&json!({})).is_err());
+    Ok(())
 }
 
 fn secs_to_us(sec: f64) -> i64 {

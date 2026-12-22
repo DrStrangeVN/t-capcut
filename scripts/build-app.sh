@@ -9,18 +9,7 @@ pnpm -r build
 node scripts/export-catalog-manifest.mjs
 
 echo "==> [2/6] Compiling native Apple Vision / Speech / CoreText / Metal helper..."
-mkdir -p native/bin
-swiftc -O \
-  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/tcapcut-vision/Info.plist \
-  native/tcapcut-vision/main.swift -o native/bin/tcapcut-vision
-
-echo "==> [3/6] Compiling native Rust Engine & 24/7 Muse Remote MCP daemon..."
-export PATH="/Users/steven/.cargo/bin:$PATH"
-if command -v cargo >/dev/null 2>&1 && [ -f "$ROOT_DIR/native/tcapcut-engine-rs/Cargo.toml" ]; then
-  (cd "$ROOT_DIR/native/tcapcut-engine-rs" && cargo build --release)
-  cp "$ROOT_DIR/native/tcapcut-engine-rs/target/release/tcapcut-engine-rs" "$ROOT_DIR/native/bin/tcapcut-engine-rs"
-  chmod +x "$ROOT_DIR/native/bin/tcapcut-engine-rs"
-fi
+bash scripts/build-native.sh
 
 echo "==> [4/6] Compiling native macOS Liquid Glass Shell..."
 APP_DIR="$ROOT_DIR/dist/T-CapCut.app"
