@@ -96,7 +96,7 @@ interface EditorState {
   brushMaskErase: boolean;
   setBrushMaskErase: (v: boolean) => void;
   templateModalPreset: VideoTemplatePreset | null;
-  templateModalLaunchOpts: { initialStage?: 'preview' | 'edit'; autoFillProjectMedia?: boolean } | null;
+  templateModalLaunchOpts: { initialStage?: 'preview' | 'edit'; autoFillProjectMedia?: boolean; feed?: VideoTemplatePreset[] } | null;
   templateHubOpen: boolean;
   systemFonts: string[];
   hoverPreview: { kind: 'lut' | 'vfx'; id: string; name: string } | null;
@@ -187,7 +187,7 @@ interface EditorState {
   toggleFavoritePreset: (id: string, category?: FavoriteCategory, label?: string) => void;
   setTemplateModalPreset: (
     tpl: VideoTemplatePreset | null,
-    opts?: { initialStage?: 'preview' | 'edit'; autoFillProjectMedia?: boolean } | null
+    opts?: { initialStage?: 'preview' | 'edit'; autoFillProjectMedia?: boolean; feed?: VideoTemplatePreset[] } | null
   ) => void;
   setTemplateHubOpen: (v: boolean) => void;
   applyTemplateProject: (

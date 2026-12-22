@@ -169,25 +169,11 @@ function matchKeywordScene(haystack: string): string | null {
   return null;
 }
 
-const CURATED_TEMPLATE_SCENES: Record<string, string[]> = {
-  tpl_shop_unboxing_4k: ['scene_luxury_watch', 'scene_tech_laptop', 'scene_sneaker_drop'],
-  tpl_v7_before_after_wipe: ['scene_interior_before', 'scene_fashion_portrait', 'scene_interior_after'],
-  tpl_v7_daily_mini_film: ['scene_ocean_coast', 'scene_podcast_duo', 'scene_ocean_coast', 'scene_tech_laptop'],
-  tpl_v7_wedding_travel_slowmo: ['scene_mountain_sunrise', 'scene_ocean_coast', 'scene_mountain_sunrise', 'scene_ocean_coast'],
-  tpl_v7_fitness_drop_edit: ['scene_neon_street', 'scene_concert_stage', 'scene_sports_car', 'scene_fashion_portrait', 'scene_neon_street'],
-  tpl_v7_edu_explainer_pro: ['scene_podcast_duo', 'scene_tech_laptop', 'scene_mountain_sunrise'],
-  tpl_v12_glowup_transform: ['scene_morning_coffee', 'scene_fashion_portrait', 'scene_neon_street', 'scene_concert_stage'],
-  tpl_v12_food_review_viral: ['scene_brunch_table', 'scene_morning_coffee', 'scene_saigon_vlog', 'scene_brunch_table'],
-  tpl_v12_year_recap_memories: ['scene_friends_sunset', 'scene_saigon_vlog', 'scene_morning_coffee', 'scene_fashion_portrait', 'scene_ocean_coast', 'scene_rainy_window'],
-  tpl_v12_ootd_lookbook_split: ['scene_fashion_portrait', 'scene_sneaker_drop', 'scene_saigon_vlog', 'scene_luxury_watch'],
-  tpl_v12_kpi_founder_pitch: ['scene_tech_laptop', 'scene_podcast_duo', 'scene_mountain_sunrise', 'scene_tech_laptop'],
-};
-
 /**
  * Resolve a coherent, visually varied sequence of real scene IDs for every slot in a template.
  */
 export function resolveTemplateSceneIds(template: VideoTemplatePreset): string[] {
-  const curated = CURATED_TEMPLATE_SCENES[template.id];
+  const curated = template.sceneIds;
   if (curated && curated.length > 0) {
     return template.slots.map((_, idx) => curated[idx % curated.length]!);
   }

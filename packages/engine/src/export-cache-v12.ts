@@ -306,7 +306,7 @@ export function exportProjectArchiveZip(
       data: JSON.stringify(
         {
           format: 't-capcut-project-archive',
-          version: '12.0.0',
+          version: '12.1.0',
           projectId: project.id,
           projectName: project.name,
           exportedAt: new Date().toISOString(),

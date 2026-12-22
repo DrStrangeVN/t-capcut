@@ -199,7 +199,14 @@ export async function handleProjectMcpTool(
       throw new Error(`Invalid catalog "${catalog}".`);
     }
     if (cat) rows = rows.filter((r) => (r.category ?? '').toLowerCase() === cat);
-    if (q) rows = rows.filter((r) => `${r.id} ${r.name} ${r.category ?? ''} ${r.desc ?? ''}`.toLowerCase().includes(q));
+    if (q) {
+      const fold = (s:string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d');
+      const words = fold(q).split(/\s+/);
+      rows = rows.filter(r => {
+        const text = fold([r.id,r.name,r.category,r.desc].join(' '));
+        return words.every(word => text.includes(word));
+      });
+    }
     const slice = rows.slice(offset, offset + limit);
     return {
       handled: true,

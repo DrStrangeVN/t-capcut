@@ -123,8 +123,9 @@ export const WirelessImportModal: React.FC<{ open: boolean; onClose: () => void 
                 justifyContent: 'center',
                 border: '1px solid var(--line2)',
               }}
-              dangerouslySetInnerHTML={{ __html: session.qrSvg }}
-            />
+            >
+              <img width="176" height="176" alt="Mã QR nhập tệp" src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(session.qrSvg)} />
+            </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
                 <Wifi size={14} style={{ color: 'var(--green)' }} /> Quét QR bằng Camera iPhone / Android

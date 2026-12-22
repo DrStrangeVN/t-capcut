@@ -230,7 +230,7 @@ export const McpConnectModal: React.FC = () => {
             />
             <div>
               <div style={{ fontSize: 15, fontWeight: 700 }}>
-                MCP AI Bridge v12.0 — Footage · Voice Clone · 7-Act Recap · Visual QA · Muse Remote
+                MCP AI Bridge v12.1 — Footage · Voice Clone · 7-Act Recap · Visual QA · Muse Remote
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                 Streamable HTTP (<span className="mono">{data?.mcpUrl ?? 'http://127.0.0.1:47890/mcp'}</span>) + Stdio Bridge ·{' '}

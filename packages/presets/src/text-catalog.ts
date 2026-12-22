@@ -13,6 +13,8 @@ export interface TextPreset {
     style: Partial<TextStyleState>;
 }
 
+import { QUICK_TEXT } from './quick-text.js';
+export { QUICK_TEXT };
 export const TEXT_CATALOG: TextPreset[] = [
     // 8 Viral Karaoke Styles
     {
@@ -314,6 +316,7 @@ export const TEXT_CATALOG: TextPreset[] = [
     { id: 'soc_part_next', name: 'Hẹn Tập Sau (Part 2)', category: 'social', categoryLabel: 'Review & Badge', desc: 'Thẻ giữ chân người xem sang phần 2', sampleText: 'FOLLOW ĐỂ XEM PHẦN 2 →', defaultY: 0.34, style: { fontSize: 44, fontWeight: 800, color: '#FFFFFF', bubbleStyle: 'neon_box', backgroundColor: 'rgba(79,70,229,0.9)', strokeWidth: 0, animationIn: 'pop' } },
     ...CAPCUT_CLONED_WORDARTS,
     ...CAPCUT_CLONED_KARAOKES,
+    ...QUICK_TEXT,
 ];
 export const TEXT_CATEGORIES: Array<{ id: TextPresetCategory | 'all'; label: string }> = [
     { id: 'all', label: `Tất cả (${TEXT_CATALOG.length})` },

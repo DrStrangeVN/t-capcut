@@ -355,42 +355,58 @@ export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
   }
   const host = parsed.hostname.toLowerCase();
   const allowedHosts = new Set(['www.capcut.com', 'capcut.com', 'm.capcut.com']);
-  if (parsed.protocol !== 'https:' || !allowedHosts.has(host)) {
+  if (parsed.protocol !== 'https:' || !allowedHosts.has(host) || parsed.username || parsed.password || parsed.port) {
     throw new Error('Chỉ hỗ trợ nhập link công khai từ https://www.capcut.com/...');
   }
-
-  const res = await fetch(parsed.toString(), {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-    },
+  const res = await fetch(parsed, {
+    headers: { 'Accept-Language':'en-US,en;q=0.9' },
+    redirect:'error',
     signal: AbortSignal.timeout(12_000),
   });
-  if (!res.ok) {
-    throw new Error(`Không tải được trang mẫu CapCut (HTTP ${res.status}).`);
+  if (!res.ok || !res.body) throw new Error(`Không tải được trang mẫu CapCut (HTTP ${res.status}).`);
+  const reader=res.body.getReader();
+  const chunks:Uint8Array[]=[];
+  let bytes=0;
+  while (true) {
+    const {value,done}=await reader.read();
+    if(done) break;
+    bytes+=value.byteLength;
+    if(bytes>5*1024*1024) {
+      await reader.cancel();
+      throw new Error('Trang mẫu vượt giới hạn 5 MB.');
+    }
+    chunks.push(value);
   }
-  const html = (await res.text()).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  return parseCapCutPage(Buffer.concat(chunks).toString('utf8'),parsed);
+}
 
-  const tplIdMatch =
-    html.match(/"templateId":"(\d+)"/) || parsed.pathname.match(/(\d{10,22})/);
-  const titleMatch =
-    html.match(/"title":"([^"]{2,120})"/) || html.match(/<title>([^<]+)<\/title>/i);
-  const descMatch = html.match(/"titleDesc":"([^"]{0,180})"/);
-  const durMatch = html.match(/"templateDuration":(\d+)/);
-  const clipsMatch = html.match(/"clipsCount":(\d+)/);
-  const useMatch = html.match(/"useCount":(\d+)/);
-  const widthMatch = html.match(/"coverWidth":(\d+)/);
-  const heightMatch = html.match(/"coverHeight":(\d+)/);
-
-  const templateId = tplIdMatch?.[1] || String(Date.now()).slice(-8);
-  const title = cleanStr((titleMatch?.[1] || `CapCut Template ${templateId.slice(-6)}`).replace(/\s*\|\s*CapCut.*$/i, ''));
-  const titleDesc = cleanStr(descMatch?.[1] || '');
-  const durationMs = Math.max(4000, Math.min(30000, Number(durMatch?.[1] || 12000)));
-  const slotCount = Math.max(2, Math.min(10, Number(clipsMatch?.[1] || 4)));
-  const useCount = Number(useMatch?.[1] || 0);
-  const coverW = Number(widthMatch?.[1] || 720);
-  const coverH = Number(heightMatch?.[1] || 1280);
-  const aspectRatio: VideoTemplatePreset['aspectRatio'] =
-    coverW > coverH * 1.15 ? '16:9' : Math.abs(coverW - coverH) < 25 ? '1:1' : '9:16';
+export function parseCapCutPage(page:string, parsed:URL) {
+  const html=page.replace(/&quot;/g,'"').replace(/&amp;/g,'&');
+  const templateId=parsed.pathname.match(/(?:^|\/)(\d{10,22})(?:\/|$)/)?.[1];
+  if (!templateId) throw new Error('Dán địa chỉ trang chi tiết có mã mẫu CapCut.');
+  // The page also embeds recommended cards, usually before the selected template.
+  const marker='"templateId":"'+templateId+'"';
+  const offset=html.lastIndexOf(marker);
+  if (offset<0) throw new Error('Trang không cung cấp thông tin cho mã mẫu này.');
+  const selected=html.slice(offset,offset+24000).split(/,"templateId":/)[0]!;
+  const titleText=html.match(/<h1[^>]*>([^<]{1,180})<\/h1>/i)?.[1] ??
+    html.slice(Math.max(0,offset-256),offset).match(/"title":"([^"]+)",$/)?.[1] ??
+    selected.match(/"title":"([^"]{1,120})"/)?.[1];
+  const title=cleanStr(titleText || '') || 'CapCut '+templateId.slice(-6);
+  const titleDesc=cleanStr(selected.match(/"titleDesc":"([^"]{1,180})"/)?.[1] || '');
+  const durationMs=Number(selected.match(/"templateDuration":(\d+)/)?.[1]);
+  const slotCount=Number(selected.match(/"(?:segmentAmount|clipsCount)":(\d+)/)?.[1]);
+  if (!Number.isSafeInteger(slotCount) || slotCount<1 || slotCount>100 ||
+      !Number.isSafeInteger(durationMs) || durationMs<slotCount*150 || durationMs>600000) {
+    throw new Error('Không đủ thông số mẫu hoặc mẫu vượt 100 cảnh / 10 phút.');
+  }
+  const useCount=Number(selected.match(/"(?:usageAmount|useCount)":(\d+)/)?.[1] || 0);
+  const ratio=selected.match(/"videoRatio":"([0-9.:]+)"/)?.[1];
+  const w=Number(selected.match(/"(?:videoWidth|coverWidth)":(\d+)/)?.[1]);
+  const h=Number(selected.match(/"(?:videoHeight|coverHeight)":(\d+)/)?.[1]);
+  const aspectRatio:VideoTemplatePreset['aspectRatio'] =
+    ratio==='9:16'||ratio==='16:9'||ratio==='4:3'||ratio==='1:1'||ratio==='2.35:1' ? ratio :
+    w>h*1.15 ? '16:9' : Math.abs(w-h)<25 ? '1:1' : '9:16';
 
   const hay = `${title} ${titleDesc}`.toLowerCase();
   const category: TemplateCategory = /vlog|cafe|daily|aesthetic/.test(hay)
@@ -408,7 +424,7 @@ export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
     : 'beatsync';
 
   const totalUs = durationMs * 1000;
-  const baseSlotUs = Math.max(800_000, Math.round(totalUs / slotCount));
+  const baseSlotUs = Math.round(totalUs / slotCount);
   const transitions = ['whip_left', 'pull_in_blur', 'flash_white', 'zoom_in', 'glitch', 'dissolve'];
   const animIns: Array<'zoom_slam' | 'whip_left_in' | 'elastic_pop' | 'fade_in'> = [
     'zoom_slam',
@@ -420,7 +436,7 @@ export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
   const slots = Array.from({ length: slotCount }, (_, idx) => ({
     id: `s${idx + 1}`,
     label: idx === 0 ? 'Cảnh mở đầu (Hook)' : idx === 1 ? 'Cảnh cao trào' : `Cảnh #${idx + 1}`,
-    durationUs: baseSlotUs,
+    durationUs: Math.round(totalUs*(idx+1)/slotCount) - Math.round(totalUs*idx/slotCount),
     ...(idx > 0 ? { transitionId: transitions[idx % transitions.length] } : {}),
     ...(idx === 1 ? { vfxId: 'beat_pulse', speedMode: 'curve' as const, speedPreset: 'montage' as const } : {}),
     animation: {
@@ -437,12 +453,12 @@ export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
       : 'Mẫu nhập từ CapCut Web';
 
   const template: VideoTemplatePreset = {
-    id: `tpl_cc_url_${templateId.slice(-8)}`,
+    id: `tpl_cc_url_${templateId}`,
     name: `${title} (CapCut Link)`,
     category,
     categoryLabel: 'CapCut Link',
     aspectRatio,
-    bpm: category === 'beatsync' ? 128 : 110,
+    bpm: category === 'vlog' ? 104 : 128,
     desc: `${usesLabel} · ${slotCount} cảnh · ${Math.round(durationMs / 1000)}s${titleDesc ? ` — ${titleDesc.slice(0, 65)}` : ''}`,
     lutId: 'lut_kodak_2383',
     musicId: category === 'vlog' ? 'mus_vlog_morning' : 'mus_beat_tiktok128',
@@ -452,19 +468,20 @@ export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
       {
         presetId: 'wa_gold_3d',
         text: title.toUpperCase().slice(0, 26),
-        startUs: 150_000,
+        startUs: 0,
         durationUs: Math.min(2_600_000, baseSlotUs),
       },
       {
         presetId: 'krk_hormozi',
         text: (titleDesc.replace(/#/g, '').trim() || 'TÙY CHỈNH NGAY TRONG T-CAPCUT').slice(0, 36),
         startUs: baseSlotUs,
-        durationUs: Math.min(2_800_000, Math.max(1_000_000, totalUs - baseSlotUs)),
+        durationUs: Math.min(2_800_000, totalUs - baseSlotUs),
         karaoke: true,
       },
     ],
     sfxEvents: [{ sfxId: 'sfx_whip_swish', startUs: Math.max(0, baseSlotUs - 120_000), volume: 0.8 }],
   };
 
+  if (slotCount===1) { template.texts.length=1; template.sfxEvents=[]; }
   return { template, sourceUrl: parsed.toString(), useCount };
 }

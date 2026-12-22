@@ -312,6 +312,9 @@ export class TCapCutEngineServer {
     } catch (err) {
       job.pipeSession?.cancel();
       throw err;
+    } finally {
+      job.listeners.clear();
+      this.exportJobs.delete(jobId);
     }
   }
 
@@ -319,7 +322,7 @@ export class TCapCutEngineServer {
     if (process.env.TCAPCUT_SKIP_RUNTIME_FILE === '1') return;
     const payload = JSON.stringify(
       {
-        version: '12.0.0',
+        version: '12.1.0',
         port,
         url: `http://127.0.0.1:${port}`,
         mcpUrl: `http://127.0.0.1:${port}/mcp`,
@@ -915,7 +918,7 @@ export class TCapCutEngineServer {
       const authed = this.isAuthorized(req, reqUrl);
       sendJson(req, res, 200, {
         ok: true,
-        version: '12.0.0',
+        version: '12.1.0',
         port: this.activePort,
         mcpUrl: `http://127.0.0.1:${this.activePort}/mcp`,
         museMcpUrl: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -965,7 +968,7 @@ export class TCapCutEngineServer {
         }
         return sendJson(req, res, 200, {
           name: 'tcapcut-mcp-server',
-          version: '12.0.0',
+          version: '12.1.0',
           transport: 'streamable-http',
           endpoint: `http://127.0.0.1:${this.activePort}/mcp`,
           museEndpoint: `http://127.0.0.1:${this.activePort}/muse/mcp`,
@@ -1087,7 +1090,7 @@ export class TCapCutEngineServer {
       const headersObj = this.mcpRequireAuth ? { Authorization: `Bearer ${this.mcpBearerToken}` } : undefined;
       return sendJson(req, res, 200, {
         online: true,
-        version: '12.0.0',
+        version: '12.1.0',
         port: this.activePort,
         mcpUrl,
         requireAuth: this.mcpRequireAuth,

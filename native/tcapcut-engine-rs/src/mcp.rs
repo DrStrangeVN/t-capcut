@@ -201,7 +201,7 @@ impl McpEngine {
                         "version": ENGINE_VERSION
                     },
                     "instructions": format!(
-                        "Connected to T-CapCut v12.0 Native Rust Engine ({} MCP tools: Footage Finder + Heatmap + Partial Cut, Voice Studio Pro + Zero-Shot Cloning + Timeline TTS, 7-Act AI Recap, 22-Formula Rhythm DSP, Project Archive .zip, Favorites, 1858+ offline CapCut Vault presets, SQLite WAL JSON-Patch Undo/Redo, async jobs via tcapcut_get_job_status).",
+                        "Connected to T-CapCut v12.1 Native Rust Engine ({} MCP tools: Footage Finder + Heatmap + Partial Cut, Voice Studio Pro + Zero-Shot Cloning + Timeline TTS, 7-Act AI Recap, 22-Formula Rhythm DSP, Project Archive .zip, Favorites, offline Studio presets, SQLite WAL JSON-Patch Undo/Redo, async jobs via tcapcut_get_job_status).",
                         self.catalogs.mcp_tools.len()
                     )
                 }))
@@ -357,7 +357,7 @@ impl McpEngine {
                     .filter(|t| {
                         t.get("id")
                             .and_then(Value::as_str)
-                            .is_some_and(|id| id.starts_with("tpl_v7_"))
+                            .is_some_and(|id| id.starts_with("tpl_v7_") || id.starts_with("tpl_story_") || id.starts_with("tpl_link_"))
                     })
                     .collect();
                 Ok(json!({ "total": all.len(), "featured": featured }))

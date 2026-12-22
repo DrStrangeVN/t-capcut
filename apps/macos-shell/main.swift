@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
               window.webkit.messageHandlers.tcapcutNative.postMessage({ action: 'pickLocalFiles', callbackId: cid });
             });
           },
+          saveRecipe: function(name, data) {
+            window.webkit.messageHandlers.tcapcutNative.postMessage({ action: 'saveRecipe', name: name, data: data });
+          },
           revealInFinder: function(path) {
             window.webkit.messageHandlers.tcapcutNative.postMessage({ action: 'revealInFinder', path: path });
           },
@@ -96,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
         )
 
         if devMode {
+            enginePort = 5173
             loadUrl("http://127.0.0.1:5173")
         } else {
             launchLocalEngine()
@@ -183,8 +187,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
     // MARK: - WKScriptMessageHandler (Zero-Copy Local File Import + Finder Reveal)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, origin.host == "127.0.0.1",
+              origin.protocol == "http", origin.port == enginePort else { return }
         guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if action == "pickLocalFiles", let callbackId = body["callbackId"] as? String {
+        if action == "saveRecipe", let name = body["name"] as? String,
+           let text = body["data"] as? String, let data = text.data(using: .utf8),
+           data.count <= 131072, name.hasSuffix(".tcapcut-template"),
+           let recipe = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           recipe["format"] as? String == "tcapcut-template" {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = (name as NSString).lastPathComponent
+            panel.beginSheetModal(for: window) { response in
+                guard response == .OK, let url = panel.url else { return }
+                do { try data.write(to: url, options: .atomic) }
+                catch { NSAlert(error: error).runModal() }
+            }
+        } else if action == "pickLocalFiles", let callbackId = body["callbackId"] as? String {
             let panel = NSOpenPanel()
             panel.canChooseFiles = true
             panel.allowsMultipleSelection = true
@@ -289,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty, let self = self else { return }
+            guard !self.pageLoaded else { return }
             self.stdoutBuffer.append(chunk)
             guard let text = String(data: self.stdoutBuffer, encoding: .utf8) else { return }
             for line in text.components(separatedBy: .newlines) where line.hasPrefix("TCAPCUT_READY:") {
@@ -299,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKScript
                     self.enginePort = port
                     if !self.pageLoaded {
                         self.pageLoaded = true
+                        self.stdoutBuffer.removeAll()
                         DispatchQueue.main.async {
                             self.loadUrl("http://127.0.0.1:\(port)")
                         }

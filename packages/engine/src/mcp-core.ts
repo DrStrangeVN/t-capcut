@@ -161,9 +161,9 @@ export class TCapCutMcpCore {
         },
         serverInfo: {
           name: 'tcapcut-mcp-server',
-          version: '12.0.0',
+          version: '12.1.0',
         },
-        instructions: `You are connected to T-CapCut Studio v12.0 (${MCP_TOOLS_V2.length} MCP tools: YouTube Footage Finder + Most-Replayed Heatmap + Batch Partial Cut, Voice Studio Pro + VieNeu v3/Audio8 Zero-Shot Voice Cloning + Timeline TTS, 7-Act AI Movie/Doc Recap Studio, 22-Formula Audio Rhythm Analyzer, Smart Content-Hash Export Cache, Text/Brush Masks, Project Archive .zip, Global Favorites, Visual QA, Atomic batch_edit, Motion DSL, Rust DSP Synth & Local ONNX AI). Start with tcapcut_guide for focused topic guidance.`,
+        instructions: `You are connected to T-CapCut Studio v12.1 (${MCP_TOOLS_V2.length} MCP tools: YouTube Footage Finder + Most-Replayed Heatmap + Batch Partial Cut, Voice Studio Pro + VieNeu v3/Audio8 Zero-Shot Voice Cloning + Timeline TTS, 7-Act AI Movie/Doc Recap Studio, 22-Formula Audio Rhythm Analyzer, Smart Content-Hash Export Cache, Text/Brush Masks, Project Archive .zip, Global Favorites, Visual QA, Atomic batch_edit, Motion DSL, Rust DSP Synth & Local ONNX AI). Start with tcapcut_guide for focused topic guidance.`,
       };
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled' || method === 'ping') {
@@ -272,7 +272,7 @@ export class TCapCutMcpCore {
     if (uri === 'tcapcut://templates/featured') {
       return {
         total: VIDEO_TEMPLATES_CATALOG.length,
-        featured: VIDEO_TEMPLATES_CATALOG.filter((t) => t.id.startsWith('tpl_v7_')).map((t) => ({
+        featured: VIDEO_TEMPLATES_CATALOG.filter((t) => t.id.startsWith('tpl_v7_') || t.id.startsWith('tpl_story_') || t.id.startsWith('tpl_link_')).map((t) => ({
           id: t.id,
           name: t.name,
           category: t.categoryLabel,

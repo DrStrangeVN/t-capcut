@@ -335,7 +335,7 @@ export function compareSemver(a: string, b: string): number {
 }
 
 export async function checkGitHubOtaRelease(
-  currentVersion = '12.0.0',
+  currentVersion = '12.1.0',
   opts?: { repo?: string; fetchImpl?: typeof fetch }
 ): Promise<OtaReleaseInfo> {
   const repo = opts?.repo ?? 'DrStrangeVN/t-capcut';

@@ -1,3 +1,4 @@
+import { matchesTemplate } from '../engine/templateWorkflow';
 import React, { useMemo, useState } from 'react';
 import {
   FileText,
@@ -104,7 +105,7 @@ export const QuickCreateModal: React.FC = () => {
       if (cat !== 'all' && t.category !== cat) return false;
       if (ratioFilter !== 'all' && t.aspectRatio !== ratioFilter) return false;
       if (!q) return true;
-      return `${t.name} ${t.desc} ${t.categoryLabel} ${t.id}`.toLowerCase().includes(q);
+      return matchesTemplate(t,q);
     });
   }, [cat, ratioFilter, query, onlyFavs, favoritePresetIds]);
 
@@ -206,7 +207,7 @@ export const QuickCreateModal: React.FC = () => {
                     <option value="9:16">9:16 Dọc</option>
                     <option value="16:9">16:9 Ngang</option>
                     <option value="1:1">1:1 Vuông</option>
-                    <option value="4:3">4:3</option>
+                    <option value="4:3">4:3</option><option value="2.35:1">2.35:1</option>
                   </select>
                   <button
                     className={`glass-btn ${onlyFavs ? 'glass-btn-active' : ''}`}

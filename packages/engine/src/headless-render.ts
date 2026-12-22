@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type { ExportResult } from './exporter.js';
@@ -70,7 +72,10 @@ export async function runHeadlessBrowserWysiwygRender(
   const targetUrl = `${opts.serverBaseUrl.replace(/\/$/, '')}/?${params.toString()}`;
   const timeoutMs = opts.timeoutMs ?? 240_000;
 
+  // Concurrent jobs must not contend for a Chrome profile or inherit a desktop session.
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-chrome-'));
   const chromeArgs = [
+    `--user-data-dir=${profile}`,
     '--headless=new',
     '--no-first-run',
     '--no-default-browser-check',
@@ -93,23 +98,18 @@ export async function runHeadlessBrowserWysiwygRender(
     stderrTail = (stderrTail + d.toString('utf8')).slice(-2048);
   });
 
+  let forceKill: NodeJS.Timeout | undefined;
+  proc.once('close', () => {
+    if (forceKill) clearTimeout(forceKill);
+    void fs.promises.rm(profile, { recursive:true, force:true, maxRetries:4 }).catch(() => {});
+  });
   const killChrome = () => {
-    if (!proc.killed) {
-      try {
-        proc.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
-      setTimeout(() => {
-        if (!proc.killed) {
-          try {
-            proc.kill('SIGKILL');
-          } catch {
-            // ignore
-          }
-        }
-      }, 1500);
-    }
+    if (proc.exitCode !== null || proc.signalCode !== null || !proc.pid) return;
+    proc.kill('SIGTERM');
+    forceKill = setTimeout(() => {
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    }, 1500);
+    forceKill.unref();
   };
 
   let timer: NodeJS.Timeout | null = null;

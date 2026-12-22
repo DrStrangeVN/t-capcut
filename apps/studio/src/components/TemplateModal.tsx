@@ -1,3 +1,5 @@
+import { QUICK_TEXT } from '@t-capcut/presets/text';
+import { fillShots, rotateShots, saveTemplateSettings } from '../engine/templateWorkflow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -32,7 +34,7 @@ import { AUDIO_BY_ID, AUDIO_MUSIC_CATALOG } from '@t-capcut/presets/core';
 import { LUT_BY_ID, LUTS_CATALOG } from '@t-capcut/presets/luts';
 import { VIDEO_TEMPLATES_CATALOG, type VideoTemplatePreset } from '@t-capcut/presets/templates';
 import { assetMediaUrl, engineApi } from '../engine/api';
-import { rotateAssignedSlots, saveCustomTemplate, swapSlotRecord } from '../engine/customTemplates';
+import { swapSlotRecord } from '../engine/customTemplates';
 import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
 import { useEditorStore } from '../store/useEditorStore';
 import { TemplateRealPreview } from './TemplateRealPreview';
@@ -89,7 +91,9 @@ export const TemplateModal: React.FC = () => {
 
   // Assigned slot -> MediaAsset (local map ensures newly imported files appear immediately without waiting for re-render lag)
   const [slotAssetsMap, setSlotAssetsMap] = useState<Record<number, MediaAsset>>({});
+  const [allowDemo, setAllowDemo] = useState(false);
   const [slotSlipUs, setSlotSlipUs] = useState<Record<number, number>>({});
+  const [textStyles,setTextStyles] = useState<Record<number,string>>({});
   const [textOverrides, setTextOverrides] = useState<Record<number, string>>({});
   const [activeSlotIdx, setActiveSlotIdx] = useState<number>(0);
   const activeSlotIdxRef = useRef<number>(0);
@@ -114,12 +118,12 @@ export const TemplateModal: React.FC = () => {
     setPlayingSlotIdx(0);
     setRightTab('media');
     setCustomLutId(template.lutId);
-    setLutIntensity(0.85);
+    setLutIntensity(template.defaults?.lutIntensity ?? 0.85);
     setCustomMusicId(template.musicId);
-    setMusicVolume(0.72);
-    setKeepOriginalAudio(false);
+    setMusicVolume(template.defaults?.musicVolume ?? 0.72);
+    setKeepOriginalAudio(template.defaults?.keepOriginalAudio ?? false);
     setCustomAspectRatio(template.aspectRatio);
-    setPacingScale(1.0);
+    setPacingScale(template.defaults?.pacingScale ?? 1.0);
     setCustomSaveName(`${template.name} (Của tôi)`);
     setDragSlotIdx(null);
     setDragOverSlotIdx(null);
@@ -141,7 +145,9 @@ export const TemplateModal: React.FC = () => {
     } else {
       setSlotAssetsMap({});
     }
+    setAllowDemo(false);
     setSlotSlipUs({});
+    setTextStyles({});
     setTextOverrides({});
     setActiveSlotSafe(0);
     setFocusSlotIdx(null);
@@ -168,34 +174,25 @@ export const TemplateModal: React.FC = () => {
     }
   }, [stage, template?.id, template?.previewVideoUrl]);
 
-  // Prev / Next CapCut feed switcher in Stage 1 Demo Theater
-  const catalogIdx = useMemo(
-    () => (template ? VIDEO_TEMPLATES_CATALOG.findIndex((t) => t.id === template.id) : -1),
-    [template?.id]
-  );
+  const feed = launchOpts?.feed ?? VIDEO_TEMPLATES_CATALOG;
+  const catalogIdx = feed.findIndex(t => t.id === template?.id);
   const goToCatalogOffset = (delta: number) => {
-    if (catalogIdx < 0 || VIDEO_TEMPLATES_CATALOG.length < 2) return;
-    const nextIdx = (catalogIdx + delta + VIDEO_TEMPLATES_CATALOG.length) % VIDEO_TEMPLATES_CATALOG.length;
-    setTemplateModalPreset(VIDEO_TEMPLATES_CATALOG[nextIdx]!);
+    if (catalogIdx < 0 || feed.length < 2) return;
+    setTemplateModalPreset(feed[(catalogIdx + delta + feed.length) % feed.length]!, { feed, initialStage: 'preview' });
   };
 
   useEffect(() => {
     if (stage !== 'preview' || catalogIdx < 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'ArrowLeft') {
+      if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
-        const prevIdx = (catalogIdx - 1 + VIDEO_TEMPLATES_CATALOG.length) % VIDEO_TEMPLATES_CATALOG.length;
-        setTemplateModalPreset(VIDEO_TEMPLATES_CATALOG[prevIdx]!);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        const nextIdx = (catalogIdx + 1) % VIDEO_TEMPLATES_CATALOG.length;
-        setTemplateModalPreset(VIDEO_TEMPLATES_CATALOG[nextIdx]!);
+        goToCatalogOffset(e.key === 'ArrowLeft' ? -1 : 1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stage, catalogIdx, setTemplateModalPreset]);
+  }, [stage, catalogIdx, feed, setTemplateModalPreset]);
 
   const projectVisualAssets: MediaAsset[] = useMemo(() => {
     if (!project) return [];
@@ -211,12 +208,13 @@ export const TemplateModal: React.FC = () => {
     const pickedMusic = AUDIO_BY_ID[nextMusicId];
     return {
       ...template,
+      texts: template.texts.map((t,i)=>textStyles[i] ? {...t,presetId:textStyles[i]!} : t),
       lutId: nextLutId,
       musicId: nextMusicId,
       aspectRatio: nextRatio,
       bpm: pickedMusic?.bpm && pickedMusic.bpm > 0 ? pickedMusic.bpm : template.bpm,
     };
-  }, [template, customLutId, customMusicId, customAspectRatio]);
+  }, [template, customLutId, customMusicId, customAspectRatio, textStyles]);
 
   // Curated LUT list for quick Stage 2 dropdown (always includes template's own LUT even if cloned)
   const selectableLuts = useMemo(() => {
@@ -387,36 +385,17 @@ export const TemplateModal: React.FC = () => {
 
   const assignAssetsSequentially = (newAssets: MediaAsset[], startIdx: number) => {
     if (newAssets.length === 0) return;
-    setSlotAssetsMap((prev) => {
-      const next = { ...prev };
-      let cursor = startIdx;
-      for (const a of newAssets) {
-        if (cursor >= template.slots.length) break;
-        next[cursor] = a;
-        cursor += 1;
-      }
-      const nextFocus = findNextEmptySlot(next, Math.min(template.slots.length - 1, startIdx + newAssets.length - 1));
-      setActiveSlotSafe(nextFocus);
-      setFocusSlotIdx(startIdx);
-      setSeekTrigger((t) => t + 1);
-      return next;
-    });
+    const result = fillShots(slotAssetsMap, slotSlipUs, template.slots.length, startIdx, newAssets);
+    setSlotAssetsMap(result.media);
+    setSlotSlipUs(result.slips);
+    setActiveSlotSafe(findNextEmptySlot(result.media, startIdx));
+    setFocusSlotIdx(startIdx);
+    setSeekTrigger(t => t+1);
+    setStatusMessage(`Đã gắn ${result.used} cảnh` + (result.used < newAssets.length
+      ? ` · ${newAssets.length-result.used} tệp còn lại trong thư viện` : ''));
   };
 
-  const handleAssignSingleAsset = (asset: MediaAsset) => {
-    const targetIdx = activeSlotIdxRef.current;
-    const tentativeNext = Math.min(template.slots.length - 1, targetIdx + 1);
-    activeSlotIdxRef.current = tentativeNext;
-    setSlotAssetsMap((prev) => {
-      const next = { ...prev, [targetIdx]: asset };
-      const nextIdx = findNextEmptySlot(next, targetIdx);
-      setActiveSlotSafe(nextIdx);
-      return next;
-    });
-    setSlotSlipUs((prev) => ({ ...prev, [targetIdx]: 0 }));
-    setFocusSlotIdx(targetIdx);
-    setSeekTrigger((t) => t + 1);
-  };
+  const handleAssignSingleAsset = (asset: MediaAsset) => assignAssetsSequentially([asset], activeSlotIdxRef.current);
 
   // CapCut-style fast picker: uses macOS native zero-copy file picker inside T-CapCut.app,
   // falling back to <input type="file"> in standard browser mode.
@@ -446,7 +425,6 @@ export const TemplateModal: React.FC = () => {
           for (const a of imported) nextProj.assets[a.id] = a;
           await commitProject(`Nhập ${imported.length} clip cho mẫu`, nextProj);
           assignAssetsSequentially(imported, activeSlotIdx);
-          setStatusMessage(`Đã thêm ${imported.length} video/ảnh vào mẫu "${template.name}"!`);
         }
       } catch (err) {
         setErrorMessage(`Không mở được file từ máy: ${err instanceof Error ? err.message : String(err)}`);
@@ -460,22 +438,16 @@ export const TemplateModal: React.FC = () => {
   };
 
   const handleBrowserFilesPicked = async (files: FileList | null, startSlotOverride?: number) => {
-    if (!files || files.length === 0) return;
+    if (importingFiles || !files || files.length === 0) return;
     setImportingFiles(true);
     try {
       const imported: MediaAsset[] = [];
       for (const f of Array.from(files)) {
-        const beforeIds = new Set(Object.keys(useEditorStore.getState().project?.assets ?? {}));
-        await uploadMediaFile(f);
-        const afterAssets = useEditorStore.getState().project?.assets ?? {};
-        const added = Object.values(afterAssets).find(
-          (a) => !beforeIds.has(a.id) && (a.kind === 'video' || a.kind === 'image')
-        );
-        if (added) imported.push(added);
+        const added = await uploadMediaFile(f);
+        if (added && (added.kind === 'video' || added.kind === 'image')) imported.push(added);
       }
       if (imported.length > 0) {
         assignAssetsSequentially(imported, startSlotOverride ?? activeSlotIdx);
-        setStatusMessage(`Đã nạp ${imported.length} video/ảnh vào mẫu "${template.name}"!`);
       }
     } finally {
       setImportingFiles(false);
@@ -493,66 +465,48 @@ export const TemplateModal: React.FC = () => {
 
   const handleShuffleAssignedSlots = () => {
     if (filledCount < 2) return;
-    setSlotAssetsMap((prev) => rotateAssignedSlots(prev, template.slots.length));
-    setSlotSlipUs((prev) => rotateAssignedSlots(prev, template.slots.length));
+    const rotated = rotateShots(slotAssetsMap, slotSlipUs, template.slots.length);
+    setSlotAssetsMap(rotated.media);
+    setSlotSlipUs(rotated.slips);
     setFocusSlotIdx(0);
     setSeekTrigger((t) => t + 1);
   };
 
-  const handleSaveAsCustomTemplate = () => {
+  const handleSaveAsCustomTemplate = async () => {
     const cleanName = (customSaveName || `${effectiveTemplate.name} (Của tôi)`).trim();
-    const saved: VideoTemplatePreset = {
-      ...effectiveTemplate,
-      id: `tpl_custom_${Date.now().toString(36)}`,
-      name: cleanName,
-      categoryLabel: 'Mẫu Của Tôi',
-      texts: effectiveTemplate.texts.map((t, ti) => ({
-        ...t,
-        text: textOverrides[ti] ?? t.text,
-      })),
-      slots: effectiveTemplate.slots.map((s) => ({
-        ...s,
-        durationUs: Math.max(300_000, Math.round(s.durationUs / effectiveScale)),
-      })),
-      previewVideoUrl: undefined,
-    };
-    saveCustomTemplate(saved);
+    const saved = saveTemplateSettings(effectiveTemplate, cleanName || template.name, textOverrides, {
+      pacingScale: effectiveScale, musicVolume, lutIntensity, keepOriginalAudio,
+    });
+    try {
+      await engineApi.saveRecipe(saved);
+      window.dispatchEvent(new Event('tcapcut:custom-templates-changed'));
+    } catch (err) { setErrorMessage(String(err)); return; }
     setStatusMessage(`Đã lưu "${cleanName}" vào mục Mẫu Của Tôi trong Kho Mẫu!`);
   };
 
   const handleAutoFillFromProject = () => {
     if (projectVisualAssets.length === 0) return;
-    const filled: Record<number, MediaAsset> = {};
-    template.slots.forEach((_, idx) => {
-      filled[idx] = projectVisualAssets[idx % projectVisualAssets.length]!;
-    });
+    const filled = { ...slotAssetsMap };
+    const used = new Set(Object.values(filled).map(a=>a.id));
+    const pool = [...projectVisualAssets.filter(a=>!used.has(a.id)),...projectVisualAssets.filter(a=>used.has(a.id))];
+    let next = 0;
+    template.slots.forEach((_,idx) => { if (!filled[idx]) filled[idx] = pool[next++ % pool.length]!; });
     setSlotAssetsMap(filled);
     setFocusSlotIdx(0);
-    setSeekTrigger((t) => t + 1);
+    setSeekTrigger(t => t+1);
   };
 
-  // Resolve all slots cleanly: user's assigned clips stay locked; unfilled slots use HD demo pack so buttons NEVER lock!
-  const resolveFinalSlots = async (forcePureDemo = false): Promise<Array<MediaAsset | null>> => {
-    const hasMissing = forcePureDemo || template.slots.some((_, idx) => !slotAssetsMap[idx]);
-    let demoPackAssets: MediaAsset[] = [];
-    if (hasMissing) {
-      try {
-        const pack = await engineApi.createTemplateDemoPack(templateSceneIds, template.category);
-        demoPackAssets = pack.assets;
-      } catch {
-        demoPackAssets = [];
-      }
-    }
-    const userPickedList = Object.values(slotAssetsMap);
-    return template.slots.map((_, idx) => {
-      if (!forcePureDemo && slotAssetsMap[idx]) return slotAssetsMap[idx]!;
-      if (demoPackAssets.length > 0) return demoPackAssets[idx % demoPackAssets.length]!;
-      if (!forcePureDemo && userPickedList.length > 0) return userPickedList[idx % userPickedList.length]!;
-      return projectVisualAssets.length > 0 ? projectVisualAssets[idx % projectVisualAssets.length]! : null;
-    });
+  const missing = template.slots.length - filledCount;
+  const canCommit = buildingAction === 'none' && !importingFiles && (!missing || allowDemo);
+  const resolveFinalSlots = async (demo: boolean) => {
+    if (!demo && !missing) return slotAssetsArray;
+    const { assets } = await engineApi.createTemplateDemoPack(templateSceneIds, template.category);
+    if (assets.length !== template.slots.length) throw new Error('Thiếu ảnh mẫu. Hãy chọn ảnh hoặc video cho các ô trống.');
+    return assets.map((asset,i) => demo ? asset : slotAssetsMap[i] ?? asset);
   };
 
   const handleCommitTemplate = async (mode: 'timeline' | 'export' | 'demo') => {
+    if (mode !== 'demo' && !canCommit) return;
     setBuildingAction(mode);
     try {
       const resolved = await resolveFinalSlots(mode === 'demo');
@@ -565,12 +519,14 @@ export const TemplateModal: React.FC = () => {
         musicVolume,
         pacingScale: effectiveScale,
       });
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBuildingAction('none');
     }
   };
 
-  const activeSlotDurationUs = Math.max(300_000, Math.round(activeSlot.durationUs / effectiveScale));
+  const activeSlotDurationUs = Math.max(150_000, Math.round(activeSlot.durationUs / effectiveScale));
   const maxSlipUs =
     activeAsset && activeAsset.kind === 'video'
       ? Math.max(0, activeAsset.durationUs - activeSlotDurationUs)
@@ -700,7 +656,7 @@ export const TemplateModal: React.FC = () => {
                 minHeight: 0,
               }}
             >
-              {catalogIdx >= 0 && (
+              {catalogIdx >= 0 && feed.length > 1 && (
                 <>
                   <button
                     className="glass-btn"
@@ -912,9 +868,19 @@ export const TemplateModal: React.FC = () => {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {template.slots.map((s, idx) => (
-                    <div
+                    <button type="button"
                       key={s.id}
-                      style={{
+                      onClick={() => {
+                        const video = demoVideoRef.current;
+                        if (!video) return;
+                        const start = s.trackRole === 'overlay' ? s.startUs ?? 0 :
+                          template.slots.slice(0,idx).reduce((us,slot)=>us+(slot.trackRole === 'overlay'?0:slot.durationUs),0);
+                        video.currentTime = start / US_PER_SEC;
+                        setActiveSlotSafe(idx);
+                        setFocusSlotIdx(idx);
+                        setSeekTrigger(t=>t+1);
+                      }}
+                      style={{ color:'var(--text)',cursor:'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
@@ -951,7 +917,7 @@ export const TemplateModal: React.FC = () => {
                       <span className="mono" style={{ fontSize: 10.5, color: 'var(--dim)', flexShrink: 0 }}>
                         {formatSec(s.durationUs)}
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -969,7 +935,7 @@ export const TemplateModal: React.FC = () => {
                   }}
                   onClick={() => setStage('edit')}
                 >
-                  <Sparkles size={15} /> Sử Dụng Mẫu Này (Chọn Video / Ảnh Của Bạn)
+                  <Sparkles size={15} /> Dùng mẫu
                 </button>
                 <button
                   className="glass-btn"
@@ -978,7 +944,7 @@ export const TemplateModal: React.FC = () => {
                   onClick={() => void handleCommitTemplate('demo')}
                 >
                   <Play size={13} />
-                  {buildingAction === 'demo' ? 'Đang mở bản Demo lên Timeline...' : 'Mở Ngay Bản Demo Lên Timeline'}
+                  {buildingAction === 'demo' ? 'Đang mở bản Demo lên Timeline...' : 'Dựng bằng ảnh mẫu'}
                 </button>
               </div>
             </div>
@@ -1064,7 +1030,7 @@ export const TemplateModal: React.FC = () => {
                         color: 'var(--text)',
                       }}
                     >
-                      Đang chọn <strong>Cảnh #{activeSlotIdx + 1}</strong> ({formatSec(activeSlot.durationUs)}) —{' '}
+                      Đang chọn <strong>Cảnh #{activeSlotIdx + 1}</strong> ({formatSec(activeSlotDurationUs)}) —{' '}
                       <span style={{ color: 'var(--muted)' }}>{activeSlot.label}</span>
                     </div>
 
@@ -1076,7 +1042,7 @@ export const TemplateModal: React.FC = () => {
                       onClick={() => void handlePickFromDevice()}
                     >
                       <FolderOpen size={14} />
-                      {importingFiles ? 'Đang nhập video / ảnh...' : 'Chọn Video / Ảnh Từ Máy (Nhiều File)'}
+                      {importingFiles ? 'Đang nhập video / ảnh...' : 'Chọn ảnh hoặc video'}
                     </button>
 
                     <input
@@ -1091,16 +1057,20 @@ export const TemplateModal: React.FC = () => {
                       }}
                     />
 
-                    {/* Quick Actions */}
+                    <div style={{fontSize:12,lineHeight:1.5}} aria-live="polite">
+
+                      {activeAsset?.kind === 'video' && activeAsset.durationUs < activeSlotDurationUs &&
+                        <div style={{color:'var(--accent)'}}>Video chỉ dài {formatSec(activeAsset.durationUs)}. Chọn đoạn dài hơn để đủ cảnh.</div>}
+                    </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
                       <button
                         className="glass-btn"
                         style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
-                        disabled={projectVisualAssets.length === 0}
+                        disabled={importingFiles || !missing || projectVisualAssets.length === 0}
                         onClick={handleAutoFillFromProject}
-                        title="Tự động điền các clip có sẵn trong dự án"
+                        title="Chỉ điền ô trống, lặp lại khi thiếu clip"
                       >
-                        <Wand2 size={11} /> Tự Điền
+                        <Wand2 size={11} /> Điền ô trống
                       </button>
                       <button
                         className="glass-btn"
@@ -1144,7 +1114,7 @@ export const TemplateModal: React.FC = () => {
                           lineHeight: 1.5,
                         }}
                       >
-                        Bấm nút <strong>Chọn Video / Ảnh Từ Máy</strong> phía trên để chọn nhanh nhiều video hoặc ảnh cùng lúc — tự động điền nối tiếp vào từng cảnh!
+                        Chọn nhiều tệp hoặc kéo thả vào dải cảnh bên dưới. Tệp đầu thay cảnh đang chọn, các tệp sau điền vào ô trống.
                       </div>
                     ) : (
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
@@ -1250,6 +1220,11 @@ export const TemplateModal: React.FC = () => {
                             }}
                             placeholder={t.text}
                           />
+                          <select className="glass-select" aria-label={`Kiểu chữ ${ti+1}`} value={textStyles[ti] ?? ''}
+                            onChange={e=>setTextStyles(prev=>({...prev,[ti]:e.target.value}))}>
+                            <option value="">Kiểu gốc</option>
+                            {QUICK_TEXT.map(style=><option key={style.id} value={style.id}>{style.name}</option>)}
+                          </select>
                         </div>
                       ))
                     )}
@@ -1496,6 +1471,21 @@ export const TemplateModal: React.FC = () => {
                   return (
                     <div
                       key={slot.id}
+                      tabIndex={0}
+                      data-shot={idx}
+                      aria-label={`Cảnh ${idx+1} · ${slot.label}`}
+                      onKeyDown={e=>{
+                        if (e.target!==e.currentTarget) return;
+                        if (e.key==='Enter' || e.key===' ') { e.preventDefault(); e.currentTarget.click(); }
+                        if (e.altKey && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+                          const to = idx+(e.key==='ArrowLeft'?-1:1);
+                          if (to>=0 && to<template.slots.length) {
+                            e.preventDefault();
+                            handleSwapSlots(idx,to);
+                            e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[draggable]')[to]?.focus();
+                          }
+                        }
+                      }}
                       draggable
                       onDragStart={(e) => {
                         setDragSlotIdx(idx);
@@ -1675,41 +1665,36 @@ export const TemplateModal: React.FC = () => {
                 })}
               </div>
 
-              {/* Footer Action Bar — NEVER greyed out! */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 4 }}>
-                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                  {filledCount === template.slots.length ? (
-                    <strong style={{ color: 'var(--green)' }}>
-                      Đã thay đủ {filledCount}/{template.slots.length} cảnh bằng clip của bạn!
-                    </strong>
-                  ) : filledCount > 0 ? (
-                    <>
-                      Đã gắn <strong style={{ color: 'var(--text)' }}>{filledCount}/{template.slots.length}</strong> cảnh ·{' '}
-                      {template.slots.length - filledCount} cảnh trống tự giữ ảnh mẫu HD
-                    </>
-                  ) : (
-                    <>Chưa gắn clip riêng · bấm <strong>Chọn Video / Ảnh Từ Máy</strong> hoặc dựng ngay bằng cảnh mẫu HD</>
-                  )}
+              <div style={{ display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap' }}>
+                <div style={{ fontSize:12,color:'var(--muted)',display:'flex',gap:12,alignItems:'center' }}>
+                  <strong aria-live="polite">{filledCount}/{template.slots.length} cảnh</strong>
+                  {missing > 0 ? <>
+                    <button className="glass-btn" onClick={()=>{
+                      const i = findNextEmptySlot(slotAssetsMap,activeSlotIdx);
+                      setActiveSlotSafe(i); setFocusSlotIdx(i); setSeekTrigger(t=>t+1); setRightTab('media');
+                      document.querySelector<HTMLElement>('[data-shot="'+i+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+                    }}>Đến ô trống</button>
+                    <label><input type="checkbox" checked={allowDemo} onChange={e=>setAllowDemo(e.target.checked)}/> Dùng ảnh mẫu cho {missing} ô trống</label>
+                  </> : <span>Đủ cảnh · Kéo hoặc nhấn ⌥ ← / → để đổi vị trí</span>}
                 </div>
-
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button
                     className="glass-btn"
                     style={{ padding: '8px 14px', fontSize: 12, fontWeight: 650 }}
-                    disabled={buildingAction !== 'none'}
+                    disabled={!canCommit}
                     onClick={() => void handleCommitTemplate('timeline')}
                   >
                     <Zap size={13} color="var(--accent)" />
-                    {buildingAction === 'timeline' ? 'Đang dựng Timeline...' : 'Mở Timeline Chỉnh Sâu'}
+                    {buildingAction === 'timeline' ? 'Đang dựng Timeline...' : 'Mở timeline'}
                   </button>
                   <button
                     className="glass-btn glass-btn-primary"
                     style={{ padding: '8px 16px', fontSize: 12.5, fontWeight: 750 }}
-                    disabled={buildingAction !== 'none'}
+                    disabled={!canCommit}
                     onClick={() => void handleCommitTemplate('export')}
                   >
                     <Download size={13} />
-                    {buildingAction === 'export' ? 'Đang chuẩn bị xuất...' : 'Xuất MP4 Ngay'}
+                    {buildingAction === 'export' ? 'Đang chuẩn bị xuất...' : 'Thiết lập xuất'}
                   </button>
                 </div>
               </div>

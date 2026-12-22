@@ -1,6 +1,6 @@
 [package]
 name = "tcapcut-engine-rs"
-version = "12.0.0"
+version = "12.1.0"
 edition = "2024"
 description = "T-CapCut v12 Rust Native Engine, Procedural DSP Synth, ONNX AI Hub (8 models) & 24/7 Muse Remote MCP Daemon (93 tools)"
 license = "MIT"

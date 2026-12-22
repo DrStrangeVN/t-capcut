@@ -89,7 +89,7 @@ export const OtaUpdaterModal: React.FC<OtaUpdaterModalProps> = ({ open, onClose 
 
         <div className="v7-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-            <span>Phiên bản hiện tại: <strong className="mono">v{release?.currentVersion ?? '12.0.0'}</strong></span>
+            <span>Phiên bản hiện tại: <strong className="mono">v{release?.currentVersion ?? '12.1.0'}</strong></span>
             <span>Mới nhất: <strong className="mono" style={{ color: 'var(--cyan)' }}>v{release?.latestVersion ?? '...'}</strong></span>
           </div>
 

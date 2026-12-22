@@ -1,3 +1,5 @@
+import { TEMPLATE_SCENE_OVERRIDES } from './preview-scenes.js';
+import { STORYBOARDS, LINKED_STORIES } from './storyboards.js';
 import { ASPECT_RATIO_DIMENSIONS, US_PER_SEC, createDefaultAudioState, createDefaultChromaKey, createDefaultColorGrade, createDefaultMask, createDefaultSpeed, createDefaultTransform, type AspectRatioPreset, type CanvasBackgroundConfig, type Clip, type ClipAnimationState, type ColorGradeState, type MaskState, type MediaAsset, type Project, type TransformState, type Track, createEmptyProject } from '@t-capcut/schema';
 import { STICKERS_CATALOG } from './stickers-catalog.js';
 import { TEXT_CATALOG, buildTextStyleFromPreset } from './text-catalog.js';
@@ -53,6 +55,8 @@ export interface VideoTemplatePreset {
     lutId: string;
     musicId: string;
     previewGradient: string;
+    sceneIds?: string[];
+    defaults?: { pacingScale: number; lutIntensity: number; musicVolume: number; keepOriginalAudio: boolean };
     previewVideoUrl?: string;
     previewPosterUrl?: string;
     canvasBackground?: CanvasBackgroundConfig;
@@ -67,6 +71,7 @@ export interface VideoTemplatePreset {
  */
 
 const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
+    ...STORYBOARDS, ...LINKED_STORIES,
     {
         id: 'tpl_tiktok_beatsync',
         name: 'TikTok Beat-Sync Flash (6 Slots)',
@@ -2054,6 +2059,8 @@ const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
 
 // Curated 48 flagship real templates spanning all 12 categories and aspect ratios (zero scraped web stubs).
 export const FLAGSHIP_TEMPLATE_IDS: readonly string[] = [
+    ...LINKED_STORIES.map(t => t.id),
+    ...STORYBOARDS.map(t => t.id),
     // Beat-Sync & Velocity (6)
     'tpl_tiktok_beatsync',
     'tpl_velocity_edit',
@@ -2229,6 +2236,7 @@ function enrichFlagshipTemplate(tpl: VideoTemplatePreset): VideoTemplatePreset {
     }
     return {
         ...tpl,
+        sceneIds: tpl.sceneIds ?? TEMPLATE_SCENE_OVERRIDES[tpl.id],
         categoryLabel: CANONICAL_CATEGORY_LABELS[tpl.category] ?? tpl.categoryLabel,
         previewVideoUrl: `/template-previews/${tpl.id}.mp4`,
         previewPosterUrl: `/template-previews/${tpl.id}.webp`,
@@ -2533,6 +2541,9 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
                 fresh.tracks.push(sfxTrack);
             }
             resolvedSfx.forEach(({ ev, ei, sfxAsset }) => {
+                const startUs = scaleOffset(ev.startUs);
+                const lengthUs = Math.min(2_500_000, sfxAsset.durationUs || 1_200_000, maxTimelineUs - startUs);
+                if (lengthUs <= 0) return;
                 fresh.assets[sfxAsset.id] = sfxAsset;
                 const sfxId = `tpl_sfx_${ei}_${Date.now()}`;
                 fresh.clips[sfxId] = {
@@ -2541,10 +2552,10 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
                     assetId: sfxAsset.id,
                     kind: 'audio',
                     name: sfxAsset.name,
-                    timelineStartUs: scaleOffset(ev.startUs),
-                    durationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
+                    timelineStartUs: startUs,
+                    durationUs: lengthUs,
                     sourceStartUs: 0,
-                    sourceDurationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
+                    sourceDurationUs: lengthUs,
                     locked: false,
                     disabled: false,
                     transform: createDefaultTransform(),
@@ -2564,7 +2575,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
     // Add Template Background Music + Beat Markers
     if (musicAsset) {
         fresh.assets[musicAsset.id] = musicAsset;
-        const totalTimelineUs = Math.max(maxTimelineUs, 4 * US_PER_SEC);
+        const totalTimelineUs = maxTimelineUs || 4 * US_PER_SEC;
         const musClipId = `tpl_mus_${Date.now()}`;
         fresh.clips[musClipId] = {
             id: musClipId,
@@ -2596,4 +2607,42 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
         });
     }
     return fresh;
+}
+
+/** Portable recipes contain editing parameters only. Never resolve URLs or local file references from an import. */
+export function isTemplateRecipe(value: unknown): value is VideoTemplatePreset {
+    if (!value || typeof value !== 'object') return false;
+    const t = value as VideoTemplatePreset;
+    const str = (v:unknown, max=256) => typeof v === 'string' && v.length <= max;
+    const inRange = (v:unknown,min:number,max:number) => typeof v === 'number' && Number.isFinite(v) && v>=min && v<=max;
+    const time = (v:unknown) => inRange(v,0,3_600_000_000);
+    const safeId = (v:unknown) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v) && !Object.hasOwn(Object.prototype,v);
+    if (!safeId(t.id) || !/^tpl_(custom|user)_/.test(t.id) || !str(t.name) || !t.name.trim() ||
+        !str(t.desc,4096) || !str(t.categoryLabel) || !Object.hasOwn(CANONICAL_CATEGORY_LABELS,t.category) ||
+        !Object.hasOwn(ASPECT_RATIO_DIMENSIONS,t.aspectRatio) || !safeId(t.musicId) || !safeId(t.lutId) ||
+        !inRange(t.bpm,1,500) || !str(t.previewGradient) || !/^linear-gradient\([#a-z0-9.,% ()-]+\)$/i.test(t.previewGradient) ||
+        t.previewVideoUrl !== undefined || t.previewPosterUrl !== undefined) return false;
+    const d=t.defaults;
+    if (d!==undefined && (!d || !inRange(d.pacingScale,0.6,1.6) || !inRange(d.lutIntensity,0,1) ||
+        !inRange(d.musicVolume,0,1.5) || typeof d.keepOriginalAudio!=='boolean')) return false;
+    if (!Array.isArray(t.slots) || !t.slots.length || t.slots.length>100 ||
+        !t.slots.every(s=>s && safeId(s.id) && str(s.label) && inRange(s.durationUs,1,3_600_000_000) &&
+          time(s.startUs ?? 0) && inRange(s.speedRate ?? 1,0.01,100) &&
+          (!s.speedPreset || ['montage','hero','bullet','jump_cut','flash_in','flash_out'].includes(s.speedPreset))) ||
+        !Array.isArray(t.texts) || t.texts.length>64 || !t.texts.every(x=>x && str(x.text,4096) && safeId(x.presetId) &&
+          time(x.startUs) && time(x.durationUs))) return false;
+    if (t.sceneIds!==undefined && (!Array.isArray(t.sceneIds) || t.sceneIds.length>100 ||
+        !t.sceneIds.every(id=>safeId(id) && id.startsWith('scene_')))) return false;
+    if (t.sfxEvents!==undefined && (!Array.isArray(t.sfxEvents) || t.sfxEvents.length>64 ||
+        !t.sfxEvents.every(s=>s && safeId(s.sfxId) && time(s.startUs) && inRange(s.volume ?? 1,0,5)))) return false;
+    if (t.stickers!==undefined && (!Array.isArray(t.stickers) || t.stickers.length>64 ||
+        !t.stickers.every(s=>s && safeId(s.presetId) && time(s.startUs) && time(s.durationUs)))) return false;
+    function safeTree(item:unknown, depth:number):boolean {
+        if (depth>7) return false;
+        if (typeof item==='number') return Number.isFinite(item);
+        if (item && typeof item==='object') return Object.entries(item).every(([key,v])=>
+            !/^(?:__proto__|constructor|prototype)$|(?:url|path|src)$/i.test(key) && safeTree(v,depth+1));
+        return true;
+    }
+    return safeTree(t,0);
 }

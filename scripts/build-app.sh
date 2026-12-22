@@ -47,9 +47,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>12.0.0</string>
+  <string>12.1.0</string>
   <key>CFBundleVersion</key>
-  <string>1200</string>
+  <string>1210</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
@@ -114,16 +114,17 @@ if [ -f "$ROOT_DIR/native/bin/tcapcut-engine-rs" ]; then
   chmod +x "$APP_DIR/Contents/Resources/native/bin/tcapcut-engine-rs"
 fi
 
-codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
 
 echo "==> [6/6] Creating macOS DMG Installer..."
 DMG_STAGE="$ROOT_DIR/dist/dmg-stage"
-DMG_OUT="$ROOT_DIR/dist/T-CapCut-12.0.0-arm64.dmg"
+DMG_OUT="$ROOT_DIR/dist/T-CapCut-12.1.0-arm64.dmg"
 rm -rf "$DMG_STAGE" "$DMG_OUT"
 mkdir -p "$DMG_STAGE"
 cp -R "$APP_DIR" "$DMG_STAGE/T-CapCut.app"
 ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create -volname "T-CapCut 12.0.0" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
+hdiutil create -volname "T-CapCut 12.1.0" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
 rm -rf "$DMG_STAGE"
 
 shasum -a 256 "$DMG_OUT" > "${DMG_OUT}.sha256"

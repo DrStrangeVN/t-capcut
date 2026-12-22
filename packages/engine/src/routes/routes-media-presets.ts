@@ -124,6 +124,7 @@ export async function handleMediaPresetsRoutes(
     }
     const assetId = `asset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const asset = await probeMedia(destPath, assetId);
+    asset.name = path.basename(filename);
     const [stripPath, waveformPath] = await Promise.all([
       asset.kind !== 'audio' ? generateThumbnailStrip(asset, ctx.cacheDir).catch(() => null) : Promise.resolve(null),
       asset.hasAudio ? extractWaveformPeaks(asset, ctx.cacheDir).catch(() => null) : Promise.resolve(null),
@@ -262,7 +263,7 @@ export async function handleMediaPresetsRoutes(
       scene_cinema_stage: 'Sân Khấu Điện Ảnh',
     };
     const requested = Array.isArray(body.sceneIds)
-      ? body.sceneIds.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_]+$/.test(s)).slice(0, 16)
+      ? body.sceneIds.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_]+$/.test(s)).slice(0, 100)
       : [];
     const fallbackOrder = [
       'scene_neon_street',

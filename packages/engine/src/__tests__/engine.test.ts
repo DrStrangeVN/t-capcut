@@ -270,7 +270,7 @@ describe('@t-capcut/engine', () => {
       assert.equal(healthResp.status, 200);
       const healthJson = (await healthResp.json()) as { ok: boolean; version: string };
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, '12.0.0');
+      assert.equal(healthJson.version, '12.1.0');
 
       // Test SSE /api/export/start + /events progress stream
       const startRes = await fetch(`${url}/api/export/start`, {

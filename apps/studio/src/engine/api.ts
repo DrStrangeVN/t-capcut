@@ -1,3 +1,4 @@
+import type { VideoTemplatePreset } from '@t-capcut/presets/templates';
 import type {
   AudioRhythmDiagnosisReport,
   BrandKitRecord,
@@ -745,6 +746,9 @@ export const engineApi = {
     reqJson<{ format: 'srt' | 'vtt'; content: string }>(
       `/api/projects/${encodeURIComponent(projectId)}/subtitles?format=${format}`
     ),
+  listRecipes: () => reqJson<{templates:VideoTemplatePreset[]}>('/api/templates/recipes'),
+  saveRecipe: (t:VideoTemplatePreset) => reqJson<{id:string}>('/api/templates/recipes',{method:'POST',body:JSON.stringify(t)}),
+  deleteRecipe: (id:string) => reqJson<{deleted:boolean}>('/api/templates/recipes/'+encodeURIComponent(id),{method:'DELETE'}),
   listCustomTemplates: () => reqJson<{ templates: CustomTemplateRecord[] }>('/api/templates/custom'),
   saveCustomTemplate: (projectId: string, name: string, categoryLabel?: string) =>
     reqJson<{ template: CustomTemplateRecord }>('/api/templates/custom', {

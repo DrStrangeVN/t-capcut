@@ -17,6 +17,7 @@ import {
   DEMO_SCENES_CATALOG,
   LUT_BY_ID,
   TEMPLATE_BY_ID,
+  isTemplateRecipe,
   applyBrandKitToProject,
   applyVideoTemplateToProject,
 } from '@t-capcut/presets';
@@ -142,6 +143,22 @@ export async function handleProjectRoutes(
     });
     return true;
   }
+  if (pathname === '/api/templates/recipes' && req.method === 'GET') {
+    sendJson(req,res,200,{templates:ctx.db.listRecipes()});
+    return true;
+  }
+  if (pathname === '/api/templates/recipes' && req.method === 'POST') {
+    const recipe = await readJsonBody<unknown>(req,128*1024).catch(()=>null);
+    if (!isTemplateRecipe(recipe)) sendJson(req,res,400,{error:'Mẫu không hợp lệ hoặc quá 128 KB.'});
+    else if (!ctx.db.saveRecipe(recipe)) sendJson(req,res,409,{error:'Kho đã đủ 250 mẫu cá nhân.'});
+    else sendJson(req,res,200,{id:recipe.id});
+    return true;
+  }
+  const recipeId = pathname.match(/^\/api\/templates\/recipes\/(tpl_(?:custom|user)_[a-zA-Z0-9_-]+)$/)?.[1];
+  if (recipeId && req.method === 'DELETE') {
+    sendJson(req,res,200,{deleted:ctx.db.deleteRecipe(recipeId)});
+    return true;
+  }
   if (pathname === '/api/templates/custom' && req.method === 'GET') {
     sendJson(req, res, 200, { templates: ctx.db.listCustomTemplates() });
     return true;
@@ -196,20 +213,6 @@ export async function handleProjectRoutes(
       }
     }
     if (slotAssets.length === 0) {
-      const CATEGORY_SCENES: Record<string, string[]> = {
-        beatsync: ['scene_neon_street', 'scene_sports_car', 'scene_concert_stage', 'scene_fashion_portrait', 'scene_sneaker_drop', 'scene_friends_sunset'],
-        vlog: ['scene_morning_coffee', 'scene_saigon_vlog', 'scene_brunch_table', 'scene_desk_journal', 'scene_friends_sunset', 'scene_fashion_portrait'],
-        talking_head: ['scene_creator_host', 'scene_podcast_duo', 'scene_tech_laptop', 'scene_desk_journal'],
-        commercial: ['scene_tech_laptop', 'scene_luxury_watch', 'scene_sneaker_drop', 'scene_skincare_bottle', 'scene_interior_after'],
-        ecommerce: ['scene_sneaker_drop', 'scene_skincare_bottle', 'scene_luxury_watch', 'scene_fashion_portrait', 'scene_tech_laptop'],
-        travel: ['scene_mountain_sunrise', 'scene_ocean_coast', 'scene_friends_sunset', 'scene_saigon_vlog', 'scene_rainy_window'],
-        intro_outro: ['scene_cinema_stage', 'scene_neon_street', 'scene_mountain_sunrise', 'scene_tech_laptop', 'scene_sports_car'],
-        gaming: ['scene_gaming_esports', 'scene_neon_street', 'scene_concert_stage', 'scene_sports_car'],
-        slideshow: ['scene_friends_sunset', 'scene_fashion_portrait', 'scene_brunch_table', 'scene_ocean_coast', 'scene_morning_coffee', 'scene_saigon_vlog'],
-        splitscreen: ['scene_interior_before', 'scene_interior_after', 'scene_creator_host', 'scene_podcast_duo', 'scene_fashion_portrait', 'scene_neon_street'],
-        collage: ['scene_fashion_portrait', 'scene_morning_coffee', 'scene_friends_sunset', 'scene_brunch_table', 'scene_saigon_vlog', 'scene_skincare_bottle'],
-        quotes: ['scene_rainy_window', 'scene_desk_journal', 'scene_ocean_coast', 'scene_mountain_sunrise', 'scene_saigon_vlog'],
-      };
       const LANDSCAPE_SCENES = new Set([
         'scene_gaming_esports',
         'scene_podcast_duo',
@@ -218,19 +221,10 @@ export async function handleProjectRoutes(
         'scene_ocean_coast',
         'scene_cinema_stage',
       ]);
-      const basePool = CATEGORY_SCENES[tpl.category] ?? CATEGORY_SCENES.beatsync!;
+      const pool = tpl.sceneIds?.length ? tpl.sceneIds : ['scene_fashion_portrait'];
       const now = Date.now();
       tpl.slots.forEach((slot, idx) => {
-        const hay = `${tpl.name} ${slot.label}`.toLowerCase();
-        let sid = basePool[idx % basePool.length]!;
-        if (/(before|trước|gốc)/.test(hay)) sid = 'scene_interior_before';
-        else if (/(after|sau|makeover|thành phẩm)/.test(hay)) sid = 'scene_interior_after';
-        else if (/(cà phê|coffee|latte|sáng)/.test(hay)) sid = 'scene_morning_coffee';
-        else if (/(podcast|phỏng vấn)/.test(hay)) sid = 'scene_podcast_duo';
-        else if (/(đồng hồ|watch|luxury)/.test(hay)) sid = 'scene_luxury_watch';
-        else if (/(skincare|serum|mỹ phẩm)/.test(hay)) sid = 'scene_skincare_bottle';
-        else if (/(sneaker|giày|sale|chốt đơn)/.test(hay)) sid = 'scene_sneaker_drop';
-        else if (/(laptop|tech|công nghệ|review)/.test(hay)) sid = 'scene_tech_laptop';
+        const sid = pool[idx % pool.length]!;
         const fp = path.join(ctx.presetsAssetsDir, 'template-scenes', `${sid}.webp`);
         if (fs.existsSync(fp)) {
           const stat = fs.statSync(fp);

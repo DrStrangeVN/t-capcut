@@ -1,3 +1,4 @@
+import { matchesTemplate } from '../../engine/templateWorkflow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AudioWaveform,
@@ -127,7 +128,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
       (t) =>
         (tplCat === 'all' || t.category === tplCat) &&
         (tplRatio === 'all' || t.aspectRatio === tplRatio) &&
-        matchesPresetSearch(t.id, t.name, `${t.desc} ${t.categoryLabel}`, q, onlyFavorites, favoritePresetIds)
+        (!onlyFavorites || favoritePresetIds.includes(t.id)) && matchesTemplate(t,q)
     );
   }, [tplsBundle, tplCat, tplRatio, q, onlyFavorites, favoritePresetIds]);
 
@@ -576,7 +577,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
     <>
       <div style={{ padding: 10, borderRadius: 12, background: 'var(--indigo-s)', border: '1px solid var(--indigo)', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--indigo)', display: 'flex', alignItems: 'center', gap: 5 }}>
-          <Sparkles size={13} /> AI Workflow v12.0 (OpusClip + Runway + Factory)
+          <Sparkles size={13} /> AI Workflow v12.1 (OpusClip + Runway + Factory)
         </div>
         <button className="glass-btn glass-btn-primary" style={{ fontSize: 11, justifyContent: 'flex-start' }} onClick={() => setViralClipperOpen(true)}>
           <Flame size={13} color="#fbbf24" /> Long-to-Shorts Viral Clipper 9:16

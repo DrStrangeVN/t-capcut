@@ -707,14 +707,14 @@ export async function handleV12Routes(
     }
 
     if (pathname === '/api/ota/check' && req.method === 'GET') {
-      const release = await checkGitHubOtaRelease('12.0.0');
+      const release = await checkGitHubOtaRelease('12.1.0');
       sendJson(req, res, 200, { ok: true, release });
       return true;
     }
 
     if (pathname === '/api/ota/download' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const release = body.release ?? (await checkGitHubOtaRelease('12.0.0'));
+      const release = body.release ?? (await checkGitHubOtaRelease('12.1.0'));
       const downloaded = await downloadAndVerifyOtaDmg(release, path.join(ctx.dataDir, 'ota-updates'));
       sendJson(req, res, 200, { ok: true, ...downloaded });
       return true;

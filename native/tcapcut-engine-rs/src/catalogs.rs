@@ -33,6 +33,23 @@ struct McpManifestFile {
     prompts: Vec<Value>,
 }
 
+fn fold_search(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'đ' => 'd',
+            c if "àáạảãâầấậẩẫăằắặẳẵ".contains(c) => 'a',
+            c if "èéẹẻẽêềếệểễ".contains(c) => 'e',
+            c if "ìíịỉĩ".contains(c) => 'i',
+            c if "òóọỏõôồốộổỗơờớợởỡ".contains(c) => 'o',
+            c if "ùúụủũưừứựửữ".contains(c) => 'u',
+            c if "ỳýỵỷỹ".contains(c) => 'y',
+            _ => c,
+        })
+        .collect()
+}
+
 impl CatalogRegistry {
     pub fn load(presets_assets_dir: &Path) -> Self {
         let cat_dir = presets_assets_dir.join("catalogs");
@@ -87,7 +104,7 @@ impl CatalogRegistry {
     ) -> Value {
         let items = self.catalogs.get(catalog).map(Vec::as_slice).unwrap_or(&[]);
         let q_lower = query
-            .map(|s| s.trim().to_ascii_lowercase())
+            .map(|s| fold_search(s.trim()))
             .filter(|s| !s.is_empty());
         let cat_lower = category
             .map(|s| s.trim().to_ascii_lowercase())
@@ -121,9 +138,9 @@ impl CatalogRegistry {
                             .and_then(Value::as_str)
                             .unwrap_or(""),
                         item.get("desc").and_then(Value::as_str).unwrap_or(""),
-                    )
-                    .to_ascii_lowercase();
-                    if !hay.contains(q.as_str()) {
+                    );
+                    let hay = fold_search(&hay);
+                    if !q.split_whitespace().all(|word| hay.contains(word)) {
                         return false;
                     }
                 }
@@ -140,7 +157,7 @@ impl CatalogRegistry {
             .cloned()
             .collect();
         let returned_count = page.len();
-        let has_more = offset + returned_count < total_count;
+        let has_more = offset.saturating_add(returned_count) < total_count;
 
         json!({
             "catalog": catalog,
@@ -210,4 +227,21 @@ fn fallback_resources() -> Vec<Value> {
         json!({ "uri": "tcapcut://capabilities", "name": "Capabilities", "mimeType": "application/json" }),
         json!({ "uri": "tcapcut://brand-kits", "name": "Brand Kits", "mimeType": "application/json" }),
     ]
+}
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+    #[test]
+    fn search_vietnamese_shots_without_accents() {
+        let mut registry = CatalogRegistry::default();
+        registry.catalogs.insert(
+            "templates".into(),
+            vec![json!({"name":"Đổi góc phòng","desc":"Để nắng vào nhà"})],
+        );
+        let found = registry.search("templates", Some("PHONG doi"), None, 10, 0);
+        assert_eq!(found["total_count"], 1);
+        let empty = registry.search("templates", None, None, 10, usize::MAX);
+        assert_eq!(empty["returned_count"], 0);
+    }
 }

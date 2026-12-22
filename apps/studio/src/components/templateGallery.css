@@ -1,0 +1,18 @@
+.story-gallery {display:grid;gap:20px 14px;grid-template-columns:repeat(auto-fill,minmax(192px,1fr));align-content:start}
+.story-tools,.story-actions {display:flex;align-items:center;gap:7px}
+.story-tools {padding:10px 20px;font-size:12px;flex-wrap:wrap}
+.story-tools strong {margin-right:auto}
+.story-tools .glass-select {width:auto}
+.story-tools .glass-btn,.story-tools .glass-select,.story-actions .glass-btn {font-size:11.5px;padding:5px 10px}
+.story-card {min-width:0}
+.story-cover {position:relative;overflow:hidden;border-radius:13px;cursor:pointer;background:#10151e}
+.story-star,.story-meta {position:absolute;top:8px;background:rgba(8,12,20,.78);backdrop-filter:blur(10px);color:white;display:flex;align-items:center;justify-content:center;border:0}
+.story-meta {left:8px;font-size:11px;font-variant-numeric:tabular-nums;padding:4px 7px;border-radius:6px;pointer-events:none}
+.story-star {right:8px;width:26px;height:26px;border-radius:50%;cursor:pointer}
+.story-star[aria-pressed=true] {color:#ffce50}
+.story-name,.story-caption {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;width:100%}
+.story-name {border:0;background:none;color:var(--text);font-size:13px;font-weight:650;cursor:pointer;padding:8px 0 3px}
+.story-name svg {margin-right:5px;vertical-align:-1px}
+.story-caption {font-size:11.5px;color:var(--muted);margin-bottom:8px}
+.story-actions .glass-btn {flex:1;justify-content:center;white-space:nowrap}
+.story-gallery button:focus-visible {outline:2px solid var(--accent);outline-offset:2px}

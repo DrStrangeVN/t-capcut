@@ -238,11 +238,18 @@ export const App: React.FC = () => {
   // Pro NLE & CapCut Keyboard Shortcuts (Space, J/K/L Shuttle, Arrow Frame Step, I/O, [/], Cmd+B, Cmd+K, Cmd+Z)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const st = useEditorStore.getState();
+      if (st.templateModalPreset || st.templateHubOpen) {
+        if (e.key === 'Escape' && !st.busyTask) {
+          if (st.templateModalPreset) st.setTemplateModalPreset(null);
+          else st.setTemplateHubOpen(false);
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
         return;
       }
-      const st = useEditorStore.getState();
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
 
@@ -406,7 +413,7 @@ export const App: React.FC = () => {
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
             <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '-0.02em' }}>T-CapCut</span>
-            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v12</span>
+            <span className="v7-badge mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>v12.1</span>
           </div>
 
           <div style={{ width: 1, height: 18, background: 'var(--line2)', margin: '0 2px', flexShrink: 0 }} />
@@ -456,7 +463,7 @@ export const App: React.FC = () => {
             className={`glass-btn ${quickCreateOpen ? 'glass-btn-active' : ''}`}
             style={{ padding: '5px 8px', fontSize: 11.5 }}
             onClick={() => setQuickCreateOpen(true, 'templates')}
-            title="Quick Create Studio: 48 Mẫu Flagship Chuẩn CapCut + AI Kịch Bản → Video (Cmd+Shift+N)"
+            title="Quick Create Studio: 76 mẫu Chuẩn CapCut + AI Kịch Bản → Video (Cmd+Shift+N)"
           >
             <Zap size={12} style={{ color: 'var(--accent)' }} /> Làm Nhanh
           </button>

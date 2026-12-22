@@ -2,7 +2,11 @@
   <img src="assets/logo.png" width="128" height="128" alt="T-CapCut Obsidian Liquid Glass Logo" />
 </p>
 
-# T-CapCut v4.0 — Obsidian Liquid Glass Video Editor + Universal Template & AI Studio
+# T-CapCut 12.1.0 — Video Editor & Template Studio
+
+[Hướng dẫn 12.1.0 và kết quả kiểm tra](docs/UPGRADE-12.1.0.md) · 76 mẫu video · 356 kiểu chữ · 1.612 preset · 93 công cụ MCP
+
+## Tài liệu lịch sử phiên bản 4.0
 
 **T-CapCut** là trình dựng phim phi tuyến (NLE) local-first dành cho macOS Apple Silicon (và Web), được phát triển từ kết quả phân tích kiến trúc `CapCut.app` kết hợp chuẩn **macOS Tahoe 2-Layer Liquid Glass HIG** (`NSGlassEffectView` cho thanh nổi/toolbar + Obsidian Matte tương phản cao cho Content/Colorist).
 

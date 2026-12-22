@@ -46,9 +46,12 @@ export function corsHeadersFor(req: http.IncomingMessage): Record<string, string
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function readJsonBody<T = Record<string, any>>(req: http.IncomingMessage): Promise<T> {
+export async function readJsonBody<T = Record<string, any>>(req: http.IncomingMessage, maxBytes=Infinity): Promise<T> {
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
+    size += Buffer.byteLength(chunk);
+    if (size > maxBytes) throw new RangeError('JSON payload too large');
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   const text = Buffer.concat(chunks).toString('utf8');

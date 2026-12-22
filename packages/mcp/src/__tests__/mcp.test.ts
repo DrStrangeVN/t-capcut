@@ -18,7 +18,7 @@ describe('@t-capcut/mcp', () => {
         serverInfo: { name: string; version: string };
       };
       assert.equal(init.serverInfo.name, 'tcapcut-mcp-server');
-      assert.equal(init.serverInfo.version, '12.0.0');
+      assert.equal(init.serverInfo.version, '12.1.0');
 
       const listed = (await handler.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as {
         tools: typeof MCP_TOOLS;

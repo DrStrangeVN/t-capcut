@@ -54,7 +54,7 @@ test('all creative catalog counts, unique IDs, and cross-references match v8.0.0
   assert.equal(TRANSITIONS_CATALOG.length, 50);
   assert.equal(LUTS_CATALOG.length, 36 + CAPCUT_CLONED_LUTS.length);
   assert.ok(CAPCUT_CLONED_LUTS.length >= 400, `Expected >=400 cloned CapCut LUTs, got ${CAPCUT_CLONED_LUTS.length}`);
-  assert.equal(TEXT_CATALOG.length, 65 + CAPCUT_CLONED_WORDARTS.length + CAPCUT_CLONED_KARAOKES.length);
+  assert.equal(TEXT_CATALOG.length, 65 + 22 + CAPCUT_CLONED_WORDARTS.length + CAPCUT_CLONED_KARAOKES.length);
   assert.ok(CAPCUT_CLONED_WORDARTS.length >= 100);
   assert.ok(CAPCUT_CLONED_KARAOKES.length >= 80);
   assert.equal(TEXT_TEMPLATES_CATALOG.length, 30 + CAPCUT_CLONED_TEXT_TEMPLATES.length);
@@ -64,7 +64,7 @@ test('all creative catalog counts, unique IDs, and cross-references match v8.0.0
   assert.equal(AUDIO_MUSIC_CATALOG.length, 45);
   assert.equal(AUDIO_SFX_CATALOG.length, 100);
   assert.equal(STOCK_MEDIA_CATALOG.length, 32);
-  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 48);
+  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 76);
   assert.equal(CAPCUT_CLONED_TEMPLATES.length, 38);
   assert.equal(SUB_TEMPLATES_CATALOG.length, 32);
   assert.ok(CLIP_ANIM_IN_CATALOG.length + CLIP_ANIM_OUT_CATALOG.length + CLIP_ANIM_COMBO_CATALOG.length >= 48);
@@ -311,4 +311,29 @@ test('all embedded offline .cube LUTs, CapCut fonts/stickers, .m4a Audio, and St
   const genScript = path.resolve(__dirname, '../../scripts/generate-assets.mjs');
   const { stdout } = await execFileAsync(process.execPath, [genScript, '--check']);
   assert.match(stdout, /Verified v8\.0\.0 CapCut Vault parity/);
+});
+
+test('new storyboards have distinct, playable shot lists and local sources', async () => {
+  const stories = VIDEO_TEMPLATES_CATALOG.filter(t => t.id.startsWith('tpl_story_'));
+  assert.equal(stories.length, 24);
+  assert.equal(new Set(VIDEO_TEMPLATES_CATALOG.map(t=>t.id)).size,76);
+  for(const t of stories) {
+    const sceneIds = t.sceneIds;
+    assert.ok(sceneIds);
+    assert.equal(sceneIds.length,t.slots.length);
+    const end = t.slots.reduce((sum,s)=>sum+s.durationUs,0);
+    assert.ok(t.texts.every(x=>x.startUs+x.durationUs<=end));
+    for(const id of sceneIds) await fs.access(new URL('../../assets/template-scenes/'+id+'.webp',import.meta.url));
+  }
+});
+
+test('music and effects stop with the last frame, including short clips at 1.25x',()=>{
+  const t=VIDEO_TEMPLATES_CATALOG.find(x=>x.id==='tpl_story_onair')!;
+  const image:MediaAsset={id:'still',name:'a.jpg',kind:'image',sourcePath:'a.jpg',durationUs:10_000_000,
+    width:1920,height:1080,fps:24,hasAudio:false,fileSizeBytes:50,createdAt:0,proxyStatus:'ready'};
+  const music:MediaAsset={...image,kind:'audio',id:'music',hasAudio:true};
+  const p=applyVideoTemplateToProject(createEmptyProject('p','Intro'),t,[image,image],music,{
+    pacingScale:1.25,sfxAssetsById:{[t.sfxEvents![0]!.sfxId]:{...music,id:'effect'}},
+  });
+  assert.equal(Math.max(...Object.values(p.clips).map(c=>c.timelineStartUs+c.durationUs)),3_000_000);
 });

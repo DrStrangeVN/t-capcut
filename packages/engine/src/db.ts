@@ -16,7 +16,7 @@ import {
   type Project,
   type RecapSnapshotRecord,
 } from '@t-capcut/schema';
-import { DEFAULT_BRAND_KITS } from '@t-capcut/presets';
+import { DEFAULT_BRAND_KITS, type VideoTemplatePreset } from '@t-capcut/presets';
 
 export interface StoredCommandRow {
   id: string;
@@ -86,6 +86,12 @@ export class ProjectDatabase {
         file_path TEXT NOT NULL,
         bytes INTEGER NOT NULL,
         last_accessed INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS template_recipes (
+        id TEXT PRIMARY KEY,
+        json_data TEXT NOT NULL,
+        created_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS custom_templates (
@@ -438,6 +444,21 @@ export class ProjectDatabase {
     copy.createdAt = now;
     copy.updatedAt = now;
     return this.saveImportedProject(copy);
+  }
+
+  listRecipes():VideoTemplatePreset[] {
+    const rows = this.db.prepare('SELECT json_data FROM template_recipes ORDER BY created_at DESC, rowid DESC').all();
+    return rows.map(row=>JSON.parse(String(row.json_data)) as VideoTemplatePreset);
+  }
+
+  saveRecipe(t:VideoTemplatePreset):boolean {
+    const result=this.db.prepare(`INSERT OR IGNORE INTO template_recipes (id,json_data,created_at)
+      SELECT ?,?,? WHERE (SELECT COUNT(*) FROM template_recipes)<250`).run(t.id,JSON.stringify(t),Date.now());
+    return Boolean(result.changes) || Boolean(this.db.prepare('SELECT 1 FROM template_recipes WHERE id=?').get(t.id));
+  }
+
+  deleteRecipe(id:string):boolean {
+    return Boolean(this.db.prepare('DELETE FROM template_recipes WHERE id=?').run(id).changes);
   }
 
   listCustomTemplates(): CustomTemplateRecord[] {

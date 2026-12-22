@@ -26,12 +26,13 @@ export const ProjectHomeModal: React.FC = () => {
   const deleteProjectById = useEditorStore((s) => s.deleteProjectById);
   const setQuickCreateOpen = useEditorStore((s) => s.setQuickCreateOpen);
   const setMcpModalOpen = useEditorStore((s) => s.setMcpModalOpen);
+  const setTemplateHubOpen = useEditorStore(s=>s.setTemplateHubOpen);
   const setTemplateModalPreset = useEditorStore((s) => s.setTemplateModalPreset);
   const runQuickCreateTemplate = useEditorStore((s) => s.runQuickCreateTemplate);
 
   if (!open) return null;
 
-  const featured = VIDEO_TEMPLATES_CATALOG.filter((t) => t.id.startsWith('tpl_v7_')).slice(0, 6);
+  const featured = VIDEO_TEMPLATES_CATALOG.slice(0, 6);
 
   return (
     <div className="v7-modal-backdrop" onClick={() => setOpen(false)}>
@@ -50,7 +51,7 @@ export const ProjectHomeModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Home size={16} style={{ color: 'var(--accent)' }} />
             <div>
-              <div style={{ fontSize: 15, fontWeight: 700 }}>Không Gian Dự Án T-CapCut v12.0</div>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>Không Gian Dự Án T-CapCut v12.1</div>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                 Khởi tạo nhanh từ mẫu, AI kịch bản hoặc quản lý toàn bộ dự án SQLite cục bộ
               </div>
@@ -193,7 +194,7 @@ export const ProjectHomeModal: React.FC = () => {
                 style={{ fontSize: 11.5 }}
                 onClick={() => {
                   setOpen(false);
-                  setQuickCreateOpen(true, 'templates');
+                  setTemplateHubOpen(true);
                 }}
               >
                 Xem tất cả {VIDEO_TEMPLATES_CATALOG.length} mẫu →
