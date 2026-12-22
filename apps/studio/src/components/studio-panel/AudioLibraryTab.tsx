@@ -98,9 +98,19 @@ export const AudioLibraryTab: React.FC<AudioLibraryTabProps> = ({
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
   const setErrorMessage = useEditorStore((s) => s.setErrorMessage);
 
+  const stopPreviewAudio = (audio: HTMLAudioElement | null) => {
+    if (!audio) return;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  };
+
   useEffect(() => {
     return () => {
-      previewAudioRef.current?.pause();
+      stopPreviewAudio(previewAudioRef.current);
+      previewAudioRef.current = null;
     };
   }, []);
 
@@ -118,20 +128,37 @@ export const AudioLibraryTab: React.FC<AudioLibraryTabProps> = ({
   const toggleAudioPreview = (id: string, urlOrFilename: string, isRawUrl = false) => {
     const existing = previewAudioRef.current;
     if (playingAudioId === id && existing) {
-      existing.pause();
+      stopPreviewAudio(existing);
+      previewAudioRef.current = null;
       setPlayingAudioId(null);
       return;
     }
-    if (existing) existing.pause();
-    const audio = new Audio(isRawUrl ? urlOrFilename : presetAudioStreamUrl(urlOrFilename));
-    audio.onended = () => setPlayingAudioId(null);
+    if (existing) {
+      stopPreviewAudio(existing);
+      previewAudioRef.current = null;
+    }
+    const streamUrl = isRawUrl ? urlOrFilename : presetAudioStreamUrl(urlOrFilename);
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = streamUrl;
+    audio.onended = () => {
+      if (previewAudioRef.current === audio) setPlayingAudioId(null);
+    };
     audio.onerror = () => {
+      if (previewAudioRef.current !== audio) return;
+      const code = audio.error?.code;
       setPlayingAudioId(null);
-      setErrorMessage(`Không phát được âm thanh: ${urlOrFilename}`);
+      setErrorMessage(`Không phát được âm thanh: ${urlOrFilename}${code ? ` (mã ${code})` : ''}`);
     };
     previewAudioRef.current = audio;
     setPlayingAudioId(id);
-    void audio.play().catch(() => setPlayingAudioId(null));
+    void audio.play().catch((err) => {
+      if (previewAudioRef.current !== audio) return;
+      setPlayingAudioId(null);
+      if (err instanceof Error && err.name !== 'AbortError') {
+        setErrorMessage(`Không phát được âm thanh: ${urlOrFilename} (${err.message})`);
+      }
+    });
   };
 
   const filteredMusic = useMemo(

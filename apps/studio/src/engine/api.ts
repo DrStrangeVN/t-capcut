@@ -71,6 +71,12 @@ export function presetAudioStreamUrl(filename: string): string {
   return `${API_BASE}/api/presets/audio/${encodeURIComponent(filename)}${tokParam}`;
 }
 
+export function presetStockStreamUrl(filename: string): string {
+  const token = getSessionToken();
+  const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${API_BASE}/api/presets/stock/${encodeURIComponent(filename)}${tokParam}`;
+}
+
 export function presetFontUrl(filename: string): string {
   const token = getSessionToken();
   const tokParam = token ? `?token=${encodeURIComponent(token)}` : '';

@@ -1126,6 +1126,12 @@ export class TCapCutEngineServer {
     if (await handleV12Routes(routeCtx, req, res, reqUrl, pathname)) return;
     if (await handleExportInteropRoutes(routeCtx, req, res, reqUrl, pathname)) return;
 
+    // 5b. Unmatched API routes must NEVER fall through to index.html (breaks HEAD/Range probes in WKWebView)
+    if (pathname.startsWith('/api/')) {
+      sendJson(req, res, 404, { error: `Unknown API route: ${req.method} ${pathname}` });
+      return;
+    }
+
     // 6. Serve built Studio frontend with injected session token
     if (this.paths.studioDistDir && fs.existsSync(this.paths.studioDistDir)) {
       let decodedPathname = pathname;
@@ -1159,11 +1165,20 @@ export class TCapCutEngineServer {
         serveMediaWithRange(req, res, target);
         return;
       }
+      const stat = fs.statSync(target);
       const cacheHeader =
         ext === '.webp' || ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.svg'
           ? { 'Cache-Control': 'public, max-age=3600' }
           : {};
-      res.writeHead(200, { 'Content-Type': MIME_MAP[ext] ?? 'application/octet-stream', ...cacheHeader });
+      res.writeHead(200, {
+        'Content-Type': MIME_MAP[ext] ?? 'application/octet-stream',
+        'Content-Length': stat.size,
+        ...cacheHeader,
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
       fs.createReadStream(target).pipe(res);
       return;
     }

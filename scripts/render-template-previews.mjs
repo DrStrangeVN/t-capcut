@@ -47,12 +47,12 @@ const TEMPLATE_SCENE_OVERRIDES = {
   tpl_v6_car_drift_edit: ['scene_sports_car', 'scene_neon_street', 'scene_concert_stage'],
 
   tpl_v7_tiktok_shop_live: ['scene_sneaker_drop', 'scene_skincare_bottle', 'scene_luxury_watch', 'scene_fashion_portrait'],
-  tpl_shop_unboxing_4k: ['scene_tech_laptop', 'scene_luxury_watch', 'scene_sneaker_drop'],
+  tpl_shop_unboxing_4k: ['scene_sneaker_drop', 'scene_tech_laptop', 'scene_luxury_watch'],
   tpl_shop_cosmetic_glow: ['scene_skincare_bottle', 'scene_fashion_portrait'],
   tpl_shop_fashion_hauls: ['scene_fashion_portrait', 'scene_sneaker_drop', 'scene_saigon_vlog'],
 
   tpl_split_top_bottom: ['scene_creator_host', 'scene_concert_stage'],
-  tpl_split_vs_battle: ['scene_sports_car', 'scene_gaming_esports'],
+  tpl_split_vs_battle: ['scene_gaming_esports', 'scene_cinema_stage'],
   tpl_split_three_strip: ['scene_fashion_portrait', 'scene_saigon_vlog', 'scene_brunch_table'],
   tpl_v6_before_after_slider: ['scene_interior_before', 'scene_interior_after'],
 
@@ -71,13 +71,13 @@ const TEMPLATE_SCENE_OVERRIDES = {
   tpl_talking_news_breaking: ['scene_creator_host'],
   tpl_v7_top5_countdown: ['scene_tech_laptop', 'scene_luxury_watch', 'scene_sports_car', 'scene_ocean_coast', 'scene_concert_stage'],
 
-  tpl_v7_ai_saas_launch: ['scene_tech_laptop', 'scene_cinema_stage', 'scene_creator_host', 'scene_neon_street'],
+  tpl_v7_ai_saas_launch: ['scene_tech_laptop', 'scene_cinema_stage', 'scene_podcast_duo', 'scene_gaming_esports'],
   tpl_v7_realestate_luxury: ['scene_interior_after', 'scene_interior_before', 'scene_ocean_coast', 'scene_luxury_watch'],
   tpl_flash_sale_1_1: ['scene_sneaker_drop', 'scene_luxury_watch', 'scene_skincare_bottle'],
 
-  tpl_travel_cinema: ['scene_mountain_sunrise', 'scene_ocean_coast', 'scene_friends_sunset', 'scene_saigon_vlog'],
+  tpl_travel_cinema: ['scene_mountain_sunrise', 'scene_ocean_coast', 'scene_cinema_stage', 'scene_saigon_vlog'],
   tpl_v6_film_roll_35mm: ['scene_saigon_vlog', 'scene_rainy_window', 'scene_friends_sunset'],
-  tpl_v6_island_drone_4k: ['scene_ocean_coast', 'scene_mountain_sunrise', 'scene_friends_sunset'],
+  tpl_v6_island_drone_4k: ['scene_ocean_coast', 'scene_mountain_sunrise', 'scene_cinema_stage'],
 
   tpl_quote_midnight_lofi: ['scene_rainy_window', 'scene_desk_journal'],
   tpl_v6_lyric_mv_karaoke: ['scene_concert_stage', 'scene_rainy_window'],
@@ -119,29 +119,29 @@ async function buildMotionSourceClips(tmpSourcesDir) {
       const isLand = LANDSCAPE_SCENES.has(sid);
       const outW = isLand ? 800 : 480;
       const outH = isLand ? 450 : 854;
-      const upW = Math.round(outW * 1.16);
-      const upH = Math.round(outH * 1.16);
+      const upW = Math.round(outW * 1.36);
+      const upH = Math.round(outH * 1.36);
       const mode = idx % 4;
-      // Smooth continuous camera pan/dolly using crop over slightly upscaled photo (super fast & crisp)
+      // Kinetic continuous camera pan & dolly-in/out over 2.4s–3.5s cycle with portrait-safe vertical framing (20% top bias)
       const dur = 8;
       let cropExpr;
       if (mode === 0) {
-        // Gentle pan left -> right
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*t/${dur}':y='(ih-oh)/2'`;
+        // Brisk smooth pan left -> right -> left (clearly visible motion across even 0.6s cuts)
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*abs(mod(t/2.4,2)-1)':y='(ih-oh)*0.20'`;
       } else if (mode === 1) {
-        // Gentle pan right -> left
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*(1-t/${dur})':y='(ih-oh)/2'`;
+        // Brisk smooth pan right -> left -> right
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*(1-abs(mod(t/2.4,2)-1))':y='(ih-oh)*0.20'`;
       } else if (mode === 2) {
-        // Gentle tilt up -> down
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)/2':y='(ih-oh)*t/${dur}'`;
+        // Dynamic dolly-in zoompan with upper-portrait focal point (never slices heads)
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1+0.28*min(on/72,1)':x='iw/2-(iw/zoom/2)':y='ih*0.32-(ih/zoom*0.32)':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
       } else {
-        // Smooth subtle zoompan dolly-in
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1+0.12*on/${dur * 24}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
+        // Dynamic dolly-out wide reveal zoompan
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1.28-0.28*min(on/72,1)':x='iw/2-(iw/zoom/2)':y='ih*0.32-(ih/zoom*0.32)':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
       }
 
       if (!fs.existsSync(outPath)) {
         const inputArgs =
-          mode === 3
+          mode === 2 || mode === 3
             ? ['-y', '-i', srcPath, '-vf', cropExpr, '-t', String(dur)]
             : ['-y', '-loop', '1', '-t', String(dur), '-framerate', '24', '-i', srcPath, '-vf', cropExpr];
         await execFileAsync('ffmpeg', [
@@ -202,7 +202,7 @@ async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-preview-render-'));
   const tmpDataDir = path.join(tmpRoot, 'data');
-  const tmpSourcesDir = path.join(os.tmpdir(), 'tcapcut-preview-sources-v1');
+  const tmpSourcesDir = path.join(os.tmpdir(), 'tcapcut-preview-sources-v3');
 
   console.log(`[render-previews] Building 22 smooth cinematic motion clips in ${tmpSourcesDir}...`);
   const motionClips = await buildMotionSourceClips(tmpSourcesDir);
@@ -355,8 +355,8 @@ async function main() {
           );
           const heroText = tpl.texts[0];
           const idealSec = heroText
-            ? Math.min(totalSec - 0.35, Math.max(0.55, (heroText.startUs + Math.min(heroText.durationUs * 0.45, 900_000)) / US_PER_SEC))
-            : Math.min(totalSec - 0.35, totalSec * 0.35);
+            ? Math.min(totalSec - 0.35, Math.max(1.05, (heroText.startUs + Math.min(heroText.durationUs * 0.5, 950_000)) / US_PER_SEC))
+            : Math.min(totalSec - 0.35, Math.max(1.05, totalSec * 0.38));
           await extractWebpPoster(finalMp4, finalWebp, idealSec);
 
           const mp4Kb = Math.round(fs.statSync(finalMp4).size / 1024);

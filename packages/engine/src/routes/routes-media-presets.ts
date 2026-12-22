@@ -67,7 +67,7 @@ export async function handleMediaPresetsRoutes(
 
   // Asset-ID scoped secure media streaming
   const assetStreamMatch = pathname.match(/^\/api\/media\/asset\/([^/]+)$/);
-  if (assetStreamMatch && req.method === 'GET') {
+  if (assetStreamMatch && (req.method === 'GET' || req.method === 'HEAD')) {
     const assetId = decodeURIComponent(assetStreamMatch[1]!);
     const variant = reqUrl.searchParams.get('variant') || 'source';
     const target = ctx.resolveAssetVariantPath(assetId, variant);
@@ -79,7 +79,7 @@ export async function handleMediaPresetsRoutes(
     return true;
   }
 
-  if (pathname === '/api/media/stream' && req.method === 'GET') {
+  if (pathname === '/api/media/stream' && (req.method === 'GET' || req.method === 'HEAD')) {
     const filePath = reqUrl.searchParams.get('path');
     if (!filePath) {
       sendJson(req, res, 400, { error: 'Missing path parameter' });
@@ -462,7 +462,7 @@ export async function handleMediaPresetsRoutes(
     return true;
   }
   const presetAudioMatch = pathname.match(/^\/api\/presets\/audio\/([^/]+)$/);
-  if (presetAudioMatch && req.method === 'GET') {
+  if (presetAudioMatch && (req.method === 'GET' || req.method === 'HEAD')) {
     const rawName = path.basename(decodeURIComponent(presetAudioMatch[1]!)).replace(/[^a-zA-Z0-9._-]/g, '');
     const cleanId = rawName.replace(/\.m4a$/i, '');
     const preset = AUDIO_BY_ID[cleanId];
@@ -513,7 +513,7 @@ export async function handleMediaPresetsRoutes(
     return true;
   }
   const presetStockMatch = pathname.match(/^\/api\/presets\/stock\/([^/]+)$/);
-  if (presetStockMatch && req.method === 'GET') {
+  if (presetStockMatch && (req.method === 'GET' || req.method === 'HEAD')) {
     const rawName = path.basename(decodeURIComponent(presetStockMatch[1]!)).replace(/[^a-zA-Z0-9._-]/g, '');
     const cleanId = rawName.replace(/\.mp4$/i, '');
     const preset = STOCK_BY_ID[cleanId];

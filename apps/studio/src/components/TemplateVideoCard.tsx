@@ -8,13 +8,27 @@ export interface TemplateVideoCardProps {
   height?: number;
   hovered?: boolean;
   autoPlay?: boolean;
+  autoPlayOnVisible?: boolean;
   showPlayHint?: boolean;
+}
+
+// Lightweight global concurrency cap so up to 4 visible CapCut feed cards animate simultaneously without GPU spikes
+const MAX_VISIBLE_AUTOPLAY = 4;
+let nextCardUid = 1;
+const visibleQueue = new Map<number, (granted: boolean) => void>();
+
+function reconcileVisibleAutoplay() {
+  let slot = 0;
+  for (const [, setGranted] of visibleQueue) {
+    setGranted(slot < MAX_VISIBLE_AUTOPLAY);
+    slot++;
+  }
 }
 
 /**
  * CapCut-style real media template card:
  * - Renders the real pre-rendered WYSIWYG .webp poster at rest (0ms GPU paint, 0 canvas overhead).
- * - Crossfades smoothly into the real H.264 .mp4 preview video on hover or when autoPlay is enabled.
+ * - Crossfades smoothly into the real H.264 .mp4 preview video on hover, autoPlay, or while visible in viewport (capped to 4 concurrent).
  * - Falls back gracefully to TemplateLivePreview for custom/imported URL templates without pre-rendered MP4s.
  */
 export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
@@ -22,21 +36,62 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
   height = 180,
   hovered,
   autoPlay = false,
+  autoPlayOnVisible = false,
   showPlayHint = true,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cardUidRef = useRef<number>(0);
+  if (cardUidRef.current === 0) cardUidRef.current = nextCardUid++;
   const [localHover, setLocalHover] = useState(false);
+  const [visibleSlotGranted, setVisibleSlotGranted] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [mediaFailed, setMediaFailed] = useState(false);
 
   const posterUrl = template.previewPosterUrl;
   const videoUrl = template.previewVideoUrl;
-  const activePlay = autoPlay || (hovered ?? localHover);
+  const isHovered = hovered ?? localHover;
+  const activePlay = autoPlay || isHovered || (autoPlayOnVisible && visibleSlotGranted);
 
   useEffect(() => {
     setMediaFailed(false);
     setVideoReady(false);
   }, [template.id, posterUrl, videoUrl]);
+
+  useEffect(() => {
+    const uid = cardUidRef.current;
+    if (!autoPlayOnVisible || !posterUrl || !videoUrl || mediaFailed || typeof IntersectionObserver === 'undefined') {
+      visibleQueue.delete(uid);
+      reconcileVisibleAutoplay();
+      setVisibleSlotGranted(false);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
+          if (!visibleQueue.has(uid)) {
+            visibleQueue.set(uid, setVisibleSlotGranted);
+            reconcileVisibleAutoplay();
+          }
+        } else if (visibleQueue.has(uid)) {
+          visibleQueue.delete(uid);
+          setVisibleSlotGranted(false);
+          reconcileVisibleAutoplay();
+        }
+      },
+      { threshold: [0, 0.4, 0.75] }
+    );
+    obs.observe(el);
+    return () => {
+      obs.disconnect();
+      visibleQueue.delete(uid);
+      reconcileVisibleAutoplay();
+    };
+  }, [autoPlayOnVisible, posterUrl, videoUrl, mediaFailed]);
 
   useEffect(() => {
     const vid = videoRef.current;
@@ -67,6 +122,7 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
 
   return (
     <div
+      ref={containerRef}
       onMouseEnter={() => setLocalHover(true)}
       onMouseLeave={() => setLocalHover(false)}
       style={{
@@ -92,6 +148,7 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
           width: '100%',
           height: '100%',
           objectFit: 'cover',
+          objectPosition: 'center 22%',
           display: 'block',
           transform: activePlay ? 'scale(1.03)' : 'scale(1)',
           transition: 'transform 0.35s ease',
@@ -117,6 +174,7 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
+            objectPosition: 'center 22%',
             display: 'block',
             opacity: videoReady ? 1 : 0,
             transition: 'opacity 0.18s ease',

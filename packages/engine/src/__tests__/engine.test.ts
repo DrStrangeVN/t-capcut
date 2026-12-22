@@ -358,6 +358,37 @@ describe('@t-capcut/engine', () => {
       assert.equal(addedMus.kind, 'audio');
       assert.ok((addedMus.beatsUs?.length ?? 0) > 15);
 
+      // Verify HEAD + 206 Byte-Range streaming for preset audio & stock (required by macOS WKWebView CoreMedia)
+      const queryTok = encodeURIComponent(authHeaders['X-TCapCut-Token'] ?? '');
+      const headAudioRes = await fetch(`${url}/api/presets/audio/mus_lofi_midnight.m4a?token=${queryTok}`, {
+        method: 'HEAD',
+      });
+      assert.equal(headAudioRes.status, 200);
+      assert.equal(headAudioRes.headers.get('content-type'), 'audio/mp4');
+      assert.equal(headAudioRes.headers.get('accept-ranges'), 'bytes');
+      assert.ok(Number(headAudioRes.headers.get('content-length')) > 10_000);
+      assert.equal((await headAudioRes.arrayBuffer()).byteLength, 0);
+
+      const rangeAudioRes = await fetch(`${url}/api/presets/audio/mus_lofi_midnight.m4a?token=${queryTok}`, {
+        headers: { Range: 'bytes=0-1023' },
+      });
+      assert.equal(rangeAudioRes.status, 206);
+      assert.equal(rangeAudioRes.headers.get('content-type'), 'audio/mp4');
+      assert.equal((await rangeAudioRes.arrayBuffer()).byteLength, 1024);
+
+      const headStockRes = await fetch(`${url}/api/presets/stock/stock_intro_countdown.mp4?token=${queryTok}`, {
+        method: 'HEAD',
+      });
+      assert.equal(headStockRes.status, 200);
+      assert.equal(headStockRes.headers.get('content-type'), 'video/mp4');
+      assert.equal((await headStockRes.arrayBuffer()).byteLength, 0);
+
+      const unknownApiHeadRes = await fetch(`${url}/api/does-not-exist?token=${queryTok}`, {
+        method: 'HEAD',
+      });
+      assert.equal(unknownApiHeadRes.status, 404);
+      assert.ok((unknownApiHeadRes.headers.get('content-type') || '').includes('application/json'));
+
       pipeProj.clips.clip_chat = {
         id: 'clip_chat',
         trackId: pipeProj.tracks.find((t) => t.isMain)?.id ?? 'track_main',

@@ -19,7 +19,7 @@ import {
   parseScriptToScenes,
 } from '@t-capcut/presets/core';
 import { LUTS_CATALOG } from '@t-capcut/presets/luts';
-import { SUB_TEMPLATES_CATALOG, type AutoMontageStyle } from '@t-capcut/presets/sub-templates';
+import { SUB_TEMPLATES_CATALOG, TEXT_TEMPLATES_CATALOG, type AutoMontageStyle } from '@t-capcut/presets/sub-templates';
 import {
   TEMPLATE_CATEGORIES,
   VIDEO_TEMPLATES_CATALOG,
@@ -266,88 +266,83 @@ export const QuickCreateModal: React.FC = () => {
                         setProjName(tpl.name);
                       }}
                       style={{
-                        padding: 0,
-                        borderRadius: 14,
+                        position: 'relative',
+                        height: 244,
+                        borderRadius: 13,
                         overflow: 'hidden',
                         cursor: 'pointer',
-                        borderColor: isSel ? 'var(--accent)' : undefined,
-                        backgroundColor: isSel ? 'var(--accent-s)' : undefined,
-                        display: 'flex',
-                        flexDirection: 'column',
+                        background: '#090b10',
+                        border: isSel ? '2px solid var(--accent)' : '1px solid var(--line2)',
+                        boxShadow: isSel ? '0 0 0 2px rgba(10, 132, 255, 0.25)' : undefined,
                       }}
                     >
-                      <div style={{ position: 'relative', height: 176, minHeight: 176, flexShrink: 0, overflow: 'hidden', background: '#090b10' }}>
-                        <TemplateVideoCard
-                          template={tpl}
-                          height={176}
-                          showPlayHint
-                        />
-                        <div style={{ position: 'absolute', top: 7, left: 7, right: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
-                          <span
-                            className="mono"
-                            style={{
-                              fontSize: 9.5,
-                              fontWeight: 700,
-                              background: 'rgba(8,10,16,0.72)',
-                              backdropFilter: 'blur(6px)',
-                              border: '1px solid rgba(255,255,255,0.12)',
-                              color: '#fff',
-                              padding: '1.5px 6px',
-                              borderRadius: 5,
+                      <TemplateVideoCard
+                        template={tpl}
+                        height={244}
+                        autoPlayOnVisible
+                        showPlayHint={false}
+                      />
+                      <div style={{ position: 'absolute', top: 7, left: 7, right: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            background: 'rgba(8,10,16,0.72)',
+                            backdropFilter: 'blur(6px)',
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            color: '#fff',
+                            padding: '1.5px 6px',
+                            borderRadius: 5,
+                          }}
+                        >
+                          {tpl.aspectRatio} · {totalSec}s
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}>
+                          <button
+                            className="glass-btn"
+                            style={{ padding: '3px 5px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(8,10,16,0.62)' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavoritePreset(tpl.id);
                             }}
+                            title="Yêu thích"
                           >
-                            {tpl.aspectRatio} · {totalSec}s
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}>
-                            <button
-                              className="glass-btn"
-                              style={{ padding: '3px 5px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(8,10,16,0.62)' }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavoritePreset(tpl.id);
-                              }}
-                              title="Yêu thích"
-                            >
-                              <Heart size={11} fill={isFav ? 'var(--rose)' : 'none'} color={isFav ? 'var(--rose)' : '#e2e8f0'} />
-                            </button>
-                          </div>
+                            <Heart size={11} fill={isFav ? 'var(--rose)' : 'none'} color={isFav ? 'var(--rose)' : '#e2e8f0'} />
+                          </button>
                         </div>
                       </div>
-                      <div style={{ padding: '9px 10px 10px', display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          padding: '32px 9px 8px',
+                          background: 'linear-gradient(to top, rgba(4,6,12,0.95) 0%, rgba(4,6,12,0.58) 58%, transparent 100%)',
+                          pointerEvents: 'none',
+                        }}
+                      >
                         <div
                           style={{
                             fontSize: 12,
-                            fontWeight: 650,
-                            lineHeight: 1.3,
-                            color: 'var(--text)',
+                            fontWeight: 700,
+                            lineHeight: 1.25,
+                            color: '#fff',
                             display: '-webkit-box',
                             WebkitLineClamp: 2,
                             WebkitBoxOrient: 'vertical',
                             overflow: 'hidden',
+                            textShadow: '0 1px 4px rgba(0,0,0,0.85)',
                           }}
                           title={tpl.name}
                         >
                           {tpl.name}
                         </div>
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            color: 'var(--muted)',
-                            lineHeight: 1.35,
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                          }}
-                        >
-                          {tpl.desc}
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4, fontSize: 10, color: 'var(--dim)' }}>
+                        <div className="mono" style={{ display: 'flex', gap: 5, marginTop: 3, fontSize: 9.5, color: 'rgba(226,232,240,0.82)' }}>
                           <span>{tpl.slots.length} cảnh</span>
                           <span>·</span>
-                          <span>{tpl.texts.length} chữ</span>
-                          <span>·</span>
-                          <span className="mono">{tpl.bpm} BPM</span>
+                          <span>{tpl.bpm} BPM</span>
                         </div>
                       </div>
                     </div>
@@ -733,27 +728,114 @@ export const QuickCreateModal: React.FC = () => {
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                 Bấm 1 lần để chèn Intro, Outro, Thẻ tên diễn giả, Banner Flash Sale, Đếm ngược 3-2-1 kèm SFX ngay tại vị trí Playhead.
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                {SUB_TEMPLATES_CATALOG.map((sub) => (
-                  <div key={sub.id} className="v7-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span className="v7-badge">{sub.categoryLabel}</span>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--dim)' }}>{sub.durationSec}s</span>
-                    </div>
-                    <div style={{ fontSize: 12.5, fontWeight: 650 }}>{sub.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', flex: 1 }}>{sub.desc}</div>
-                    <button
-                      className="glass-btn"
-                      style={{ width: '100%', marginTop: 4 }}
-                      onClick={() => {
-                        void insertSubTemplate(sub.id);
-                        setOpen(false);
-                      }}
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 9 }}>
+                {SUB_TEMPLATES_CATALOG.map((sub) => {
+                  const ttpl = sub.textTemplateId
+                    ? TEXT_TEMPLATES_CATALOG.find((t) => t.id === sub.textTemplateId)
+                    : undefined;
+                  const previewTitle = sub.titleOverride ?? ttpl?.titleText ?? sub.name;
+                  const previewSub = sub.subtitleOverride ?? ttpl?.subtitleText ?? sub.desc;
+                  const titleColor = ttpl?.style?.color ?? '#FFFFFF';
+                  const titleBg = ttpl?.style?.backgroundColor;
+                  return (
+                    <div
+                      key={sub.id}
+                      className="v7-card"
+                      style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}
                     >
-                      + Chèn Tại Playhead
-                    </button>
-                  </div>
-                ))}
+                      {/* Live Graphic Preview Stage */}
+                      <div
+                        style={{
+                          position: 'relative',
+                          height: 70,
+                          borderRadius: 9,
+                          overflow: 'hidden',
+                          background: `radial-gradient(circle at 22% 20%, ${sub.accentColor}30, #090c14 75%)`,
+                          border: `1px solid ${sub.accentColor}44`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: '6px 8px',
+                          textAlign: 'center',
+                        }}
+                      >
+                        <span
+                          className="mono"
+                          style={{
+                            position: 'absolute',
+                            top: 4,
+                            left: 5,
+                            fontSize: 8.5,
+                            fontWeight: 700,
+                            padding: '1px 5px',
+                            borderRadius: 4,
+                            background: 'rgba(8,10,16,0.75)',
+                            color: sub.accentColor,
+                          }}
+                        >
+                          {sub.categoryLabel}
+                        </span>
+                        <span
+                          className="mono"
+                          style={{
+                            position: 'absolute',
+                            top: 4,
+                            right: 5,
+                            fontSize: 8.5,
+                            color: 'rgba(226,232,240,0.8)',
+                          }}
+                        >
+                          {sub.durationSec}s
+                        </span>
+                        <div
+                          style={{
+                            marginTop: 10,
+                            maxWidth: '100%',
+                            padding: titleBg ? '2px 7px' : '0 2px',
+                            borderRadius: 5,
+                            background: titleBg && titleBg !== 'transparent' ? titleBg : 'transparent',
+                            borderLeft: `2.5px solid ${sub.accentColor}`,
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            color: titleColor,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {previewTitle}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 8.5,
+                            color: 'rgba(203, 213, 225, 0.85)',
+                            marginTop: 2,
+                            maxWidth: '96%',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {previewSub}
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 11.5, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {sub.name}
+                      </div>
+                      <button
+                        className="glass-btn"
+                        style={{ width: '100%', fontSize: 11, padding: '4px 8px', justifyContent: 'center' }}
+                        onClick={() => {
+                          void insertSubTemplate(sub.id);
+                          setOpen(false);
+                        }}
+                      >
+                        + Chèn Tại Playhead
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Film,
   FolderOpen,
@@ -24,6 +26,7 @@ import {
 import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
 import { AUDIO_BY_ID } from '@t-capcut/presets/core';
 import { LUT_BY_ID } from '@t-capcut/presets/luts';
+import { VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets/templates';
 import { assetMediaUrl, engineApi } from '../engine/api';
 import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
 import { useEditorStore } from '../store/useEditorStore';
@@ -111,6 +114,35 @@ export const TemplateModal: React.FC = () => {
       });
     }
   }, [stage, template?.id, template?.previewVideoUrl]);
+
+  // Prev / Next CapCut feed switcher in Stage 1 Demo Theater
+  const catalogIdx = useMemo(
+    () => (template ? VIDEO_TEMPLATES_CATALOG.findIndex((t) => t.id === template.id) : -1),
+    [template?.id]
+  );
+  const goToCatalogOffset = (delta: number) => {
+    if (catalogIdx < 0 || VIDEO_TEMPLATES_CATALOG.length < 2) return;
+    const nextIdx = (catalogIdx + delta + VIDEO_TEMPLATES_CATALOG.length) % VIDEO_TEMPLATES_CATALOG.length;
+    setTemplateModalPreset(VIDEO_TEMPLATES_CATALOG[nextIdx]!);
+  };
+
+  useEffect(() => {
+    if (stage !== 'preview' || catalogIdx < 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const prevIdx = (catalogIdx - 1 + VIDEO_TEMPLATES_CATALOG.length) % VIDEO_TEMPLATES_CATALOG.length;
+        setTemplateModalPreset(VIDEO_TEMPLATES_CATALOG[prevIdx]!);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const nextIdx = (catalogIdx + 1) % VIDEO_TEMPLATES_CATALOG.length;
+        setTemplateModalPreset(VIDEO_TEMPLATES_CATALOG[nextIdx]!);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stage, catalogIdx, setTemplateModalPreset]);
 
   const projectVisualAssets: MediaAsset[] = useMemo(() => {
     if (!project) return [];
@@ -529,6 +561,54 @@ export const TemplateModal: React.FC = () => {
                 minHeight: 0,
               }}
             >
+              {catalogIdx >= 0 && (
+                <>
+                  <button
+                    className="glass-btn"
+                    title="Mẫu trước (←)"
+                    aria-label="Mẫu trước"
+                    onClick={() => goToCatalogOffset(-1)}
+                    style={{
+                      position: 'absolute',
+                      left: 12,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      width: 34,
+                      height: 34,
+                      padding: 0,
+                      borderRadius: '50%',
+                      justifyContent: 'center',
+                      background: 'rgba(15, 20, 32, 0.82)',
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      zIndex: 4,
+                    }}
+                  >
+                    <ChevronLeft size={17} />
+                  </button>
+                  <button
+                    className="glass-btn"
+                    title="Mẫu tiếp theo (→)"
+                    aria-label="Mẫu tiếp theo"
+                    onClick={() => goToCatalogOffset(1)}
+                    style={{
+                      position: 'absolute',
+                      right: 12,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      width: 34,
+                      height: 34,
+                      padding: 0,
+                      borderRadius: '50%',
+                      justifyContent: 'center',
+                      background: 'rgba(15, 20, 32, 0.82)',
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      zIndex: 4,
+                    }}
+                  >
+                    <ChevronRight size={17} />
+                  </button>
+                </>
+              )}
               <video
                 ref={demoVideoRef}
                 src={template.previewVideoUrl}

@@ -436,7 +436,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
           ))}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, minWidth: 0 }}>
           {filteredTpls.slice(0, visibleLimit).map((tpl) => {
             const mainSlots = tpl.slots.filter((sl) => sl.trackRole !== 'overlay');
             const totalSec = (
@@ -447,6 +447,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
                 key={tpl.id}
                 onClick={() => setTemplateModalPreset(tpl)}
                 style={{
+                  minWidth: 0,
                   borderRadius: 12,
                   overflow: 'hidden',
                   background: '#090b10',
@@ -458,10 +459,11 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
                 }}
                 title={`${tpl.name} — ${tpl.desc}`}
               >
-                <div style={{ position: 'relative', height: 158, overflow: 'hidden' }}>
+                <div style={{ position: 'relative', height: 218, overflow: 'hidden' }}>
                   <TemplateVideoCard
                     template={tpl}
-                    height={158}
+                    height={218}
+                    autoPlayOnVisible
                     showPlayHint={false}
                   />
                   <div
@@ -500,9 +502,9 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
                       position: 'absolute',
                       left: 0,
                       right: 0,
-                      bottom: 3,
-                      padding: '22px 7px 6px',
-                      background: 'linear-gradient(to top, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.52) 58%, transparent 100%)',
+                      bottom: 0,
+                      padding: '28px 8px 7px',
+                      background: 'linear-gradient(to top, rgba(4,6,12,0.94) 0%, rgba(4,6,12,0.52) 60%, transparent 100%)',
                       pointerEvents: 'none',
                     }}
                   >

@@ -5,7 +5,6 @@ import {
   FolderSearch,
   LayoutTemplate,
   Link2,
-  Music,
   Play,
   RefreshCw,
   Search,
@@ -15,8 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import { US_PER_SEC } from '@t-capcut/schema';
-import { AUDIO_BY_ID } from '@t-capcut/presets/core';
-import { LUT_BY_ID } from '@t-capcut/presets/luts';
 import { SUB_TEMPLATES_CATALOG } from '@t-capcut/presets/sub-templates';
 import {
   TEMPLATE_CATEGORIES,
@@ -296,13 +293,13 @@ export const TemplateHubModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Cards Grid */}
+            {/* Cards Grid — CapCut Tall Vertical Auto-Playing Video Feed */}
             <div className="glass-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 18 }}>
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(228px, 1fr))',
-                  gap: 14,
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(188px, 1fr))',
+                  gap: 12,
                   alignContent: 'start',
                 }}
               >
@@ -311,173 +308,135 @@ export const TemplateHubModal: React.FC = () => {
                 const totalSec = (
                   (mainSlots.length > 0 ? mainSlots : tpl.slots).reduce((s, sl) => s + sl.durationUs, 0) / US_PER_SEC
                 ).toFixed(1);
-                const lutName = LUT_BY_ID[tpl.lutId]?.title ?? tpl.lutId;
-                const musicName = AUDIO_BY_ID[tpl.musicId]?.name ?? tpl.musicId;
                 const isFav = favoritePresetIds.includes(tpl.id);
 
                 return (
                   <div
                     key={tpl.id}
-                    className="v7-card"
+                    onClick={() => {
+                      setTemplateHubOpen(false);
+                      setTemplateModalPreset(tpl);
+                    }}
+                    title={`${tpl.name} — ${tpl.desc}`}
                     style={{
-                      padding: 0,
-                      borderRadius: 15,
+                      position: 'relative',
+                      height: 304,
+                      borderRadius: 14,
                       overflow: 'hidden',
-                      background: 'var(--raised)',
+                      background: '#090b10',
                       border: '1px solid var(--line2)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
+                      cursor: 'pointer',
                       transition: 'transform 0.16s ease, border-color 0.16s ease',
                     }}
                   >
-                    <div>
-                      <div
-                        style={{ position: 'relative', height: 224, minHeight: 224, flexShrink: 0, overflow: 'hidden', cursor: 'pointer', background: '#090b10' }}
-                        onClick={() => {
-                          setTemplateHubOpen(false);
-                          setTemplateModalPreset(tpl);
+                    <TemplateVideoCard
+                      template={tpl}
+                      height={304}
+                      autoPlayOnVisible
+                      showPlayHint={false}
+                    />
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 8,
+                        left: 8,
+                        right: 8,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: 700,
+                          background: 'rgba(8, 10, 16, 0.72)',
+                          backdropFilter: 'blur(8px)',
+                          border: '1px solid rgba(255,255,255,0.14)',
+                          padding: '2px 7px',
+                          borderRadius: 6,
+                          color: '#f8fafc',
                         }}
-                        title="Bấm để xem video Demo kèm nhạc & thay clip kiểu CapCut"
                       >
-                        <TemplateVideoCard
-                          template={tpl}
-                          height={224}
-                          showPlayHint
-                        />
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: 8,
-                            left: 8,
-                            right: 8,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 6,
-                            pointerEvents: 'none',
-                          }}
-                        >
-                          <span
-                            className="mono"
-                            style={{
-                              fontSize: 9.5,
-                              fontWeight: 700,
-                              background: 'rgba(8, 10, 16, 0.72)',
-                              backdropFilter: 'blur(8px)',
-                              border: '1px solid rgba(255,255,255,0.12)',
-                              padding: '2px 7px',
-                              borderRadius: 6,
-                              color: '#f8fafc',
-                            }}
-                          >
-                            {tpl.aspectRatio} · {totalSec}s
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, pointerEvents: 'auto' }}>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavoritePreset(tpl.id);
-                              }}
-                              style={{
-                                background: 'rgba(8, 10, 16, 0.64)',
-                                backdropFilter: 'blur(8px)',
-                                border: '1px solid rgba(255,255,255,0.12)',
-                                borderRadius: 7,
-                                padding: 4,
-                                cursor: 'pointer',
-                                color: isFav ? '#facc15' : '#e2e8f0',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                              title="Yêu thích"
-                            >
-                              <Star size={12} fill={isFav ? '#facc15' : 'none'} />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div style={{ padding: '10px 12px 6px' }}>
-                        <div
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 700,
-                            lineHeight: 1.32,
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                            color: 'var(--text)',
-                          }}
-                          title={tpl.name}
-                        >
-                          {tpl.name}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            color: 'var(--text-secondary)',
-                            marginTop: 4,
-                            lineHeight: 1.4,
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                          }}
-                        >
-                          {tpl.desc}
-                        </div>
-                        <div
-                          style={{
-                            marginTop: 7,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 4,
-                            fontSize: 10,
-                            color: 'var(--muted)',
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
-                            <span
-                              style={{
-                                fontSize: 9.5,
-                                fontWeight: 650,
-                                color: 'var(--accent)',
-                                background: 'var(--accent-s)',
-                                padding: '1px 7px',
-                                borderRadius: 99,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {tpl.categoryLabel}
-                            </span>
-                            <span className="mono" style={{ flexShrink: 0, fontSize: 9.5 }}>{tpl.slots.length} cảnh · {tpl.bpm} BPM</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                            <Music size={10} color="#34d399" style={{ flexShrink: 0 }} />
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${musicName} · ${lutName}`}>
-                              {musicName} · {lutName}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ padding: '8px 12px 12px', display: 'flex', gap: 6 }}>
+                        {tpl.aspectRatio} · {totalSec}s
+                      </span>
                       <button
-                        className="glass-btn glass-btn-primary"
-                        style={{ flex: 1, justifyContent: 'center', fontWeight: 700, fontSize: 11.5 }}
-                        onClick={() => {
-                          setTemplateHubOpen(false);
-                          setTemplateModalPreset(tpl);
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavoritePreset(tpl.id);
+                        }}
+                        style={{
+                          pointerEvents: 'auto',
+                          background: 'rgba(8, 10, 16, 0.64)',
+                          backdropFilter: 'blur(8px)',
+                          border: '1px solid rgba(255,255,255,0.14)',
+                          borderRadius: 7,
+                          padding: 4.5,
+                          cursor: 'pointer',
+                          color: isFav ? '#facc15' : '#e2e8f0',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                        title="Yêu thích"
+                      >
+                        <Star size={12} fill={isFav ? '#facc15' : 'none'} />
+                      </button>
+                    </div>
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        padding: '40px 10px 10px',
+                        background:
+                          'linear-gradient(to top, rgba(4,6,12,0.96) 0%, rgba(4,6,12,0.68) 54%, rgba(4,6,12,0) 100%)',
+                        pointerEvents: 'none',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 750,
+                          lineHeight: 1.28,
+                          color: '#ffffff',
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                          textShadow: '0 1px 4px rgba(0,0,0,0.9)',
                         }}
                       >
-                        <Play size={12} /> Xem Demo &amp; Dùng Mẫu
-                      </button>
+                        {tpl.name}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span className="mono" style={{ fontSize: 9.5, color: 'rgba(226,232,240,0.85)' }}>
+                          {tpl.slots.length} cảnh · {tpl.bpm} BPM
+                        </span>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 3,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: 'rgba(10, 132, 255, 0.9)',
+                            color: '#fff',
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Play size={8.5} fill="#fff" /> Dùng
+                        </span>
+                      </div>
                     </div>
                   </div>
                 );

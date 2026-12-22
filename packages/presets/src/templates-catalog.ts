@@ -1644,7 +1644,7 @@ const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
         texts: [
             { presetId: 'krk_hormozi', text: 'DEAL SỐC CHỈ CÒN 199K', startUs: 100_000, durationUs: 1_600_000, karaoke: true },
             { presetId: 'krk_classic_pill', text: 'BẢO HÀNH 1 ĐỔI 1 · FREESHIP', startUs: 2_000_000, durationUs: 2_800_000 },
-            { presetId: 'ttl_hook_hook', text: 'BẤM GIỎ HÀNG GÓC TRÁI NGAY ↓', startUs: 5_200_000, durationUs: 2_600_000 },
+            { presetId: 'soc_shopee_cart', text: 'BẤM GIỎ HÀNG GÓC TRÁI NGAY ↓', startUs: 5_200_000, durationUs: 2_600_000 },
         ],
         stickers: [{ presetId: 'stk_hot', startUs: 150_000, durationUs: 1_800_000, x: 0.34, y: -0.32, scale: 0.8 }],
         sfxEvents: [{ sfxId: 'sfx_fast_whoosh', startUs: 1_450_000, volume: 0.85 }, { sfxId: 'sfx_bell_ding', startUs: 5_200_000, volume: 0.9 }],

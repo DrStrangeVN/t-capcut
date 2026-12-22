@@ -39,7 +39,11 @@ function evaluateClipAnimation(
 
   const inDur = Math.max(80_000, anim.inDurationUs ?? 500_000);
   const animIn = anim.in as string | undefined;
-  if (animIn && animIn !== 'none' && localUs < inDur) {
+  // When a clip enters via a full-frame Transition (whip, zoom, spin, flash), suppress off-frame/shrink
+  // entry animations so the incoming FBO never exposes black margins during the transition blend.
+  const hasTransIn = Boolean(clip.transitionIn && clip.transitionIn.type !== 'none' && clip.transitionIn.durationUs > 0);
+  const allowInWithTrans = animIn === 'zoom_slam' || animIn === 'shake_in' || animIn === 'glitch_in';
+  if (animIn && animIn !== 'none' && localUs < inDur && (!hasTransIn || allowInWithTrans)) {
     const t = Math.max(0, Math.min(1, localUs / inDur));
     const e = easeOutCubic(t);
     const inv = 1 - e;
@@ -50,10 +54,10 @@ function evaluateClipAnimation(
       dScaleY *= s;
       dOpacity *= Math.min(1, t * 2.2);
     } else if (animIn === 'zoom_slam') {
-      const s = t < 0.72 ? 1.82 - 0.85 * easeOutCubic(t / 0.72) : 0.97 + 0.03 * ((t - 0.72) / 0.28);
+      const s = t < 0.72 ? 1.72 - 0.72 * easeOutCubic(t / 0.72) : 1.0 + Math.sin(((t - 0.72) / 0.28) * Math.PI) * 0.03;
       dScaleX *= s;
       dScaleY *= s;
-      dOpacity *= Math.min(1, t * 5.0);
+      if (!hasTransIn) dOpacity *= Math.min(1, t * 5.0);
     } else if (animIn === 'whip_left_in') {
       dx += inv * 1.85;
       dScaleX *= 1 + inv * 0.22;
@@ -104,9 +108,10 @@ function evaluateClipAnimation(
       dx -= inv * 0.45;
       dOpacity *= Math.min(1, t * 2.5);
     } else if (animIn === 'glitch_in') {
-      dx += Math.sin(t * 72) * inv * 0.14;
-      dScaleX *= 1 + Math.cos(t * 54) * inv * 0.08;
-      dOpacity *= t > 0.12 ? 1 : 0.45;
+      dx += Math.sin(t * 72) * inv * 0.09;
+      dScaleX *= 1.14 + Math.cos(t * 54) * inv * 0.06;
+      dScaleY *= 1.12;
+      if (!hasTransIn) dOpacity *= t > 0.12 ? 1 : 0.65;
     }
   }
 
@@ -172,9 +177,11 @@ function evaluateClipAnimation(
       dScaleX *= 1.08;
       dScaleY *= 1.08;
     } else if (animCombo === 'beat_pulse') {
-      const pulse = Math.pow(Math.max(0, Math.sin(sec * Math.PI * 2.0)), 6);
-      dScaleX *= 1 + pulse * 0.12;
-      dScaleY *= 1 + pulse * 0.12;
+      const beatPhase = (sec * 2.1) % 1;
+      const pulse = Math.pow(1 - beatPhase, 4);
+      const s = 1.02 + pulse * 0.14;
+      dScaleX *= s;
+      dScaleY *= s;
     } else if (animCombo === 'zoom_bounce') {
       const s = 1.06 + Math.abs(Math.sin(sec * Math.PI * 2.4)) * 0.08;
       dScaleX *= s;
@@ -229,19 +236,21 @@ function evaluateClipAnimation(
       dScaleX *= 1.04;
       dScaleY *= 1.04;
     } else if (animCombo === 'ken_burns_in') {
-      const s = 1.0 + prog * 0.14;
+      const s = 1.04 + prog * 0.18;
+      dx += (prog - 0.5) * 0.035;
       dScaleX *= s;
       dScaleY *= s;
     } else if (animCombo === 'ken_burns_out') {
-      const s = 1.14 - prog * 0.14;
+      const s = 1.22 - prog * 0.18;
+      dx -= (prog - 0.5) * 0.035;
       dScaleX *= s;
       dScaleY *= s;
     } else if (animCombo === 'handheld_cam' || animCombo === 'float_drift' || animCombo === 'handheld_float') {
-      dx += Math.sin(sec * 1.9) * 0.018;
-      dy += Math.cos(sec * 1.5) * 0.014;
-      dRot += Math.sin(sec * 1.3) * 1.2;
-      dScaleX *= 1.06;
-      dScaleY *= 1.06;
+      dx += Math.sin(sec * 2.1) * 0.024;
+      dy += Math.cos(sec * 1.7) * 0.018;
+      dRot += Math.sin(sec * 1.4) * 1.5;
+      dScaleX *= 1.09;
+      dScaleY *= 1.09;
     } else if (animCombo === 'glitch_pulse') {
       const hit = Math.sin(sec * 24) > 0.88 ? 1 : 0;
       dx += hit * Math.sin(sec * 130) * 0.05;
@@ -277,6 +286,10 @@ void main() {
     : (aspectSrc > aspectOut ? vec2(1.0, aspectOut / aspectSrc) : vec2(aspectSrc / aspectOut, 1.0));
 
   vec2 local = aPos * fit * uScale * uFlip;
+  if (uFillMode == 1 && aspectSrc < aspectOut * 0.9) {
+    // Keep portrait heads/subjects in the upper third instead of slicing them off at center-crop
+    local.y -= (fit.y - 1.0) * 0.42 * uScale.y;
+  }
   float c = cos(uRotationRad);
   float s = sin(uRotationRad);
   vec2 rotated = vec2(local.x * c - local.y * s, local.x * s + local.y * c);
@@ -1136,56 +1149,113 @@ float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+// Motion-tile mirrored UV lookup so zoom/spin/whip transitions never smear edge pixels
+vec2 mirrorUv(vec2 p) {
+  vec2 m = mod(p, 2.0);
+  return clamp(mix(m, 2.0 - m, step(1.0, m)), 0.001, 0.999);
+}
+
+vec4 sampleDirBlur(sampler2D tex, vec2 baseUv, vec2 dir) {
+  vec4 acc = vec4(0.0);
+  for (int i = -3; i <= 3; i++) {
+    float k = float(i) / 3.0;
+    acc += texture(tex, mirrorUv(baseUv + dir * k));
+  }
+  return acc / 7.0;
+}
+
+vec4 sampleRadialBlur(sampler2D tex, vec2 baseUv, float strength) {
+  vec2 d = baseUv - 0.5;
+  vec4 acc = vec4(0.0);
+  for (int i = -3; i <= 3; i++) {
+    float s = 1.0 + (float(i) / 3.0) * strength;
+    acc += texture(tex, mirrorUv(d * s + 0.5));
+  }
+  return acc / 7.0;
+}
+
 void main() {
   vec2 uv = vUv;
   float p = clamp(uProgress, 0.0, 1.0);
   // Smooth cubic ease in-out
   float e = p * p * (3.0 - 2.0 * p);
+  float bell = sin(p * 3.14159265);
 
   vec4 fromCol = texture(uTexFrom, uv);
   vec4 toCol = texture(uTexTo, uv);
 
-  // 1..4: Whip Directional Pans
+  // 1..4: CapCut-grade Whip Directional Pans with 7-tap motion blur
   if (uTransType == 1) { // whip_left
-    float blurAmt = sin(p * 3.14159) * 0.03;
+    float blurAmt = bell * 0.065;
     vec2 fUv = vec2(uv.x + e, uv.y);
     vec2 tUv = vec2(uv.x - (1.0 - e), uv.y);
-    vec4 s = fUv.x <= 1.0 ? texture(uTexFrom, clamp(fUv - vec2(blurAmt, 0.0), 0.0, 1.0)) : texture(uTexTo, clamp(tUv + vec2(blurAmt, 0.0), 0.0, 1.0));
-    fragColor = s; return;
+    fragColor = fUv.x <= 1.0
+      ? sampleDirBlur(uTexFrom, fUv, vec2(blurAmt, 0.0))
+      : sampleDirBlur(uTexTo, tUv, vec2(blurAmt, 0.0));
+    return;
   }
   if (uTransType == 2) { // whip_right
+    float blurAmt = bell * 0.065;
     vec2 fUv = vec2(uv.x - e, uv.y);
     vec2 tUv = vec2(uv.x + (1.0 - e), uv.y);
-    fragColor = fUv.x >= 0.0 ? texture(uTexFrom, fUv) : texture(uTexTo, tUv); return;
+    fragColor = fUv.x >= 0.0
+      ? sampleDirBlur(uTexFrom, fUv, vec2(blurAmt, 0.0))
+      : sampleDirBlur(uTexTo, tUv, vec2(blurAmt, 0.0));
+    return;
   }
   if (uTransType == 3) { // whip_up
+    float blurAmt = bell * 0.065;
     vec2 fUv = vec2(uv.x, uv.y + e);
     vec2 tUv = vec2(uv.x, uv.y - (1.0 - e));
-    fragColor = fUv.y <= 1.0 ? texture(uTexFrom, fUv) : texture(uTexTo, tUv); return;
+    fragColor = fUv.y <= 1.0
+      ? sampleDirBlur(uTexFrom, fUv, vec2(0.0, blurAmt))
+      : sampleDirBlur(uTexTo, tUv, vec2(0.0, blurAmt));
+    return;
   }
   if (uTransType == 4) { // whip_down
+    float blurAmt = bell * 0.065;
     vec2 fUv = vec2(uv.x, uv.y - e);
     vec2 tUv = vec2(uv.x, uv.y + (1.0 - e));
-    fragColor = fUv.y >= 0.0 ? texture(uTexFrom, fUv) : texture(uTexTo, tUv); return;
+    fragColor = fUv.y >= 0.0
+      ? sampleDirBlur(uTexFrom, fUv, vec2(0.0, blurAmt))
+      : sampleDirBlur(uTexTo, tUv, vec2(0.0, blurAmt));
+    return;
   }
 
-  // 5..7: Camera Zoom / Spin
+  // 5..7: Camera Zoom / Spin with mirrored motion-tile + radial/rotational motion blur
   if (uTransType == 5) { // zoom_in
-    vec2 uA = (uv - 0.5) * mix(1.0, 0.45, e) + 0.5;
-    vec2 uB = (uv - 0.5) * mix(1.85, 1.0, e) + 0.5;
-    fragColor = mix(texture(uTexFrom, clamp(uA, 0.0, 1.0)), texture(uTexTo, clamp(uB, 0.0, 1.0)), e); return;
+    float blur = bell * 0.12;
+    vec2 uA = (uv - 0.5) * mix(1.0, 0.52, e) + 0.5;
+    vec2 uB = (uv - 0.5) * mix(1.62, 1.0, e) + 0.5;
+    float cut = smoothstep(0.28, 0.72, p);
+    fragColor = mix(sampleRadialBlur(uTexFrom, uA, blur), sampleRadialBlur(uTexTo, uB, blur), cut);
+    return;
   }
   if (uTransType == 6) { // zoom_out
-    vec2 uA = (uv - 0.5) * mix(1.0, 1.9, e) + 0.5;
-    vec2 uB = (uv - 0.5) * mix(0.45, 1.0, e) + 0.5;
-    fragColor = mix(texture(uTexFrom, clamp(uA, 0.0, 1.0)), texture(uTexTo, clamp(uB, 0.0, 1.0)), e); return;
+    float blur = bell * 0.12;
+    vec2 uA = (uv - 0.5) * mix(1.0, 1.62, e) + 0.5;
+    vec2 uB = (uv - 0.5) * mix(0.55, 1.0, e) + 0.5;
+    float cut = smoothstep(0.28, 0.72, p);
+    fragColor = mix(sampleRadialBlur(uTexFrom, uA, blur), sampleRadialBlur(uTexTo, uB, blur), cut);
+    return;
   }
   if (uTransType == 7) { // spin
-    float ang = sin(p * 3.14159) * 2.2;
-    float cs = cos(ang); float sn = sin(ang);
-    vec2 d = uv - 0.5;
-    vec2 suv = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) * (1.0 - 0.25 * sin(p * 3.14159)) + 0.5;
-    fragColor = mix(texture(uTexFrom, clamp(suv, 0.0, 1.0)), texture(uTexTo, clamp(suv, 0.0, 1.0)), e); return;
+    float baseAng = bell * 1.45;
+    float rotBlur = bell * 0.16;
+    float zoom = 1.0 - 0.16 * bell;
+    float cut = smoothstep(0.32, 0.68, p);
+    vec2 d = (uv - 0.5) * zoom;
+    vec4 accA = vec4(0.0);
+    vec4 accB = vec4(0.0);
+    for (int i = -3; i <= 3; i++) {
+      float a = baseAng + (float(i) / 3.0) * rotBlur;
+      float cs = cos(a); float sn = sin(a);
+      vec2 suv = mirrorUv(vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + 0.5);
+      accA += texture(uTexFrom, suv);
+      accB += texture(uTexTo, suv);
+    }
+    fragColor = mix(accA, accB, cut) / 7.0;
+    return;
   }
 
   // 8..12: Light & Film
@@ -1248,22 +1318,39 @@ void main() {
     fragColor = vec4(clamp(mixed.rgb + vec3(1.0) * slash * 0.7, 0.0, 1.0), 1.0); return;
   }
 
-  // 19..24: Glitch & Distortion
+  // 19..24: Glitch & Distortion (mirrored UVs + crisp RGB split)
   if (uTransType == 19) { // glitch
-    float slice = floor(uv.y * 22.0);
-    float pick = step(hash21(vec2(slice, floor(p * 12.0))), e);
-    float off = sin(p * 3.14159) * (hash21(vec2(slice, 3.0)) - 0.5) * 0.09;
-    vec4 src = pick > 0.5 ? texture(uTexTo, clamp(uv + vec2(off, 0.0), 0.0, 1.0)) : texture(uTexFrom, clamp(uv - vec2(off, 0.0), 0.0, 1.0));
-    fragColor = src; return;
+    float band = floor(uv.y * 10.0);
+    float jitter = (hash21(vec2(band, floor(p * 10.0))) - 0.5) * 0.065 * bell;
+    float rgbSplit = 0.022 * bell;
+    vec2 gUv = mirrorUv(uv + vec2(jitter, 0.0));
+    bool useTo = p >= 0.5;
+    vec3 rgb;
+    if (useTo) {
+      rgb = vec3(
+        texture(uTexTo, mirrorUv(gUv + vec2(rgbSplit, 0.0))).r,
+        texture(uTexTo, gUv).g,
+        texture(uTexTo, mirrorUv(gUv - vec2(rgbSplit, 0.0))).b
+      );
+    } else {
+      rgb = vec3(
+        texture(uTexFrom, mirrorUv(gUv + vec2(rgbSplit, 0.0))).r,
+        texture(uTexFrom, gUv).g,
+        texture(uTexFrom, mirrorUv(gUv - vec2(rgbSplit, 0.0))).b
+      );
+    }
+    float beatFlash = pow(bell, 4.0) * 0.22;
+    fragColor = vec4(clamp(rgb + beatFlash, 0.0, 1.0), 1.0);
+    return;
   }
   if (uTransType == 20) { // chromatic
-    float sp = sin(p * 3.14159) * 0.045;
-    vec3 cA = vec3(texture(uTexFrom, clamp(uv + vec2(sp, 0.0), 0.0, 1.0)).r, fromCol.g, texture(uTexFrom, clamp(uv - vec2(sp, 0.0), 0.0, 1.0)).b);
-    vec3 cB = vec3(texture(uTexTo, clamp(uv + vec2(sp, 0.0), 0.0, 1.0)).r, toCol.g, texture(uTexTo, clamp(uv - vec2(sp, 0.0), 0.0, 1.0)).b);
+    float sp = bell * 0.04;
+    vec3 cA = vec3(texture(uTexFrom, mirrorUv(uv + vec2(sp, 0.0))).r, fromCol.g, texture(uTexFrom, mirrorUv(uv - vec2(sp, 0.0))).b);
+    vec3 cB = vec3(texture(uTexTo, mirrorUv(uv + vec2(sp, 0.0))).r, toCol.g, texture(uTexTo, mirrorUv(uv - vec2(sp, 0.0))).b);
     fragColor = vec4(mix(cA, cB, e), 1.0); return;
   }
   if (uTransType == 21) { // pixel_morph
-    float peak = sin(p * 3.14159);
+    float peak = bell;
     float g = mix(300.0, 18.0, peak);
     vec2 puv = (floor(uv * g) + 0.5) / g;
     fragColor = mix(texture(uTexFrom, puv), texture(uTexTo, puv), e); return;
@@ -1271,16 +1358,16 @@ void main() {
   if (uTransType == 22) { // water_ripple
     vec2 d = uv - 0.5;
     float r = length(d);
-    vec2 offset = normalize(d + 0.0001) * sin(r * 36.0 - p * 14.0) * 0.03 * sin(p * 3.14159);
-    fragColor = mix(texture(uTexFrom, clamp(uv + offset, 0.0, 1.0)), texture(uTexTo, clamp(uv + offset, 0.0, 1.0)), e); return;
+    vec2 offset = normalize(d + 0.0001) * sin(r * 36.0 - p * 14.0) * 0.03 * bell;
+    fragColor = mix(texture(uTexFrom, mirrorUv(uv + offset)), texture(uTexTo, mirrorUv(uv + offset)), e); return;
   }
   if (uTransType == 23) { // swirl_blur
     vec2 d = uv - 0.5;
     float r = length(d);
-    float ang = (1.0 - r) * sin(p * 3.14159) * 3.8;
+    float ang = (1.0 - r) * bell * 2.4;
     float cs = cos(ang); float sn = sin(ang);
-    vec2 suv = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + 0.5;
-    fragColor = mix(texture(uTexFrom, clamp(suv, 0.0, 1.0)), texture(uTexTo, clamp(suv, 0.0, 1.0)), e); return;
+    vec2 suv = mirrorUv(vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) + 0.5);
+    fragColor = mix(texture(uTexFrom, suv), texture(uTexTo, suv), e); return;
   }
 
   // 25..32: 3D Cube, Flip, Page Peel, Matte & Hyper Transitions
@@ -1317,40 +1404,43 @@ void main() {
     fragColor = mix(toCol, fromCol, m); return;
   }
   if (uTransType == 29) { // whip_zoom_blur
-    float z = sin(p * 3.14159) * 0.45;
+    float z = bell * 0.42;
+    float blur = bell * 0.16;
     vec2 uA = (uv - 0.5) * (1.0 - z) + 0.5;
-    vec2 uB = (uv - 0.5) * (1.0 + z * 0.7) + 0.5;
-    fragColor = mix(texture(uTexFrom, clamp(uA, 0.0, 1.0)), texture(uTexTo, clamp(uB, 0.0, 1.0)), e); return;
+    vec2 uB = (uv - 0.5) * (1.0 + z * 0.55) + 0.5;
+    float cut = smoothstep(0.32, 0.68, p);
+    fragColor = mix(sampleRadialBlur(uTexFrom, uA, blur), sampleRadialBlur(uTexTo, uB, blur), cut);
+    return;
   }
   if (uTransType == 30) { // morph_dissolve
-    vec2 shift = (toCol.rg - fromCol.rg) * sin(p * 3.14159) * 0.025;
-    fragColor = mix(texture(uTexFrom, clamp(uv + shift, 0.0, 1.0)), texture(uTexTo, clamp(uv - shift, 0.0, 1.0)), e); return;
+    vec2 shift = (toCol.rg - fromCol.rg) * bell * 0.025;
+    fragColor = mix(texture(uTexFrom, mirrorUv(uv + shift)), texture(uTexTo, mirrorUv(uv - shift)), e); return;
   }
   if (uTransType == 31) { // mosaic_tiles
     vec2 cell = fract(uv * 6.0) - 0.5;
     float tileDelay = hash21(floor(uv * 6.0)) * 0.45;
     float tp = clamp((e - tileDelay) / 0.55, 0.0, 1.0);
-    fragColor = tp > 0.5 ? texture(uTexTo, clamp(uv + cell * (1.0 - tp) * 0.08, 0.0, 1.0)) : fromCol; return;
+    fragColor = tp > 0.5 ? texture(uTexTo, mirrorUv(uv + cell * (1.0 - tp) * 0.08)) : fromCol; return;
   }
   if (uTransType == 32) { // radial_rgb_flash
-    float peak = sin(p * 3.14159);
-    vec2 d = (uv - 0.5) * 0.06 * peak;
+    float peak = bell;
+    vec2 d = (uv - 0.5) * 0.055 * peak;
     vec4 base = mix(fromCol, toCol, step(0.5, p));
-    float rCh = p < 0.5 ? texture(uTexFrom, clamp(uv + d, 0.0, 1.0)).r : texture(uTexTo, clamp(uv + d, 0.0, 1.0)).r;
-    float bCh = p < 0.5 ? texture(uTexFrom, clamp(uv - d, 0.0, 1.0)).b : texture(uTexTo, clamp(uv - d, 0.0, 1.0)).b;
+    float rCh = p < 0.5 ? texture(uTexFrom, mirrorUv(uv + d)).r : texture(uTexTo, mirrorUv(uv + d)).r;
+    float bCh = p < 0.5 ? texture(uTexFrom, mirrorUv(uv - d)).b : texture(uTexTo, mirrorUv(uv - d)).b;
     fragColor = vec4(
-      rCh + peak * 0.4,
-      base.g + peak * 0.35,
-      bCh + peak * 0.4,
+      rCh + peak * 0.36,
+      base.g + peak * 0.3,
+      bCh + peak * 0.36,
       1.0
     );
     return;
   }
 
   // 24: shake_cut
-  float amp = sin(p * 3.14159) * 0.03;
+  float amp = bell * 0.032;
   vec2 sh = vec2(sin(p * 48.0), cos(p * 37.0)) * amp;
-  fragColor = mix(texture(uTexFrom, clamp(uv + sh, 0.0, 1.0)), texture(uTexTo, clamp(uv - sh, 0.0, 1.0)), e);
+  fragColor = mix(texture(uTexFrom, mirrorUv(uv + sh)), texture(uTexTo, mirrorUv(uv - sh)), e);
 }`;
 
 // Dedicated Canvas Background Pass (Mode 1: 2-Stop Gradient, Mode 2: Cover+H-Blur, Mode 3: V-Blur+Vignette)

@@ -285,16 +285,6 @@ export function drawTextOverlay2D(
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  if (t.glowColor) {
-    ctx.shadowColor = t.glowColor;
-    ctx.shadowBlur = Math.max(14, (t.shadowBlur || 16) * baseScale);
-    ctx.shadowOffsetY = 0;
-  } else if (t.shadowBlur > 0) {
-    ctx.shadowColor = t.shadowColor || 'rgba(0,0,0,0.7)';
-    ctx.shadowBlur = t.shadowBlur * baseScale;
-    ctx.shadowOffsetY = t.shadowOffsetY * baseScale;
-  }
-
   const rawWords = t.karaokeEnabled && t.words && t.words.length > 0 ? t.words : null;
   const isClipLocalWords =
     Boolean(rawWords && rawWords.length > 0) &&
@@ -307,11 +297,31 @@ export function drawTextOverlay2D(
   const padX = Math.max(10, (t.backgroundPadding || 12) * baseScale * 1.2);
   const padY = Math.max(6, (t.backgroundPadding || 12) * baseScale * 0.75);
   const hasBg = Boolean(t.backgroundColor && !t.backgroundColor.endsWith(', 0)') && t.backgroundColor !== 'transparent');
+  const hasBubble = Boolean(t.bubbleStyle && t.bubbleStyle !== 'none');
   const maxContentW = w * 0.86;
   const lineH = fontSize * (t.lineHeight || 1.28);
 
+  if (t.glowColor) {
+    ctx.shadowColor = t.glowColor;
+    ctx.shadowBlur = Math.max(14, (t.shadowBlur || 16) * baseScale);
+    ctx.shadowOffsetY = 0;
+  } else if (t.shadowBlur > 0) {
+    ctx.shadowColor = t.shadowColor || 'rgba(0,0,0,0.7)';
+    ctx.shadowBlur = t.shadowBlur * baseScale;
+    ctx.shadowOffsetY = t.shadowOffsetY * baseScale;
+  } else if (!hasBg && !hasBubble) {
+    // Automatic high-contrast drop shadow so unboxed/karaoke titles pop cleanly over bright skies & products
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.86)';
+    ctx.shadowBlur = Math.max(10, 14 * baseScale);
+    ctx.shadowOffsetY = Math.max(2, 3.5 * baseScale);
+  }
+
   if (words) {
-    const spaceW = ctx.measureText(' ').width * 1.15;
+    const strokeGap = t.strokeWidth > 0 ? t.strokeWidth * baseScale * 1.05 : 0;
+    const pillGap = preset === 'classic-pill' || preset === 'word-highlight' ? 14 * baseScale : 0;
+    const popGap = preset === 'hormozi-pop' || preset === 'pop-bounce' || preset === 'comic-punch' ? fontSize * 0.14 : 0;
+    const spaceW = Math.max(ctx.measureText(' ').width * 1.45, fontSize * 0.3) + strokeGap + pillGap + popGap;
+    const karaokeLineH = Math.max(lineH, fontSize * 1.32);
     // Wrap karaoke words cleanly into multi-line rows within maxContentW
     const rows: Array<Array<{ word: (typeof words)[number]; width: number }>> = [];
     let curRow: Array<{ word: (typeof words)[number]; width: number }> = [];
@@ -333,7 +343,7 @@ export function drawTextOverlay2D(
     const rowWidths = rows.map((r) => r.reduce((s, x) => s + x.width, 0) + spaceW * Math.max(0, r.length - 1));
     const maxRowW = Math.max(...rowWidths, 40);
     const boxW = maxRowW + padX * 2;
-    const boxH = rows.length * lineH + padY * 2;
+    const boxH = rows.length * karaokeLineH + padY * 2;
 
     if (hasBg || preset === 'liquid-glass') {
       ctx.save();
@@ -349,10 +359,10 @@ export function drawTextOverlay2D(
       ctx.restore();
     }
 
-    const startY = -((rows.length - 1) * lineH) * 0.5;
+    const startY = -((rows.length - 1) * karaokeLineH) * 0.5;
     rows.forEach((row, ri) => {
       const rw = rowWidths[ri]!;
-      const ry = startY + ri * lineH;
+      const ry = startY + ri * karaokeLineH;
       let cursorX = -rw * 0.5;
 
       row.forEach(({ word: wd, width: wordW }) => {

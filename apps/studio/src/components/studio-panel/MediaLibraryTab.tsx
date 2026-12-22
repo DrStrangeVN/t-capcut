@@ -1,8 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { FileJson, PackagePlus, Plus, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { FileJson, PackagePlus, Play, Plus, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
-import { STOCK_MEDIA_CATALOG } from '@t-capcut/presets/core';
+import { STOCK_CATEGORIES, STOCK_MEDIA_CATALOG } from '@t-capcut/presets/core';
+import { presetStockStreamUrl } from '../../engine/api';
 import { useEditorStore } from '../../store/useEditorStore';
+import { catPillStyle } from './StudioPanelShared';
 
 interface MediaLibraryTabProps {
   assets: MediaAsset[];
@@ -20,6 +22,8 @@ export const MediaLibraryTab: React.FC<MediaLibraryTabProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
   const [mediaSubTab, setMediaSubTab] = useState<'project' | 'stock'>('project');
+  const [stockCat, setStockCat] = useState<string>('all');
+  const [hoveredStockId, setHoveredStockId] = useState<string | null>(null);
   const [localPathInput, setLocalPathInput] = useState('');
 
   const createDemoSample = useEditorStore((s) => s.createDemoSample);
@@ -55,33 +59,237 @@ export const MediaLibraryTab: React.FC<MediaLibraryTabProps> = ({
       </div>
 
       {mediaSubTab === 'stock' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
           <button className="glass-btn glass-btn-primary" style={{ justifyContent: 'center' }} onClick={() => void loadDemoPack()}>
             <Sparkles size={13} /> Nạp Gói 6 Cảnh Demo HD Offline
           </button>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-            {STOCK_MEDIA_CATALOG.filter(
-              (s) => !searchQuery.trim() || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.categoryLabel.toLowerCase().includes(searchQuery.toLowerCase())
-            ).map((stk) => (
-              <div
-                key={stk.id}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-tcapcut-preset', JSON.stringify({ kind: 'stock', preset: stk }));
-                }}
-                className="v7-card"
-                style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5, cursor: 'grab' }}
+          <div
+            className="glass-scroll"
+            style={{
+              display: 'flex',
+              gap: 4,
+              flexWrap: 'nowrap',
+              overflowX: 'auto',
+              paddingBottom: 3,
+              minWidth: 0,
+            }}
+          >
+            {STOCK_CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                style={{ ...catPillStyle(stockCat === c.id), flexShrink: 0, whiteSpace: 'nowrap' }}
+                onClick={() => setStockCat(c.id)}
               >
-                <div style={{ height: 34, borderRadius: 7, background: stk.previewGradient, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px', color: '#fff', fontSize: 10, fontWeight: 700 }}>
-                  <span>{stk.categoryLabel}</span>
-                  <span className="mono">{stk.durationSec}s</span>
-                </div>
-                <div style={{ fontSize: 11, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stk.name}</div>
-                <button className="glass-btn" style={{ fontSize: 10.5, padding: '3px 6px' }} onClick={() => void addStockMediaPreset(stk.id)}>
-                  <Plus size={11} /> Chèn Timeline
-                </button>
-              </div>
+                {c.label}
+              </button>
             ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, minWidth: 0 }}>
+            {STOCK_MEDIA_CATALOG.filter(
+              (s) =>
+                (stockCat === 'all' || s.category === stockCat) &&
+                (!searchQuery.trim() ||
+                  s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                  s.categoryLabel.toLowerCase().includes(searchQuery.toLowerCase()))
+            ).map((stk) => {
+              const isHover = hoveredStockId === stk.id;
+              return (
+                <div
+                  key={stk.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-tcapcut-preset', JSON.stringify({ kind: 'stock', preset: stk }));
+                  }}
+                  onMouseEnter={() => setHoveredStockId(stk.id)}
+                  onMouseLeave={() => setHoveredStockId((cur) => (cur === stk.id ? null : cur))}
+                  onClick={() => void addStockMediaPreset(stk.id)}
+                  style={{
+                    minWidth: 0,
+                    borderRadius: 11,
+                    overflow: 'hidden',
+                    background: '#090b10',
+                    border: isHover ? '1px solid rgba(10, 132, 255, 0.7)' : '1px solid var(--line2)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    transition: 'border-color 0.14s ease, transform 0.14s ease',
+                  }}
+                  title={`${stk.name} — ${stk.desc} (Bấm hoặc kéo vào Timeline)`}
+                >
+                  <div
+                    style={{
+                      position: 'relative',
+                      height: 102,
+                      width: '100%',
+                      overflow: 'hidden',
+                      background: stk.previewGradient,
+                    }}
+                  >
+                    <img
+                      src={`/stock-thumbs/${stk.id}.webp`}
+                      alt={stk.name}
+                      loading="lazy"
+                      decoding="async"
+                      draggable={false}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        display: 'block',
+                      }}
+                    />
+                    {isHover && (
+                      <video
+                        src={presetStockStreamUrl(stk.filename)}
+                        muted
+                        loop
+                        playsInline
+                        autoPlay
+                        preload="auto"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: 'block',
+                        }}
+                      />
+                    )}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 5,
+                        left: 5,
+                        right: 5,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 8.5,
+                          fontWeight: 700,
+                          padding: '1.5px 5px',
+                          borderRadius: 5,
+                          background: 'rgba(8, 10, 16, 0.72)',
+                          backdropFilter: 'blur(6px)',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          color: '#e2e8f0',
+                        }}
+                      >
+                        {stk.aspectRatio}
+                      </span>
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 8.5,
+                          fontWeight: 700,
+                          padding: '1.5px 5px',
+                          borderRadius: 5,
+                          background: 'rgba(8, 10, 16, 0.72)',
+                          backdropFilter: 'blur(6px)',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          color: '#fff',
+                        }}
+                      >
+                        {stk.durationSec}s
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 'auto 0 0 0',
+                        height: 36,
+                        background: 'linear-gradient(to top, rgba(4,6,12,0.88), transparent)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    {!isHover && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          left: 6,
+                          bottom: 6,
+                          width: 20,
+                          height: 20,
+                          borderRadius: '50%',
+                          background: 'rgba(8, 10, 16, 0.68)',
+                          border: '1px solid rgba(255,255,255,0.2)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: '#fff',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        <Play size={9} fill="#fff" />
+                      </span>
+                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void addStockMediaPreset(stk.id);
+                      }}
+                      title="Chèn vào Timeline"
+                      aria-label={`Chèn ${stk.name}`}
+                      style={{
+                        position: 'absolute',
+                        right: 6,
+                        bottom: 6,
+                        width: 22,
+                        height: 22,
+                        borderRadius: '50%',
+                        border: 'none',
+                        background: 'var(--accent)',
+                        color: '#fff',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        boxShadow: '0 2px 8px rgba(10, 132, 255, 0.45)',
+                      }}
+                    >
+                      <Plus size={12} strokeWidth={2.6} />
+                    </button>
+                  </div>
+                  <div style={{ padding: '6px 7px', minWidth: 0, background: 'var(--raised)' }}>
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 650,
+                        color: 'var(--text)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {stk.name}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 9,
+                        color: 'var(--muted)',
+                        marginTop: 1,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {stk.categoryLabel}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : (

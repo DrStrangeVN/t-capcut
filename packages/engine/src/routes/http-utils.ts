@@ -39,7 +39,7 @@ export function corsHeadersFor(req: http.IncomingMessage): Record<string, string
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
       'Access-Control-Allow-Headers': 'Content-Type, X-TCapCut-Token, Authorization, Mcp-Session-Id, X-MCP-Client',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
     };
   }
   return {};
@@ -82,19 +82,37 @@ export function serveMediaWithRange(req: http.IncomingMessage, res: http.ServerR
   const contentType = MIME_MAP[ext] ?? 'application/octet-stream';
   const range = req.headers.range;
   const cors = corsHeadersFor(req);
+  const isHead = req.method === 'HEAD';
   if (!range) {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': stat.size,
       'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=3600',
       ...cors,
     });
+    if (isHead) {
+      res.end();
+      return;
+    }
     fs.createReadStream(filePath).pipe(res);
     return;
   }
-  const [startRaw, endRaw] = range.replace(/bytes=/, '').split('-');
-  const start = Number.parseInt(startRaw, 10) || 0;
-  const end = endRaw ? Math.min(stat.size - 1, Number.parseInt(endRaw, 10)) : stat.size - 1;
+  const [startRaw = '', endRaw = ''] = range.replace(/bytes=/, '').split('-');
+  let start = 0;
+  let end = stat.size - 1;
+  if (startRaw === '' && endRaw !== '') {
+    const suffix = Number.parseInt(endRaw, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}`, ...cors });
+      res.end();
+      return;
+    }
+    start = Math.max(0, stat.size - suffix);
+  } else {
+    start = Number.parseInt(startRaw, 10) || 0;
+    end = endRaw ? Math.min(stat.size - 1, Number.parseInt(endRaw, 10)) : stat.size - 1;
+  }
   if (start >= stat.size || start > end) {
     res.writeHead(416, { 'Content-Range': `bytes */${stat.size}`, ...cors });
     res.end();
@@ -105,8 +123,13 @@ export function serveMediaWithRange(req: http.IncomingMessage, res: http.ServerR
     'Accept-Ranges': 'bytes',
     'Content-Length': end - start + 1,
     'Content-Type': contentType,
+    'Cache-Control': 'public, max-age=3600',
     ...cors,
   });
+  if (isHead) {
+    res.end();
+    return;
+  }
   fs.createReadStream(filePath, { start, end }).pipe(res);
 }
 
