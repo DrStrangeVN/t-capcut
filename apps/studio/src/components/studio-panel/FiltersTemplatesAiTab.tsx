@@ -60,6 +60,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
 
   const [lutCat, setLutCat] = useState<string>('all');
   const [tplCat, setTplCat] = useState<string>('all');
+  const [tplToolsOpen, setTplToolsOpen] = useState<'none' | 'custom' | 'import'>('none');
   const [customTplName, setCustomTplName] = useState('');
   const [localCapCutDrafts, setLocalCapCutDrafts] = useState<Array<{ name: string; draftPath: string; modifiedAt: number }>>([]);
   const [ttsText, setTtsText] = useState('');
@@ -300,151 +301,249 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
       <>
         <button
           className="glass-btn glass-btn-primary"
-          style={{ justifyContent: 'center', padding: '9px 10px', fontWeight: 700 }}
+          style={{ justifyContent: 'center', padding: '8px 10px', fontWeight: 700, flexShrink: 0 }}
           onClick={() => setTemplateHubOpen(true)}
         >
-          <LayoutTemplate size={14} /> Mở Kho Mẫu ({tplsBundle.catalog.length} Mẫu &amp; CapCut Import)
+          <LayoutTemplate size={14} /> Mở Kho Mẫu ({tplsBundle.catalog.length} Mẫu &amp; CapCut)
         </button>
-        <div className="v7-card" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--accent)' }}>Mẫu Của Tôi ({customTemplates.length})</div>
-          <div style={{ display: 'flex', gap: 5 }}>
-            <input
-              className="glass-input"
-              style={{ padding: '4px 8px', fontSize: 11 }}
-              placeholder="Tên mẫu riêng..."
-              value={customTplName}
-              onChange={(e) => setCustomTplName(e.target.value)}
-            />
+
+        {/* Compact collapsible utility bar so 2-column visual posters appear immediately above the fold */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, flexShrink: 0 }}>
+          <button
+            className={`glass-btn ${tplToolsOpen === 'custom' ? 'glass-btn-active' : ''}`}
+            style={{ fontSize: 10.5, justifyContent: 'center', padding: '5px 6px' }}
+            onClick={() => setTplToolsOpen((v) => (v === 'custom' ? 'none' : 'custom'))}
+          >
+            <Download size={11} color="#34d399" /> Mẫu Riêng ({customTemplates.length})
+          </button>
+          <button
+            className={`glass-btn ${tplToolsOpen === 'import' ? 'glass-btn-active' : ''}`}
+            style={{ fontSize: 10.5, justifyContent: 'center', padding: '5px 6px' }}
+            onClick={() => setTplToolsOpen((v) => (v === 'import' ? 'none' : 'import'))}
+          >
+            <Upload size={11} color="#22d3ee" /> Nhập CapCut
+          </button>
+        </div>
+
+        {tplToolsOpen === 'custom' && (
+          <div className="v7-card" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 5 }}>
+              <input
+                className="glass-input"
+                style={{ padding: '4px 8px', fontSize: 11 }}
+                placeholder="Tên mẫu riêng..."
+                value={customTplName}
+                onChange={(e) => setCustomTplName(e.target.value)}
+              />
+              <button
+                className="glass-btn"
+                style={{ fontSize: 10.5 }}
+                onClick={() => {
+                  const nm = customTplName.trim() || `${project?.name || 'Dự án'} (Mẫu)`;
+                  void saveCustomTemplate(nm);
+                  setCustomTplName('');
+                }}
+              >
+                Lưu
+              </button>
+            </div>
+            {customTemplates.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
+                {customTemplates.map((ct) => (
+                  <div key={ct.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+                    <button className="glass-btn" style={{ flex: 1, justifyContent: 'space-between', fontSize: 10.5, padding: '3px 7px' }} onClick={() => void applyCustomTemplate(ct)}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ct.name}</span>
+                      <span className="mono" style={{ color: 'var(--muted)', fontSize: 9.5 }}>{ct.aspectRatio}</span>
+                    </button>
+                    <button className="glass-btn" style={{ padding: '3px 5px' }} onClick={() => void deleteCustomTemplate(ct.id)} title="Xóa mẫu riêng">
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tplToolsOpen === 'import' && (
+          <div style={{ padding: 8, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+              <button className="glass-btn" style={{ fontSize: 10.5 }} onClick={() => univTplInputRef.current?.click()} title="Nhập .capcut, draft_content.json, .fcpxml, .otio, .tcapcut-tpl">
+                <Upload size={11} /> Nhập File
+              </button>
+              <button className="glass-btn" style={{ fontSize: 10.5 }} onClick={() => void exportCurrentAsTemplatePack()} title="Đóng gói dự án hiện tại thành gói .tcapcut-tpl">
+                <Download size={11} color="#34d399" /> Xuất .tcapcut
+              </button>
+            </div>
             <button
               className="glass-btn"
               style={{ fontSize: 10.5 }}
-              onClick={() => {
-                const nm = customTplName.trim() || `${project?.name || 'Dự án'} (Mẫu)`;
-                void saveCustomTemplate(nm);
-                setCustomTplName('');
+              onClick={async () => {
+                const res = await engineApi.scanLocalCapCutDrafts();
+                setLocalCapCutDrafts(res.drafts);
+                if (res.drafts.length === 0) setStatusMessage('Không thấy thư mục dự án CapCut cục bộ trên máy này.');
               }}
             >
-              Lưu
+              <FileJson size={11} color="#a78bfa" /> Quét Dự Án CapCut Trên Mac
             </button>
-          </div>
-          {customTemplates.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
-              {customTemplates.map((ct) => (
-                <div key={ct.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
-                  <button className="glass-btn" style={{ flex: 1, justifyContent: 'space-between', fontSize: 10.5, padding: '3px 7px' }} onClick={() => void applyCustomTemplate(ct)}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ct.name}</span>
-                    <span className="mono" style={{ color: 'var(--muted)', fontSize: 9.5 }}>{ct.aspectRatio}</span>
+            {localCapCutDrafts.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
+                {localCapCutDrafts.slice(0, 6).map((d) => (
+                  <button key={d.draftPath} className="glass-btn" style={{ fontSize: 10, justifyContent: 'space-between' }} onClick={() => void importLocalCapCutDraft(d.draftPath)}>
+                    <span>{d.name}</span>
+                    <span style={{ color: 'var(--cyan)' }}>Mở →</span>
                   </button>
-                  <button className="glass-btn" style={{ padding: '3px 5px' }} onClick={() => void deleteCustomTemplate(ct.id)} title="Xóa mẫu riêng">
-                    <Trash2 size={11} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div style={{ padding: 8, borderRadius: 12, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--cyan)' }}>Universal Template Hub (Đa Nền Tảng)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-            <button className="glass-btn" style={{ fontSize: 10.5 }} onClick={() => univTplInputRef.current?.click()} title="Nhập .capcut, draft_content.json, .fcpxml, .otio, .tcapcut-tpl">
-              <Upload size={11} /> Nhập Mẫu Ngoài
-            </button>
-            <button className="glass-btn" style={{ fontSize: 10.5 }} onClick={() => void exportCurrentAsTemplatePack()} title="Đóng gói dự án hiện tại thành gói .tcapcut-tpl">
-              <Download size={11} color="#34d399" /> Lưu Thành Mẫu
-            </button>
+                ))}
+              </div>
+            )}
           </div>
-          <button
-            className="glass-btn"
-            style={{ fontSize: 10.5 }}
-            onClick={async () => {
-              const res = await engineApi.scanLocalCapCutDrafts();
-              setLocalCapCutDrafts(res.drafts);
-              if (res.drafts.length === 0) setStatusMessage('Không thấy thư mục dự án CapCut cục bộ trên máy này.');
-            }}
-          >
-            <FileJson size={11} color="#a78bfa" /> Quét Dự Án CapCut Có Sẵn Trên Mac
-          </button>
-          {localCapCutDrafts.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
-              {localCapCutDrafts.slice(0, 6).map((d) => (
-                <button key={d.draftPath} className="glass-btn" style={{ fontSize: 10, justifyContent: 'space-between' }} onClick={() => void importLocalCapCutDraft(d.draftPath)}>
-                  <span>📂 {d.name}</span>
-                  <span style={{ color: 'var(--cyan)' }}>Mở →</span>
-                </button>
-              ))}
-            </div>
-          )}
-          <input
-            ref={univTplInputRef}
-            type="file"
-            accept=".capcut,.tcapcut-tpl,.json,.fcpxml,.xml,.otio,.zip,.lottie"
-            style={{ display: 'none' }}
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (f) await importUniversalTemplateFile(f);
-              e.target.value = '';
-            }}
-          />
-        </div>
+        )}
 
-        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        <input
+          ref={univTplInputRef}
+          type="file"
+          accept=".capcut,.tcapcut-tpl,.json,.fcpxml,.xml,.otio,.zip,.lottie"
+          style={{ display: 'none' }}
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (f) await importUniversalTemplateFile(f);
+            e.target.value = '';
+          }}
+        />
+
+        {/* Single-row horizontal category strip so poster thumbnails show immediately */}
+        <div
+          className="glass-scroll"
+          style={{
+            display: 'flex',
+            gap: 4,
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
+            paddingBottom: 4,
+            flexShrink: 0,
+          }}
+        >
           {tplsBundle.categories.map((c) => (
-            <button key={c.id} style={catPillStyle(tplCat === c.id)} onClick={() => { setTplCat(c.id); setVisibleLimit(48); }}>
+            <button
+              key={c.id}
+              style={{ ...catPillStyle(tplCat === c.id), flexShrink: 0, whiteSpace: 'nowrap' }}
+              onClick={() => {
+                setTplCat(c.id);
+                setVisibleLimit(48);
+              }}
+            >
               {c.label}
             </button>
           ))}
         </div>
 
-        {filteredTpls.slice(0, visibleLimit).map((tpl) => (
-          <div
-            key={tpl.id}
-            onClick={() => setTemplateModalPreset(tpl)}
-            style={{
-              borderRadius: 12,
-              overflow: 'hidden',
-              background: 'var(--raised)',
-              border: '1px solid var(--line2)',
-              cursor: 'pointer',
-            }}
-          >
-            <div style={{ position: 'relative' }}>
-              <TemplateLivePreview template={tpl} height={74} compact />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          {filteredTpls.slice(0, visibleLimit).map((tpl) => {
+            const mainSlots = tpl.slots.filter((sl) => sl.trackRole !== 'overlay');
+            const totalSec = (
+              (mainSlots.length > 0 ? mainSlots : tpl.slots).reduce((s, sl) => s + sl.durationUs, 0) / US_PER_SEC
+            ).toFixed(1);
+            return (
               <div
+                key={tpl.id}
+                onClick={() => setTemplateModalPreset(tpl)}
                 style={{
-                  position: 'absolute',
-                  top: 6,
-                  left: 8,
-                  right: 8,
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  background: '#090b10',
+                  border: '1px solid var(--line2)',
+                  cursor: 'pointer',
+                  position: 'relative',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  pointerEvents: 'none',
+                  flexDirection: 'column',
                 }}
+                title={`${tpl.name} — ${tpl.desc}`}
               >
-                <div style={{ display: 'flex', gap: 5 }}>
-                  <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', color: '#fff', padding: '2px 6px', borderRadius: 5 }}>
-                    {tpl.aspectRatio}
-                  </span>
-                  <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', color: '#fff', padding: '2px 6px', borderRadius: 5 }}>
-                    {tpl.slots.length} Cảnh · {tpl.bpm} BPM
-                  </span>
-                </div>
-                <div style={{ pointerEvents: 'auto' }}>
-                  <FavoriteButton id={tpl.id} favoritePresetIds={favoritePresetIds} onToggle={toggleFavoritePreset} />
+                <div style={{ position: 'relative', height: 158, overflow: 'hidden' }}>
+                  <TemplateLivePreview
+                    template={tpl}
+                    height={158}
+                    compact
+                    fillMode="poster"
+                    showPlayHint
+                    showSlotProgress
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      left: 6,
+                      right: 6,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: 9,
+                        fontWeight: 700,
+                        background: 'rgba(8, 10, 16, 0.72)',
+                        backdropFilter: 'blur(6px)',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        color: '#fff',
+                        padding: '1.5px 5.5px',
+                        borderRadius: 5,
+                      }}
+                    >
+                      {tpl.aspectRatio} · {totalSec}s
+                    </span>
+                    <div style={{ pointerEvents: 'auto' }}>
+                      <FavoriteButton id={tpl.id} favoritePresetIds={favoritePresetIds} onToggle={toggleFavoritePreset} />
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: 3,
+                      padding: '22px 7px 6px',
+                      background: 'linear-gradient(to top, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.52) 58%, transparent 100%)',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: '#fff',
+                        lineHeight: 1.25,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                        textShadow: '0 1px 4px rgba(0,0,0,0.85)',
+                      }}
+                    >
+                      {tpl.name}
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        fontSize: 9,
+                        color: 'rgba(226, 232, 240, 0.8)',
+                        marginTop: 2,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {tpl.slots.length} cảnh · {tpl.bpm} BPM
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div style={{ padding: 9, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 700 }}>{tpl.name}</div>
-                <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 2 }}>{tpl.desc}</div>
-              </div>
-              <button className="glass-btn glass-btn-primary" style={{ padding: '5px 9px', fontSize: 11, flexShrink: 0 }}>
-                Dùng Mẫu
-              </button>
-            </div>
-          </div>
-        ))}
+            );
+          })}
+        </div>
         {filteredTpls.length > visibleLimit && (
           <button className="glass-btn" style={{ justifyContent: 'center', fontSize: 11 }} onClick={() => setVisibleLimit((v) => v + 48)}>
             Xem thêm mẫu (+48 · còn {filteredTpls.length - visibleLimit})
@@ -458,7 +557,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
     <>
       <div style={{ padding: 10, borderRadius: 12, background: 'var(--indigo-s)', border: '1px solid var(--indigo)', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--indigo)', display: 'flex', alignItems: 'center', gap: 5 }}>
-          <Sparkles size={13} /> AI Workflow v9.0 (OpusClip + Runway + Factory)
+          <Sparkles size={13} /> AI Workflow v12.0 (OpusClip + Runway + Factory)
         </div>
         <button className="glass-btn glass-btn-primary" style={{ fontSize: 11, justifyContent: 'flex-start' }} onClick={() => setViralClipperOpen(true)}>
           <Flame size={13} color="#fbbf24" /> Long-to-Shorts Viral Clipper 9:16

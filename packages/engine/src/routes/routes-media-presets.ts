@@ -227,6 +227,107 @@ export async function handleMediaPresetsRoutes(
     return true;
   }
 
+  if (pathname === '/api/media/template-demo-pack' && req.method === 'POST') {
+    const body = await readJsonBody(req).catch(() => ({} as { sceneIds?: string[]; category?: string }));
+    const LANDSCAPE_SCENES = new Set([
+      'scene_gaming_esports',
+      'scene_podcast_duo',
+      'scene_tech_laptop',
+      'scene_mountain_sunrise',
+      'scene_ocean_coast',
+      'scene_cinema_stage',
+    ]);
+    const SCENE_LABELS: Record<string, string> = {
+      scene_neon_street: 'Phố Đêm Neon',
+      scene_sports_car: 'Siêu Xe Đêm',
+      scene_concert_stage: 'Sân Khấu Beat',
+      scene_gaming_esports: 'Góc Gaming Esports',
+      scene_morning_coffee: 'Pha Cà Phê Sáng',
+      scene_saigon_vlog: 'Phố Nắng Chiều',
+      scene_brunch_table: 'Bàn Brunch & Matcha',
+      scene_desk_journal: 'Góc Bàn Nhật Ký',
+      scene_creator_host: 'Studio Người Nói',
+      scene_podcast_duo: 'Podcast Đôi Studio',
+      scene_fashion_portrait: 'Chân Dung Lookbook',
+      scene_friends_sunset: 'Kỷ Niệm Hoàng Hôn',
+      scene_tech_laptop: 'Review Công Nghệ',
+      scene_luxury_watch: 'Đồng Hồ Cao Cấp',
+      scene_skincare_bottle: 'Mỹ Phẩm Skincare',
+      scene_sneaker_drop: 'Giày Sneaker Sale',
+      scene_mountain_sunrise: 'Biển Mây Bình Minh',
+      scene_ocean_coast: 'Bờ Biển Hoàng Hôn',
+      scene_interior_before: 'Phòng Trước Makeover',
+      scene_interior_after: 'Phòng Sau Makeover',
+      scene_rainy_window: 'Cửa Kính Đêm Mưa',
+      scene_cinema_stage: 'Sân Khấu Điện Ảnh',
+    };
+    const requested = Array.isArray(body.sceneIds)
+      ? body.sceneIds.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_]+$/.test(s)).slice(0, 16)
+      : [];
+    const fallbackOrder = [
+      'scene_neon_street',
+      'scene_morning_coffee',
+      'scene_fashion_portrait',
+      'scene_tech_laptop',
+      'scene_ocean_coast',
+      'scene_friends_sunset',
+    ];
+    const targetIds = requested.length > 0 ? requested : fallbackOrder;
+    const assets: MediaAsset[] = [];
+    const now = Date.now();
+    targetIds.forEach((sid, idx) => {
+      const fp = path.join(ctx.presetsAssetsDir, 'template-scenes', `${sid}.webp`);
+      if (!fs.existsSync(fp)) return;
+      const stat = fs.statSync(fp);
+      const isLand = LANDSCAPE_SCENES.has(sid);
+      const asset: MediaAsset = {
+        id: `tplscene_${sid}_${now}_${idx}`,
+        name: SCENE_LABELS[sid] ?? sid,
+        kind: 'image',
+        sourcePath: fp,
+        durationUs: 6 * US_PER_SEC,
+        width: isLand ? 960 : 540,
+        height: isLand ? 540 : 960,
+        fps: 30,
+        hasAudio: false,
+        fileSizeBytes: stat.size,
+        createdAt: now,
+        thumbnailStripPath: fp,
+        proxyPath: fp,
+        proxyStatus: 'ready',
+      };
+      ctx.registeredAssets.set(asset.id, asset);
+      assets.push(asset);
+    });
+    if (assets.length === 0) {
+      for (let i = 0; i < DEMO_SCENES_CATALOG.length; i++) {
+        const demo = DEMO_SCENES_CATALOG[i]!;
+        const fp = path.join(ctx.presetsAssetsDir, 'demo', demo.filename);
+        if (!fs.existsSync(fp)) continue;
+        const stat = fs.statSync(fp);
+        const asset: MediaAsset = {
+          id: `demo_tpl_${demo.id}_${now}_${i}`,
+          name: demo.name,
+          kind: 'video',
+          sourcePath: fp,
+          durationUs: Math.round(demo.durationSec * US_PER_SEC),
+          width: demo.width,
+          height: demo.height,
+          fps: 30,
+          hasAudio: false,
+          fileSizeBytes: stat.size,
+          createdAt: now,
+          proxyPath: fp,
+          proxyStatus: 'ready',
+        };
+        ctx.registeredAssets.set(asset.id, asset);
+        assets.push(asset);
+      }
+    }
+    sendJson(req, res, 200, { assets });
+    return true;
+  }
+
   if (pathname === '/api/media/proxy' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const project = ctx.db.getProject(body.projectId);

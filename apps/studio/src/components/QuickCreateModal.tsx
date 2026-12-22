@@ -26,7 +26,9 @@ import {
   type VideoTemplatePreset,
 } from '@t-capcut/presets/templates';
 import type { AspectRatioPreset } from '@t-capcut/schema';
+import { assetMediaUrl } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
+import { TemplateDemoPlayer } from './TemplateDemoPlayer';
 import { TemplateLivePreview } from './TemplateLivePreview';
 
 const MONTAGE_STYLES: Array<{ id: AutoMontageStyle; name: string; desc: string }> = [
@@ -86,6 +88,21 @@ export const QuickCreateModal: React.FC = () => {
     () => Object.values(project?.assets ?? {}).filter((a) => a.kind === 'video' || a.kind === 'image'),
     [project]
   );
+
+  const pickedSlotImageUrls = useMemo(() => {
+    if (pickedAssetIds.length === 0) return undefined;
+    const urls: Record<number, string> = {};
+    let hasAny = false;
+    selectedTpl.slots.forEach((_, idx) => {
+      const aid = pickedAssetIds[idx % pickedAssetIds.length];
+      const matched = projectVisualAssets.find((a) => a.id === aid);
+      if (matched && matched.kind === 'image') {
+        urls[idx] = assetMediaUrl(matched.id, 'source');
+        hasAny = true;
+      }
+    });
+    return hasAny ? urls : undefined;
+  }, [pickedAssetIds, projectVisualAssets, selectedTpl]);
 
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -171,9 +188,9 @@ export const QuickCreateModal: React.FC = () => {
 
         {/* Body */}
         {tab === 'templates' && (
-          <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 370px', minHeight: 0 }}>
+          <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 396px', minHeight: 0, overflow: 'hidden' }}>
             {/* Left: Filter + Template Grid */}
-            <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden', borderRight: '1px solid var(--line)' }}>
               <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 9, borderBottom: '1px solid var(--line)' }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <div style={{ position: 'relative', flex: 1 }}>
@@ -207,12 +224,12 @@ export const QuickCreateModal: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="glass-scroll" style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 2 }}>
+                <div className="glass-scroll" style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 4, flexWrap: 'nowrap' }}>
                   {TEMPLATE_CATEGORIES.map((c) => (
                     <button
                       key={c.id}
                       className={`glass-btn ${cat === c.id ? 'glass-btn-active' : ''}`}
-                      style={{ padding: '3px 9px', fontSize: 11.5, borderRadius: 99 }}
+                      style={{ padding: '3px 9px', fontSize: 11.5, borderRadius: 99, flexShrink: 0, whiteSpace: 'nowrap' }}
                       onClick={() => setCat(c.id)}
                     >
                       {c.label}
@@ -225,21 +242,26 @@ export const QuickCreateModal: React.FC = () => {
                 className="glass-scroll"
                 style={{
                   flex: 1,
+                  minHeight: 0,
                   overflowY: 'auto',
+                  overflowX: 'hidden',
                   padding: 14,
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                  gap: 10,
-                  alignContent: 'start',
                 }}
               >
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                    gap: 12,
+                    alignItems: 'stretch',
+                  }}
+                >
                 {filteredTemplates.slice(0, visibleLimit).map((tpl) => {
                   const isSel = selectedTpl.id === tpl.id;
                   const isFav = favoritePresetIds.includes(tpl.id);
+                  const mainSlots = tpl.slots.filter((s) => s.trackRole !== 'overlay');
                   const totalSec = (
-                    tpl.slots
-                      .filter((s) => s.trackRole !== 'overlay')
-                      .reduce((m, s) => m + s.durationUs, 0) / 1_000_000
+                    (mainSlots.length > 0 ? mainSlots : tpl.slots).reduce((m, s) => m + s.durationUs, 0) / 1_000_000
                   ).toFixed(1);
                   return (
                     <div
@@ -252,6 +274,7 @@ export const QuickCreateModal: React.FC = () => {
                       }}
                       style={{
                         padding: 0,
+                        borderRadius: 14,
                         overflow: 'hidden',
                         cursor: 'pointer',
                         borderColor: isSel ? 'var(--accent)' : undefined,
@@ -260,26 +283,40 @@ export const QuickCreateModal: React.FC = () => {
                         flexDirection: 'column',
                       }}
                     >
-                      <div style={{ position: 'relative' }}>
-                        <TemplateLivePreview template={tpl} height={88} compact />
-                        <div style={{ position: 'absolute', top: 6, left: 6, right: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
-                          <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, background: 'rgba(0,0,0,0.68)', color: '#fff', padding: '1px 6px', borderRadius: 5 }}>
+                      <div style={{ position: 'relative', height: 176, minHeight: 176, flexShrink: 0, overflow: 'hidden', background: '#090b10' }}>
+                        <TemplateLivePreview
+                          template={tpl}
+                          height={176}
+                          compact
+                          fillMode="poster"
+                          showPlayHint
+                          showSlotProgress
+                        />
+                        <div style={{ position: 'absolute', top: 7, left: 7, right: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              background: 'rgba(8,10,16,0.72)',
+                              backdropFilter: 'blur(6px)',
+                              border: '1px solid rgba(255,255,255,0.12)',
+                              color: '#fff',
+                              padding: '1.5px 6px',
+                              borderRadius: 5,
+                            }}
+                          >
                             {tpl.aspectRatio} · {totalSec}s
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}>
-                            {tpl.id.startsWith('tpl_v7_') && (
-                              <span style={{ fontSize: 9, fontWeight: 700, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
-                                v7 Pro
-                              </span>
-                            )}
                             {tpl.id.startsWith('tpl_cc_') && (
-                              <span style={{ fontSize: 9, fontWeight: 700, background: 'var(--accent)', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
+                              <span style={{ fontSize: 8.5, fontWeight: 700, background: 'var(--accent)', color: '#fff', padding: '1.5px 5px', borderRadius: 4 }}>
                                 CapCut
                               </span>
                             )}
                             <button
                               className="glass-btn"
-                              style={{ padding: '2px 4px', border: 'none', background: 'rgba(0,0,0,0.55)' }}
+                              style={{ padding: '3px 5px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(8,10,16,0.62)' }}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleFavoritePreset(tpl.id);
@@ -292,9 +329,35 @@ export const QuickCreateModal: React.FC = () => {
                         </div>
                       </div>
                       <div style={{ padding: '9px 10px 10px', display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 650, color: 'var(--text)' }}>{tpl.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.35 }}>{tpl.desc}</div>
-                        <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4, fontSize: 10.5, color: 'var(--dim)' }}>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 650,
+                            lineHeight: 1.3,
+                            color: 'var(--text)',
+                            display: '-webkit-box',
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden',
+                          }}
+                          title={tpl.name}
+                        >
+                          {tpl.name}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 10.5,
+                            color: 'var(--muted)',
+                            lineHeight: 1.35,
+                            display: '-webkit-box',
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          {tpl.desc}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4, fontSize: 10, color: 'var(--dim)' }}>
                           <span>{tpl.slots.length} cảnh</span>
                           <span>·</span>
                           <span>{tpl.texts.length} chữ</span>
@@ -305,8 +368,9 @@ export const QuickCreateModal: React.FC = () => {
                     </div>
                   );
                 })}
+                </div>
                 {filteredTemplates.length > visibleLimit && (
-                  <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'center', paddingTop: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 12 }}>
                     <button
                       className="glass-btn"
                       style={{ padding: '6px 16px', fontSize: 11.5, fontWeight: 600 }}
@@ -320,10 +384,14 @@ export const QuickCreateModal: React.FC = () => {
             </div>
 
             {/* Right: Instant Fast-Fill Configurator */}
-            <div className="glass-scroll" style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }}>
-                <TemplateLivePreview template={selectedTpl} height={138} autoPlay />
-              </div>
+            <div className="glass-scroll" style={{ padding: 16, minWidth: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <TemplateDemoPlayer
+                template={selectedTpl}
+                height={232}
+                autoPlay
+                textOverrides={textOverrides}
+                slotImageUrls={pickedSlotImageUrls}
+              />
               <div>
                 <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   Cấu Hình Nhanh Mẫu Đang Chọn
@@ -375,10 +443,12 @@ export const QuickCreateModal: React.FC = () => {
                         <button
                           key={a.id}
                           className={`glass-btn ${active ? 'glass-btn-active' : ''}`}
-                          style={{ fontSize: 11, padding: '3px 8px' }}
+                          style={{ fontSize: 11, padding: '3px 8px', maxWidth: 176 }}
                           onClick={() => toggleAssetPick(a.id)}
+                          title={a.name}
                         >
-                          <Film size={11} /> {a.name.slice(0, 18)}
+                          <Film size={11} style={{ flexShrink: 0 }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
                         </button>
                       );
                     })}

@@ -177,6 +177,11 @@ export const engineApi = {
       body: JSON.stringify({ commandId }),
     }),
   createSampleMedia: () => reqJson<{ asset: MediaAsset }>('/api/media/sample', { method: 'POST', body: '{}' }),
+  createTemplateDemoPack: (sceneIds: string[], category?: string) =>
+    reqJson<{ assets: MediaAsset[] }>('/api/media/template-demo-pack', {
+      method: 'POST',
+      body: JSON.stringify({ sceneIds, category }),
+    }),
   uploadMedia: async (file: File): Promise<{ asset: MediaAsset }> => {
     const res = await fetch(`${API_BASE}/api/media/upload?name=${encodeURIComponent(file.name)}`, {
       method: 'POST',

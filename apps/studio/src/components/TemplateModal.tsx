@@ -3,8 +3,10 @@ import { Film, Sparkles, Type, Upload, Wand2, X, Zap, ZoomIn } from 'lucide-reac
 import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
 import { AUDIO_BY_ID } from '@t-capcut/presets/core';
 import { LUT_BY_ID } from '@t-capcut/presets/luts';
+import { assetMediaUrl, engineApi } from '../engine/api';
+import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
 import { useEditorStore } from '../store/useEditorStore';
-import { TemplateLivePreview } from './TemplateLivePreview';
+import { TemplateDemoPlayer } from './TemplateDemoPlayer';
 
 export const TemplateModal: React.FC = () => {
   const project = useEditorStore((s) => s.project);
@@ -24,6 +26,8 @@ export const TemplateModal: React.FC = () => {
   const [slotMap, setSlotMap] = useState<Record<number, string>>({});
   const [slotSlipUs, setSlotSlipUs] = useState<Record<number, number>>({});
   const [textOverrides, setTextOverrides] = useState<Record<number, string>>({});
+  const [focusedSlotIdx, setFocusedSlotIdx] = useState<number | null>(null);
+  const [loadingDemoPack, setLoadingDemoPack] = useState(false);
 
   // Reset modal overrides cleanly whenever a different template is opened
   useEffect(() => {
@@ -31,12 +35,36 @@ export const TemplateModal: React.FC = () => {
     setSlotMap({});
     setSlotSlipUs({});
     setTextOverrides({});
+    setFocusedSlotIdx(null);
   }, [template?.id]);
 
   const visualAssets: MediaAsset[] = useMemo(() => {
     if (!project) return [];
     return Object.values(project.assets).filter((a) => a.kind === 'video' || a.kind === 'image');
   }, [project]);
+
+  const templateSceneIds = useMemo(
+    () => (template ? resolveTemplateSceneIds(template) : []),
+    [template]
+  );
+
+  // Pass user's explicitly selected image assets into the live Demo Player so changes appear in real time
+  const slotImageUrls = useMemo(() => {
+    if (!template) return undefined;
+    const urls: Record<number, string> = {};
+    let hasAny = false;
+    template.slots.forEach((_, idx) => {
+      const explicitId = slotMap[idx];
+      const matched = explicitId
+        ? visualAssets.find((a) => a.id === explicitId)
+        : undefined;
+      if (matched && matched.kind === 'image') {
+        urls[idx] = assetMediaUrl(matched.id, 'source');
+        hasAny = true;
+      }
+    });
+    return hasAny ? urls : undefined;
+  }, [template, slotMap, visualAssets]);
 
   if (!template && !importReport) return null;
 
@@ -157,6 +185,19 @@ export const TemplateModal: React.FC = () => {
   };
 
   const handleQuickDemoBuild = async () => {
+    setLoadingDemoPack(true);
+    try {
+      const pack = await engineApi.createTemplateDemoPack(templateSceneIds, template.category);
+      if (pack.assets.length > 0) {
+        const resolved = template.slots.map((_, idx) => pack.assets[idx % pack.assets.length]!);
+        await applyTemplateProject(template, resolved, { slotSlipUs, textOverrides });
+        return;
+      }
+    } catch {
+      // Fallback to single demo sample below
+    } finally {
+      setLoadingDemoPack(false);
+    }
     await createDemoSample();
     const freshProj = useEditorStore.getState().project;
     const assets = freshProj
@@ -187,8 +228,8 @@ export const TemplateModal: React.FC = () => {
         className="nle-content-surface"
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 'min(720px, 95vw)',
-          maxHeight: '88vh',
+          width: 'min(820px, 95vw)',
+          maxHeight: '90vh',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 20,
@@ -239,9 +280,17 @@ export const TemplateModal: React.FC = () => {
         </div>
 
         <div className="glass-scroll" style={{ padding: 18, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }}>
-            <TemplateLivePreview template={template} height={140} autoPlay />
-          </div>
+          <TemplateDemoPlayer
+            template={template}
+            height={268}
+            autoPlay
+            textOverrides={textOverrides}
+            slotImageUrls={slotImageUrls}
+            onSelectSlot={(idx) => {
+              setModalTab('slots');
+              setFocusedSlotIdx(idx);
+            }}
+          />
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5 }}>
             <span className="liquid-glass-pill" style={{ padding: '4px 10px' }}>
               Khung: <strong>{template.aspectRatio}</strong>
@@ -288,11 +337,13 @@ export const TemplateModal: React.FC = () => {
               >
                 <Upload size={12} color="#22d3ee" /> Tải Media Từ Máy
               </button>
-              {visualAssets.length === 0 && (
-                <button className="glass-btn glass-btn-primary" onClick={() => void handleQuickDemoBuild()}>
-                  <Sparkles size={13} /> Dùng Thử Với Video Mẫu
-                </button>
-              )}
+              <button
+                className={`glass-btn ${visualAssets.length === 0 ? 'glass-btn-primary' : ''}`}
+                disabled={loadingDemoPack}
+                onClick={() => void handleQuickDemoBuild()}
+              >
+                <Sparkles size={13} /> {loadingDemoPack ? 'Đang nạp cảnh mẫu...' : 'Dùng Thử Với Cảnh Mẫu HD'}
+              </button>
               {visualAssets.length > 0 && (
                 <button className="glass-btn" onClick={handleAutoFill}>
                   Auto-Fill ({visualAssets.length})
@@ -339,38 +390,99 @@ export const TemplateModal: React.FC = () => {
               {template.slots.map((slot, idx) => {
                 const selectedId =
                   slotMap[idx] ?? (visualAssets.length > 0 ? visualAssets[idx % visualAssets.length]!.id : '');
+                const matchedAsset = visualAssets.find((a) => a.id === selectedId);
+                const sceneInfo = SCENE_BY_ID[templateSceneIds[idx] ?? 'scene_neon_street'];
+                const isFocused = focusedSlotIdx === idx;
                 return (
                   <div
                     key={slot.id}
+                    onClick={() => setFocusedSlotIdx(idx)}
                     style={{
                       padding: 10,
                       borderRadius: 12,
-                      background: 'var(--raised)',
-                      border: '1px solid var(--line2)',
+                      background: isFocused ? 'var(--accent-s)' : 'var(--raised)',
+                      border: isFocused ? '1px solid var(--accent)' : '1px solid var(--line2)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 6,
+                      gap: 7,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, fontWeight: 600 }}>
-                      <span>
-                        #{idx + 1} · {slot.label}
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="mono" style={{ color: 'var(--cyan)' }}>
-                          {(slot.durationUs / US_PER_SEC).toFixed(2)}s
-                        </span>
-                        <button
-                          className="glass-btn"
-                          style={{ padding: '2px 6px', fontSize: 10 }}
-                          onClick={() => {
-                            pendingSlotIdxRef.current = idx;
-                            slotUploadRef.current?.click();
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <div
+                        style={{
+                          width: 48,
+                          height: 48,
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          flexShrink: 0,
+                          position: 'relative',
+                          border: '1px solid var(--line2)',
+                          background: '#090b10',
+                          ...(matchedAsset?.kind === 'video' && matchedAsset.thumbnailStripPath
+                            ? {
+                                backgroundImage: `url(${assetMediaUrl(matchedAsset.id, 'strip')})`,
+                                backgroundSize: 'auto 100%',
+                                backgroundPosition: 'left center',
+                                backgroundRepeat: 'no-repeat',
+                              }
+                            : {}),
+                        }}
+                      >
+                        {!(matchedAsset?.kind === 'video' && matchedAsset.thumbnailStripPath) && (
+                          <img
+                            src={
+                              matchedAsset?.kind === 'image'
+                                ? assetMediaUrl(matchedAsset.id, 'source')
+                                : sceneInfo?.url
+                            }
+                            alt={slot.label}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                          />
+                        )}
+                        <span
+                          className="mono"
+                          style={{
+                            position: 'absolute',
+                            bottom: 2,
+                            left: 2,
+                            fontSize: 8.5,
+                            fontWeight: 700,
+                            padding: '0.5px 4px',
+                            borderRadius: 4,
+                            background: 'rgba(6,8,14,0.78)',
+                            color: '#fff',
                           }}
-                          title="Tải video/ảnh riêng cho cảnh này"
                         >
-                          <Upload size={10} /> Tải
-                        </button>
+                          #{idx + 1}
+                        </span>
+                      </div>
+
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 650 }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {slot.label}
+                          </span>
+                          <span className="mono" style={{ color: 'var(--cyan)', flexShrink: 0, fontSize: 10.5 }}>
+                            {(slot.durationUs / US_PER_SEC).toFixed(2)}s
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 3, gap: 6 }}>
+                          <span style={{ fontSize: 10.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {slot.trackRole === 'overlay' ? 'Lớp phủ (Overlay)' : `Cảnh mẫu: ${sceneInfo?.label ?? 'Studio'}`}
+                          </span>
+                          <button
+                            className="glass-btn"
+                            style={{ padding: '2px 6px', fontSize: 10 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              pendingSlotIdxRef.current = idx;
+                              slotUploadRef.current?.click();
+                            }}
+                            title="Tải video/ảnh riêng cho cảnh này"
+                          >
+                            <Upload size={10} /> Tải
+                          </button>
+                        </div>
                       </div>
                     </div>
                     <select
@@ -378,7 +490,7 @@ export const TemplateModal: React.FC = () => {
                       value={selectedId}
                       onChange={(e) => setSlotMap((prev) => ({ ...prev, [idx]: e.target.value }))}
                     >
-                      {visualAssets.length === 0 && <option value="">-- Bấm + Tải hoặc Dùng Thử Với Video Mẫu --</option>}
+                      {visualAssets.length === 0 && <option value="">-- Đang dùng cảnh mẫu HD · Bấm Tải để thay clip --</option>}
                       {visualAssets.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name} ({(a.durationUs / US_PER_SEC).toFixed(1)}s)
@@ -386,16 +498,16 @@ export const TemplateModal: React.FC = () => {
                       ))}
                     </select>
                     {(() => {
-                      const matchedAsset = visualAssets.find((a) => a.id === selectedId);
                       const maxSlipSec = Math.max(0, ((matchedAsset?.durationUs ?? 0) - slot.durationUs) / US_PER_SEC);
                       if (!matchedAsset || maxSlipSec <= 0.2) return null;
                       const curSlipSec = (slotSlipUs[idx] ?? 0) / US_PER_SEC;
                       return (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: 'var(--text-secondary)' }}>
-                          <span>In: {curSlipSec.toFixed(1)}s</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                          <span className="mono" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>In: {curSlipSec.toFixed(1)}s</span>
                           <input
                             type="range"
                             className="glass-slider"
+                            style={{ flex: 1, minWidth: 0 }}
                             min={0}
                             max={maxSlipSec}
                             step={0.1}
@@ -405,11 +517,11 @@ export const TemplateModal: React.FC = () => {
                         </div>
                       );
                     })()}
-                    <div style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                      {slot.transitionId && <span>⇄ {slot.transitionId}</span>}
-                      {slot.vfxId && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><Sparkles size={10} /> {slot.vfxId}</span>}
-                      {slot.speedMode === 'curve' && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><Zap size={10} /> Curve ({slot.speedPreset})</span>}
-                      {slot.kenBurnsZoom && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><ZoomIn size={10} /> Ken Burns</span>}
+                    <div style={{ fontSize: 10, color: '#cbd5e1', display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                      {slot.transitionId && <span style={{ background: 'rgba(255,255,255,0.08)', padding: '1px 6px', borderRadius: 5 }}>⇄ {slot.transitionId}</span>}
+                      {slot.vfxId && <span style={{ background: 'rgba(255,255,255,0.08)', padding: '1px 6px', borderRadius: 5, display: 'inline-flex', alignItems: 'center', gap: 3 }}><Sparkles size={10} color="#38bdf8" /> {slot.vfxId}</span>}
+                      {slot.speedMode === 'curve' && <span style={{ background: 'rgba(255,255,255,0.08)', padding: '1px 6px', borderRadius: 5, display: 'inline-flex', alignItems: 'center', gap: 3 }}><Zap size={10} color="#fbbf24" /> Curve ({slot.speedPreset})</span>}
+                      {slot.kenBurnsZoom && <span style={{ background: 'rgba(255,255,255,0.08)', padding: '1px 6px', borderRadius: 5, display: 'inline-flex', alignItems: 'center', gap: 3 }}><ZoomIn size={10} color="#34d399" /> Ken Burns</span>}
                     </div>
                   </div>
                 );

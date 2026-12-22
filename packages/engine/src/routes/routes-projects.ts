@@ -195,26 +195,88 @@ export async function handleProjectRoutes(
       }
     }
     if (slotAssets.length === 0) {
-      for (const demo of DEMO_SCENES_CATALOG) {
-        const fp = path.join(ctx.presetsAssetsDir, 'demo', demo.filename);
+      const CATEGORY_SCENES: Record<string, string[]> = {
+        beatsync: ['scene_neon_street', 'scene_sports_car', 'scene_concert_stage', 'scene_fashion_portrait', 'scene_sneaker_drop', 'scene_friends_sunset'],
+        vlog: ['scene_morning_coffee', 'scene_saigon_vlog', 'scene_brunch_table', 'scene_desk_journal', 'scene_friends_sunset', 'scene_fashion_portrait'],
+        talking_head: ['scene_creator_host', 'scene_podcast_duo', 'scene_tech_laptop', 'scene_desk_journal'],
+        commercial: ['scene_tech_laptop', 'scene_luxury_watch', 'scene_sneaker_drop', 'scene_skincare_bottle', 'scene_interior_after'],
+        ecommerce: ['scene_sneaker_drop', 'scene_skincare_bottle', 'scene_luxury_watch', 'scene_fashion_portrait', 'scene_tech_laptop'],
+        travel: ['scene_mountain_sunrise', 'scene_ocean_coast', 'scene_friends_sunset', 'scene_saigon_vlog', 'scene_rainy_window'],
+        intro_outro: ['scene_cinema_stage', 'scene_neon_street', 'scene_mountain_sunrise', 'scene_tech_laptop', 'scene_sports_car'],
+        gaming: ['scene_gaming_esports', 'scene_neon_street', 'scene_concert_stage', 'scene_sports_car'],
+        slideshow: ['scene_friends_sunset', 'scene_fashion_portrait', 'scene_brunch_table', 'scene_ocean_coast', 'scene_morning_coffee', 'scene_saigon_vlog'],
+        splitscreen: ['scene_interior_before', 'scene_interior_after', 'scene_creator_host', 'scene_podcast_duo', 'scene_fashion_portrait', 'scene_neon_street'],
+        collage: ['scene_fashion_portrait', 'scene_morning_coffee', 'scene_friends_sunset', 'scene_brunch_table', 'scene_saigon_vlog', 'scene_skincare_bottle'],
+        quotes: ['scene_rainy_window', 'scene_desk_journal', 'scene_ocean_coast', 'scene_mountain_sunrise', 'scene_saigon_vlog'],
+      };
+      const LANDSCAPE_SCENES = new Set([
+        'scene_gaming_esports',
+        'scene_podcast_duo',
+        'scene_tech_laptop',
+        'scene_mountain_sunrise',
+        'scene_ocean_coast',
+        'scene_cinema_stage',
+      ]);
+      const basePool = CATEGORY_SCENES[tpl.category] ?? CATEGORY_SCENES.beatsync!;
+      const now = Date.now();
+      tpl.slots.forEach((slot, idx) => {
+        const hay = `${tpl.name} ${slot.label}`.toLowerCase();
+        let sid = basePool[idx % basePool.length]!;
+        if (/(before|trước|gốc)/.test(hay)) sid = 'scene_interior_before';
+        else if (/(after|sau|makeover|thành phẩm)/.test(hay)) sid = 'scene_interior_after';
+        else if (/(cà phê|coffee|latte|sáng)/.test(hay)) sid = 'scene_morning_coffee';
+        else if (/(podcast|phỏng vấn)/.test(hay)) sid = 'scene_podcast_duo';
+        else if (/(đồng hồ|watch|luxury)/.test(hay)) sid = 'scene_luxury_watch';
+        else if (/(skincare|serum|mỹ phẩm)/.test(hay)) sid = 'scene_skincare_bottle';
+        else if (/(sneaker|giày|sale|chốt đơn)/.test(hay)) sid = 'scene_sneaker_drop';
+        else if (/(laptop|tech|công nghệ|review)/.test(hay)) sid = 'scene_tech_laptop';
+        const fp = path.join(ctx.presetsAssetsDir, 'template-scenes', `${sid}.webp`);
         if (fs.existsSync(fp)) {
           const stat = fs.statSync(fp);
+          const isLand = LANDSCAPE_SCENES.has(sid);
           const asset: MediaAsset = {
-            id: `demo_qc_${demo.id}`,
-            name: demo.name,
-            kind: 'video',
+            id: `tplscene_qc_${sid}_${now}_${idx}`,
+            name: slot.label || sid,
+            kind: 'image',
             sourcePath: fp,
-            durationUs: Math.round(demo.durationSec * US_PER_SEC),
-            width: demo.width,
-            height: demo.height,
+            durationUs: 6 * US_PER_SEC,
+            width: isLand ? 960 : 540,
+            height: isLand ? 540 : 960,
             fps: 30,
             hasAudio: false,
             fileSizeBytes: stat.size,
-            createdAt: Date.now(),
+            createdAt: now,
+            thumbnailStripPath: fp,
+            proxyPath: fp,
             proxyStatus: 'ready',
           };
           ctx.registeredAssets.set(asset.id, asset);
           slotAssets.push(asset);
+        }
+      });
+      if (slotAssets.length === 0) {
+        for (const demo of DEMO_SCENES_CATALOG) {
+          const fp = path.join(ctx.presetsAssetsDir, 'demo', demo.filename);
+          if (fs.existsSync(fp)) {
+            const stat = fs.statSync(fp);
+            const asset: MediaAsset = {
+              id: `demo_qc_${demo.id}`,
+              name: demo.name,
+              kind: 'video',
+              sourcePath: fp,
+              durationUs: Math.round(demo.durationSec * US_PER_SEC),
+              width: demo.width,
+              height: demo.height,
+              fps: 30,
+              hasAudio: false,
+              fileSizeBytes: stat.size,
+              createdAt: Date.now(),
+              proxyPath: fp,
+              proxyStatus: 'ready',
+            };
+            ctx.registeredAssets.set(asset.id, asset);
+            slotAssets.push(asset);
+          }
         }
       }
     }
