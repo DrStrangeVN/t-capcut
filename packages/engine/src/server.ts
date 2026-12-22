@@ -1,3 +1,4 @@
+import { ExportFrameBuffer } from './export-buffer.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -269,14 +270,23 @@ export class TCapCutEngineServer {
     };
     this.exportJobs.set(jobId, job);
 
-    const waitForJobCompletion = () =>
+    const waitForJobCompletion = (onAdvance: () => void) =>
       new Promise<ExportResult>((resolve, reject) => {
         if (job.status === 'done' && job.result) {
           resolve(job.result);
           return;
         }
+        let lastTime = 0;
+        let lastSize = 0;
         const listener: ExportJobListener = (ev, data) => {
-          if (ev === 'done') {
+          if (ev === 'progress') {
+            const { outTimeUs, totalSizeBytes } = job.progress;
+            if (outTimeUs > lastTime || totalSizeBytes > lastSize) {
+              lastTime = Math.max(lastTime, outTimeUs);
+              lastSize = Math.max(lastSize, totalSizeBytes);
+              onAdvance();
+            }
+          } else if (ev === 'done') {
             job.listeners.delete(listener);
             resolve((data as { result: ExportResult }).result);
           } else if (ev === 'error' || ev === 'cancelled') {
@@ -494,7 +504,7 @@ export class TCapCutEngineServer {
       }
       const accept = crypto.createHash('sha1').update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-      let buf: Buffer = Buffer.alloc(0);
+      const incoming = new ExportFrameBuffer();
       let processing = false;
       let fragOpcode = 0;
       let fragChunks: Buffer[] = [];
@@ -511,7 +521,8 @@ export class TCapCutEngineServer {
         if (processing) return;
         processing = true;
         try {
-          while (buf.length >= 2) {
+          while (incoming.bytes.length >= 2) {
+            const buf = incoming.bytes;
             const b0 = buf[0]!;
             const b1 = buf[1]!;
             const fin = (b0 & 0x80) !== 0;
@@ -535,7 +546,7 @@ export class TCapCutEngineServer {
               const mask = buf.subarray(offset, offset + 4);
               for (let i = 0; i < payload.length; i++) payload[i] = payload[i]! ^ mask[i & 3]!;
             }
-            buf = buf.subarray(offset + maskLen + payloadLen);
+            incoming.consume(offset + maskLen + payloadLen);
             if (opcode === 0x8) {
               socket.end();
               return;
@@ -575,7 +586,7 @@ export class TCapCutEngineServer {
         }
       };
       socket.on('data', (chunk: Buffer) => {
-        buf = Buffer.concat([buf, chunk]);
+        incoming.append(chunk);
         void drainFrames();
       });
     });

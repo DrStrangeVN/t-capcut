@@ -20,7 +20,7 @@ export interface HeadlessWysiwygRenderOptions {
   rangeEndUs?: number | null;
   preferWebCodecs?: boolean;
   timeoutMs?: number;
-  waitForJobCompletion: () => Promise<ExportResult>;
+  waitForJobCompletion: (onAdvance: () => void) => Promise<ExportResult>;
 }
 
 const MACOS_CHROMIUM_CANDIDATES = [
@@ -115,10 +115,10 @@ export async function runHeadlessBrowserWysiwygRender(
   let timer: NodeJS.Timeout | null = null;
   try {
     const result = await Promise.race([
-      opts.waitForJobCompletion(),
+      opts.waitForJobCompletion(() => timer?.refresh()),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          reject(new Error(`Headless WYSIWYG render timed out after ${Math.round(timeoutMs / 1000)}s`));
+          reject(new Error(`Headless WYSIWYG render made no progress for ${Math.round(timeoutMs / 1000)}s`));
         }, timeoutMs);
       }),
       new Promise<never>((_, reject) => {
