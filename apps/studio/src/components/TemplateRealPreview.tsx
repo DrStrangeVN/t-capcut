@@ -23,6 +23,10 @@ export interface TemplateRealPreviewProps {
   slotAssets: Array<MediaAsset | null>;
   slotSlipUs?: Record<number, number>;
   textOverrides?: Record<number, string>;
+  lutIntensity?: number;
+  pacingScale?: number;
+  musicVolume?: number;
+  keepOriginalAudio?: boolean;
   /** When changed to a non-null slot index, seeks the live WebGL preview directly into that slot. */
   focusSlotIdx?: number | null;
   /** Increment to force re-seeking to focusSlotIdx (e.g. when scrubbing slot slip). */
@@ -47,6 +51,10 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
   slotAssets,
   slotSlipUs,
   textOverrides,
+  lutIntensity,
+  pacingScale,
+  musicVolume,
+  keepOriginalAudio,
   focusSlotIdx = null,
   seekTrigger = 0,
   height = 380,
@@ -104,6 +112,10 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
     const proj = applyVideoTemplateToProject(base, template, resolvedAssets, null, {
       slotSlipUs,
       textOverrides,
+      lutIntensity,
+      pacingScale,
+      musicVolume,
+      keepOriginalAudio,
     });
 
     const clips = Object.values(proj.clips);
@@ -124,7 +136,7 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
       clips.reduce((acc, c) => Math.max(acc, c.timelineStartUs + c.durationUs), 0)
     );
     return { previewProject: proj, totalDurationUs: maxUs, slotRanges: ranges };
-  }, [template, slotAssets, slotSlipUs, textOverrides, fallbackSceneIds]);
+  }, [template, slotAssets, slotSlipUs, textOverrides, lutIntensity, pacingScale, musicVolume, keepOriginalAudio, fallbackSceneIds]);
 
   const musicPreset = AUDIO_BY_ID[template.musicId];
   const musicUrl = musicPreset ? presetAudioStreamUrl(musicPreset.filename) : null;
@@ -274,14 +286,14 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
     const audio = audioRef.current;
     if (!audio) return;
     audio.muted = muted;
-    audio.volume = 0.72;
+    audio.volume = Math.max(0, Math.min(1, musicVolume ?? 0.72));
     if (isPlaying && !muted && musicUrl) {
       audio.currentTime = (curTimeUsRef.current / US_PER_SEC) % Math.max(1, audio.duration || 30);
       void audio.play().catch(() => {});
     } else {
       audio.pause();
     }
-  }, [isPlaying, muted, musicUrl]);
+  }, [isPlaying, muted, musicUrl, musicVolume]);
 
   // Main real-time WebGL2 + Overlay2D render loop
   useEffect(() => {
@@ -597,7 +609,7 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
         )}
       </div>
 
-      {musicUrl && <audio ref={audioRef} src={musicUrl} loop preload="none" style={{ display: 'none' }} />}
+      {musicUrl && <audio ref={audioRef} src={musicUrl} loop preload="auto" style={{ display: 'none' }} />}
     </div>
   );
 };

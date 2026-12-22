@@ -64,7 +64,7 @@ test('all creative catalog counts, unique IDs, and cross-references match v8.0.0
   assert.equal(AUDIO_MUSIC_CATALOG.length, 45);
   assert.equal(AUDIO_SFX_CATALOG.length, 100);
   assert.equal(STOCK_MEDIA_CATALOG.length, 32);
-  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 38);
+  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 48);
   assert.equal(CAPCUT_CLONED_TEMPLATES.length, 38);
   assert.equal(SUB_TEMPLATES_CATALOG.length, 32);
   assert.ok(CLIP_ANIM_IN_CATALOG.length + CLIP_ANIM_OUT_CATALOG.length + CLIP_ANIM_COMBO_CATALOG.length >= 48);
@@ -198,6 +198,28 @@ test('applyVideoTemplateToProject stamps slot metadata, applies Brand Kit idempo
   assert.equal(videoClips[0]!.templateSlotIndex, 0);
   assert.equal(videoClips[0]!.templateSlotLabel, tpl.slots[0]!.label);
   assert.ok(allClips.some((c) => c.kind === 'text' && c.text?.text === 'FLASH SALE 99K'));
+
+  // Verify distinct CapCut speed-ramp curves + live Stage-2 customization options (lutIntensity, keepOriginalAudio, pacingScale, musicVolume)
+  const velTpl = VIDEO_TEMPLATES_CATALOG.find((t) => t.id === 'tpl_velocity_edit')!;
+  const velProj = applyVideoTemplateToProject(base, velTpl, [mockA, mockB], mockMus, {
+    lutIntensity: 0.45,
+    keepOriginalAudio: false,
+    musicVolume: 0.55,
+    pacingScale: 1.25,
+  });
+  const velClips = Object.values(velProj.clips)
+    .filter((c) => c.kind === 'video' || c.kind === 'image')
+    .sort((a, b) => (a.templateSlotIndex ?? 0) - (b.templateSlotIndex ?? 0));
+  const velAudio = Object.values(velProj.clips).find((c) => c.kind === 'audio');
+  assert.equal(velAudio?.audio.volume, 0.55);
+  assert.equal(velClips[0]!.speed.presetName, 'hero');
+  assert.equal(velClips[1]!.speed.presetName, 'montage');
+  assert.equal(velClips[3]!.speed.presetName, 'bullet');
+  assert.notDeepEqual(velClips[0]!.speed.curvePoints, velClips[1]!.speed.curvePoints);
+  assert.notDeepEqual(velClips[1]!.speed.curvePoints, velClips[3]!.speed.curvePoints);
+  assert.equal(velClips[0]!.colorGrade.lutIntensity, 0.45);
+  assert.equal(velClips[0]!.audio.muted, true);
+  assert.equal(velClips[0]!.durationUs, Math.round(velTpl.slots[0]!.durationUs / 1.25));
 
   // Sub-template insertion
   const subRes = insertSubTemplateAtPlayhead(updated, 'sub_v7_intro_glass', 0, { titleOverride: 'XIN CHÀO' });

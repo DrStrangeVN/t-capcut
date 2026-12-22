@@ -60,6 +60,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
 
   const [lutCat, setLutCat] = useState<string>('all');
   const [tplCat, setTplCat] = useState<string>('all');
+  const [tplRatio, setTplRatio] = useState<'all' | '9:16' | '16:9' | '1:1'>('all');
   const [tplToolsOpen, setTplToolsOpen] = useState<'none' | 'custom' | 'import'>('none');
   const [customTplName, setCustomTplName] = useState('');
   const [localCapCutDrafts, setLocalCapCutDrafts] = useState<Array<{ name: string; draftPath: string; modifiedAt: number }>>([]);
@@ -125,9 +126,10 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
     return tplsBundle.catalog.filter(
       (t) =>
         (tplCat === 'all' || t.category === tplCat) &&
+        (tplRatio === 'all' || t.aspectRatio === tplRatio) &&
         matchesPresetSearch(t.id, t.name, `${t.desc} ${t.categoryLabel}`, q, onlyFavorites, favoritePresetIds)
     );
-  }, [tplsBundle, tplCat, q, onlyFavorites, favoritePresetIds]);
+  }, [tplsBundle, tplCat, tplRatio, q, onlyFavorites, favoritePresetIds]);
 
   const handleImportPackFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -410,7 +412,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
           }}
         />
 
-        {/* Single-row horizontal category strip so poster thumbnails show immediately */}
+        {/* Single-row horizontal category strip + quick aspect-ratio pills */}
         <div
           className="glass-scroll"
           style={{
@@ -419,6 +421,7 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
             flexWrap: 'nowrap',
             overflowX: 'auto',
             paddingBottom: 4,
+            paddingRight: 10,
             flexShrink: 0,
           }}
         >
@@ -428,12 +431,30 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
               style={{ ...catPillStyle(tplCat === c.id), flexShrink: 0, whiteSpace: 'nowrap' }}
               onClick={() => {
                 setTplCat(c.id);
-                setVisibleLimit(48);
+                setVisibleLimit(60);
               }}
             >
               {c.label}
             </button>
           ))}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {(['all', '9:16', '16:9', '1:1'] as const).map((r) => (
+            <button
+              key={r}
+              style={{ ...catPillStyle(tplRatio === r), fontSize: 10, padding: '2.5px 8px' }}
+              onClick={() => {
+                setTplRatio(r);
+                setVisibleLimit(60);
+              }}
+            >
+              {r === 'all' ? 'Mọi tỉ lệ' : r}
+            </button>
+          ))}
+          <span className="mono" style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--muted)' }}>
+            {filteredTpls.length} mẫu
+          </span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, minWidth: 0 }}>

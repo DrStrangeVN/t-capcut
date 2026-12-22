@@ -96,6 +96,7 @@ interface EditorState {
   brushMaskErase: boolean;
   setBrushMaskErase: (v: boolean) => void;
   templateModalPreset: VideoTemplatePreset | null;
+  templateModalLaunchOpts: { initialStage?: 'preview' | 'edit'; autoFillProjectMedia?: boolean } | null;
   templateHubOpen: boolean;
   systemFonts: string[];
   hoverPreview: { kind: 'lut' | 'vfx'; id: string; name: string } | null;
@@ -184,12 +185,23 @@ interface EditorState {
   applyBuiltinLut: (lut: BuiltinLutPreset) => Promise<void>;
   addBuiltinAudioToTimeline: (preset: AudioPreset, atUs?: Microseconds) => Promise<void>;
   toggleFavoritePreset: (id: string, category?: FavoriteCategory, label?: string) => void;
-  setTemplateModalPreset: (tpl: VideoTemplatePreset | null) => void;
+  setTemplateModalPreset: (
+    tpl: VideoTemplatePreset | null,
+    opts?: { initialStage?: 'preview' | 'edit'; autoFillProjectMedia?: boolean } | null
+  ) => void;
   setTemplateHubOpen: (v: boolean) => void;
   applyTemplateProject: (
     template: VideoTemplatePreset,
     slotAssets: Array<MediaAsset | null>,
-    opts?: { slotSlipUs?: Record<number, number>; textOverrides?: Record<number, string>; openExportAfter?: boolean }
+    opts?: {
+      slotSlipUs?: Record<number, number>;
+      textOverrides?: Record<number, string>;
+      openExportAfter?: boolean;
+      lutIntensity?: number;
+      keepOriginalAudio?: boolean;
+      musicVolume?: number;
+      pacingScale?: number;
+    }
   ) => Promise<void>;
   importLocalPresetPack: (pack: {
     packName?: string;
@@ -364,6 +376,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   })(),
   templateModalPreset: null,
+  templateModalLaunchOpts: null,
   templateHubOpen: false,
   systemFonts: ['Inter', 'SF Pro Display', 'Helvetica Neue', 'Avenir Next', 'Georgia', 'Menlo'],
   hoverPreview: null,
@@ -1292,7 +1305,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     void engineApi.toggleFavorite(category, id, label).catch(() => {});
   },
 
-  setTemplateModalPreset: (tpl) => set({ templateModalPreset: tpl }),
+  setTemplateModalPreset: (tpl, opts) =>
+    set({ templateModalPreset: tpl, templateModalLaunchOpts: tpl ? (opts ?? null) : null }),
   setTemplateHubOpen: (v) => set({ templateHubOpen: v }),
 
   applyTemplateProject: async (template, slotAssets, opts) => {
@@ -1343,6 +1357,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         playheadUs: 0,
         isPlaying: shouldAutoPlay,
         templateModalPreset: null,
+        templateModalLaunchOpts: null,
         templateHubOpen: false,
         quickCreateOpen: false,
         homeHubOpen: false,

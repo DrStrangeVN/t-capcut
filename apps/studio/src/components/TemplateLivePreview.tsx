@@ -447,8 +447,8 @@ export const TemplateLivePreview: React.FC<TemplateLivePreviewProps> = ({
 
       let fw = maxW;
       let fh = maxH;
-      // If poster card aspect is close to template aspect, fill cleanly edge-to-edge
-      if (fillMode === 'poster' && Math.abs(containerAr - targetAr) / targetAr < 0.24) {
+      // In poster card mode (e.g. Hub & My Templates cards), fill edge-to-edge cleanly without black letterboxing bars
+      if (fillMode === 'poster') {
         fw = cssW;
         fh = cssH;
       } else {

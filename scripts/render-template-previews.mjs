@@ -47,7 +47,7 @@ const TEMPLATE_SCENE_OVERRIDES = {
   tpl_v6_car_drift_edit: ['scene_sports_car', 'scene_neon_street', 'scene_concert_stage'],
 
   tpl_v7_tiktok_shop_live: ['scene_sneaker_drop', 'scene_skincare_bottle', 'scene_luxury_watch', 'scene_fashion_portrait'],
-  tpl_shop_unboxing_4k: ['scene_sneaker_drop', 'scene_tech_laptop', 'scene_luxury_watch'],
+  tpl_shop_unboxing_4k: ['scene_luxury_watch', 'scene_tech_laptop', 'scene_sneaker_drop'],
   tpl_shop_cosmetic_glow: ['scene_skincare_bottle', 'scene_fashion_portrait'],
   tpl_shop_fashion_hauls: ['scene_fashion_portrait', 'scene_sneaker_drop', 'scene_saigon_vlog'],
 
@@ -90,6 +90,18 @@ const TEMPLATE_SCENE_OVERRIDES = {
 
   tpl_gaming_montage_rgb: ['scene_gaming_esports', 'scene_neon_street', 'scene_concert_stage', 'scene_sports_car'],
   tpl_anime_amv_flash: ['scene_neon_street', 'scene_concert_stage', 'scene_gaming_esports', 'scene_sports_car'],
+
+  // v12.0 +10 Expanded Flagship Templates (16:9 templates strictly use landscape scenes)
+  tpl_v7_before_after_wipe: ['scene_interior_before', 'scene_fashion_portrait', 'scene_interior_after'],
+  tpl_v7_daily_mini_film: ['scene_ocean_coast', 'scene_podcast_duo', 'scene_ocean_coast', 'scene_tech_laptop'],
+  tpl_v7_wedding_travel_slowmo: ['scene_mountain_sunrise', 'scene_ocean_coast', 'scene_mountain_sunrise', 'scene_ocean_coast'],
+  tpl_v7_fitness_drop_edit: ['scene_neon_street', 'scene_concert_stage', 'scene_sports_car', 'scene_fashion_portrait', 'scene_neon_street'],
+  tpl_v7_edu_explainer_pro: ['scene_podcast_duo', 'scene_tech_laptop', 'scene_mountain_sunrise'],
+  tpl_v12_glowup_transform: ['scene_morning_coffee', 'scene_fashion_portrait', 'scene_neon_street', 'scene_concert_stage'],
+  tpl_v12_food_review_viral: ['scene_brunch_table', 'scene_morning_coffee', 'scene_saigon_vlog', 'scene_brunch_table'],
+  tpl_v12_year_recap_memories: ['scene_friends_sunset', 'scene_saigon_vlog', 'scene_morning_coffee', 'scene_fashion_portrait', 'scene_ocean_coast', 'scene_rainy_window'],
+  tpl_v12_ootd_lookbook_split: ['scene_fashion_portrait', 'scene_sneaker_drop', 'scene_saigon_vlog', 'scene_luxury_watch'],
+  tpl_v12_kpi_founder_pitch: ['scene_tech_laptop', 'scene_podcast_duo', 'scene_mountain_sunrise', 'scene_tech_laptop'],
 };
 
 const PREVIEW_DIMS = {
@@ -122,21 +134,19 @@ async function buildMotionSourceClips(tmpSourcesDir) {
       const upW = Math.round(outW * 1.36);
       const upH = Math.round(outH * 1.36);
       const mode = idx % 4;
-      // Kinetic continuous camera pan & dolly-in/out over 2.4s–3.5s cycle with portrait-safe vertical framing (20% top bias)
+      // Kinetic continuous camera pan & dolly-in/out: center landscape vertically (0.50) so subjects/horizons never drift into empty sky or ceiling; upper-portrait (0.20/0.32) for portrait scenes
       const dur = 8;
+      const yBias = isLand ? '0.50' : '0.20';
+      const zpY = isLand ? '0.50' : '0.32';
       let cropExpr;
       if (mode === 0) {
-        // Brisk smooth pan left -> right -> left (clearly visible motion across even 0.6s cuts)
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*abs(mod(t/2.4,2)-1)':y='(ih-oh)*0.20'`;
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*abs(mod(t/2.4,2)-1)':y='(ih-oh)*${yBias}'`;
       } else if (mode === 1) {
-        // Brisk smooth pan right -> left -> right
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*(1-abs(mod(t/2.4,2)-1))':y='(ih-oh)*0.20'`;
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},crop=${outW}:${outH}:x='(iw-ow)*(1-abs(mod(t/2.4,2)-1))':y='(ih-oh)*${yBias}'`;
       } else if (mode === 2) {
-        // Dynamic dolly-in zoompan with upper-portrait focal point (never slices heads)
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1+0.28*min(on/72,1)':x='iw/2-(iw/zoom/2)':y='ih*0.32-(ih/zoom*0.32)':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1+0.24*min(on/72,1)':x='iw/2-(iw/zoom/2)':y='ih*${zpY}-(ih/zoom*${zpY})':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
       } else {
-        // Dynamic dolly-out wide reveal zoompan
-        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1.28-0.28*min(on/72,1)':x='iw/2-(iw/zoom/2)':y='ih*0.32-(ih/zoom*0.32)':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
+        cropExpr = `scale=${upW}:${upH}:force_original_aspect_ratio=increase,crop=${upW}:${upH},zoompan=z='1.24-0.24*min(on/72,1)':x='iw/2-(iw/zoom/2)':y='ih*${zpY}-(ih/zoom*${zpY})':d=${dur * 24}:s=${outW}x${outH}:fps=24`;
       }
 
       if (!fs.existsSync(outPath)) {
@@ -202,7 +212,7 @@ async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tcapcut-preview-render-'));
   const tmpDataDir = path.join(tmpRoot, 'data');
-  const tmpSourcesDir = path.join(os.tmpdir(), 'tcapcut-preview-sources-v3');
+  const tmpSourcesDir = path.join(os.tmpdir(), 'tcapcut-preview-sources-v4');
 
   console.log(`[render-previews] Building 22 smooth cinematic motion clips in ${tmpSourcesDir}...`);
   const motionClips = await buildMotionSourceClips(tmpSourcesDir);

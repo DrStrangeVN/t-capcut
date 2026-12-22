@@ -16,7 +16,7 @@ export interface TemplateSlotSpec {
     animation?: ClipAnimationState;
     speedMode?: 'uniform' | 'curve';
     speedRate?: number;
-    speedPreset?: 'montage' | 'hero' | 'bullet' | 'jump_cut';
+    speedPreset?: 'montage' | 'hero' | 'bullet' | 'jump_cut' | 'flash_in' | 'flash_out';
     transitionId?: string;
     vfxId?: string;
     kenBurnsZoom?: boolean;
@@ -27,6 +27,7 @@ export interface TemplateTextSpec {
     startUs: number;
     durationUs: number;
     karaoke?: boolean;
+    y?: number;
 }
 export interface TemplateStickerSpec {
     presetId: string;
@@ -433,10 +434,10 @@ const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
         musicId: 'mus_beat_drift135',
         previewGradient: 'linear-gradient(135deg, #4338ca, #f43f5e)',
         slots: [
-            { id: 's1', label: 'Cảnh anime 1', durationUs: 1_100_000, vfxId: 'speed_lines' },
-            { id: 's2', label: 'Cảnh biến hình 2', durationUs: 1_100_000, transitionId: 'flash_white', vfxId: 'beat_pulse' },
-            { id: 's3', label: 'Cảnh tung chiêu 3', durationUs: 1_100_000, transitionId: 'whip_down', vfxId: 'chromatic' },
-            { id: 's4', label: 'Kết khung ngầu', durationUs: 1_500_000, transitionId: 'zoom_out', vfxId: 'cine_halation_pro' },
+            { id: 's1', label: 'Cảnh anime 1', durationUs: 1_100_000, vfxId: 'speed_lines', speedMode: 'curve', speedPreset: 'flash_in' },
+            { id: 's2', label: 'Cảnh biến hình 2', durationUs: 1_100_000, transitionId: 'flash_white', vfxId: 'beat_pulse', speedMode: 'curve', speedPreset: 'bullet' },
+            { id: 's3', label: 'Cảnh tung chiêu 3', durationUs: 1_100_000, transitionId: 'whip_down', vfxId: 'chromatic', speedMode: 'curve', speedPreset: 'jump_cut' },
+            { id: 's4', label: 'Kết khung ngầu', durationUs: 1_500_000, transitionId: 'zoom_out', vfxId: 'cine_halation_pro', speedMode: 'curve', speedPreset: 'hero' },
         ],
         texts: [
             { presetId: 'ttl_glitch_intro', text: 'LIMIT BREAK MODE', startUs: 200_000, durationUs: 2_200_000 },
@@ -893,10 +894,10 @@ const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
         musicId: 'mus_phonk_sigma',
         previewGradient: 'linear-gradient(135deg, #312e81, #e11d48)',
         slots: [
-            { id: 's1', label: 'Build up', durationUs: 1_500_000, vfxId: 'laser_sweep' },
-            { id: 's2', label: 'Drop 1 (Chớp Đỏ Xanh)', durationUs: 900_000, transitionId: 'radial_rgb_flash', vfxId: 'rgb_strobe' },
-            { id: 's3', label: 'Drop 2 (Rung Bass)', durationUs: 900_000, transitionId: 'glitch_tear_v2', vfxId: 'bass_quake' },
-            { id: 's4', label: 'Drop 3 (Đảo màu Beat)', durationUs: 1_200_000, transitionId: 'rgb_slice_lr', vfxId: 'invert_beat' },
+            { id: 's1', label: 'Build up', durationUs: 1_500_000, vfxId: 'laser_sweep', speedMode: 'curve', speedPreset: 'flash_out' },
+            { id: 's2', label: 'Drop 1 (Chớp Đỏ Xanh)', durationUs: 900_000, transitionId: 'radial_rgb_flash', vfxId: 'rgb_strobe', speedMode: 'curve', speedPreset: 'jump_cut' },
+            { id: 's3', label: 'Drop 2 (Rung Bass)', durationUs: 900_000, transitionId: 'glitch_tear_v2', vfxId: 'bass_quake', speedMode: 'curve', speedPreset: 'bullet' },
+            { id: 's4', label: 'Drop 3 (Đảo màu Beat)', durationUs: 1_200_000, transitionId: 'rgb_slice_lr', vfxId: 'invert_beat', speedMode: 'curve', speedPreset: 'montage' },
         ],
         texts: [
             { presetId: 'wa_violet_glitch', text: 'NIGHT DRIVE 135 BPM', startUs: 150_000, durationUs: 1_400_000 },
@@ -1809,8 +1810,8 @@ const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
             { id: 's4', label: 'Hoàng Hôn Kết Ngày', durationUs: 3_000_000, transitionId: 'film_burn', animation: { out: 'fade_out' } },
         ],
         texts: [
-            { presetId: 'ttl_minimal_quote', text: 'A QUIET DAY IN SAIGON', startUs: 400_000, durationUs: 2_400_000 },
-            { presetId: 'krk_doc_serif', text: 'Chậm lại một nhịp để tận hưởng hiện tại.', startUs: 6_000_000, durationUs: 4_200_000 },
+            { presetId: 'ttl_minimal_quote', text: 'A QUIET DAY IN SAIGON', startUs: 400_000, durationUs: 2_400_000, y: 0.28 },
+            { presetId: 'krk_liquid_glass', text: 'Chậm lại một nhịp để tận hưởng hiện tại.', startUs: 6_000_000, durationUs: 4_200_000, y: 0.3 },
         ],
     },
     {
@@ -1905,52 +1906,206 @@ const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
         stickers: [{ presetId: 'stk_subscribe', startUs: 6_100_000, durationUs: 2_300_000, x: 0, y: 0.3, scale: 0.9 }],
         sfxEvents: [{ sfxId: 'sfx_fast_whoosh', startUs: 2_450_000, volume: 0.8 }, { sfxId: 'sfx_bell_ding', startUs: 6_100_000, volume: 0.85 }],
     },
+    {
+        id: 'tpl_v12_glowup_transform',
+        name: 'Biến Hình Glow-Up 3-2-1 Drop',
+        category: 'beatsync',
+        categoryLabel: 'Beat-Sync & Velocity',
+        aspectRatio: '9:16',
+        bpm: 132,
+        desc: 'Đếm nhịp biến hình siêu hút view: Trước biến hình → Flash Drop → Speed Ramp Bullet → Chốt thần thái',
+        lutId: 'lut_seoul_pastel',
+        musicId: 'mus_phonk_sigma',
+        previewGradient: 'linear-gradient(135deg, #db2777, #7c3aed)',
+        slots: [
+            { id: 's1', label: 'Trước biến hình (Build-up)', durationUs: 1_600_000, speedMode: 'curve', speedPreset: 'flash_out', animation: { in: 'zoom_in', combo: 'handheld_float' } },
+            { id: 's2', label: 'Khoảnh khắc Drop #1', durationUs: 1_100_000, transitionId: 'flash_white', speedMode: 'curve', speedPreset: 'bullet', vfxId: 'beat_pulse', animation: { in: 'zoom_slam', combo: 'beat_pulse' } },
+            { id: 's3', label: 'Góc cận thần thái', durationUs: 1_100_000, transitionId: 'whip_up', speedMode: 'curve', speedPreset: 'montage', vfxId: 'chromatic', animation: { in: 'whip_left_in', combo: 'rock_vertical' } },
+            { id: 's4', label: 'Chốt khung Glow-Up', durationUs: 1_800_000, transitionId: 'zoom_in', speedMode: 'curve', speedPreset: 'hero', animation: { in: 'zoom_slam', combo: 'ken_burns_in' } },
+        ],
+        texts: [
+            { presetId: 'ttl_hook_hook', text: '3 · 2 · 1  LỘT XÁC!', startUs: 100_000, durationUs: 1_450_000, y: 0.3 },
+            { presetId: 'krk_hormozi', text: 'GLOW UP PHIÊN BẢN ĐỈNH NHẤT 2026', startUs: 1_650_000, durationUs: 3_600_000, karaoke: true, y: 0.3 },
+        ],
+        sfxEvents: [
+            { sfxId: 'sfx_cinema_riser', startUs: 850_000, volume: 0.85 },
+            { sfxId: 'sfx_bass_drop', startUs: 1_600_000, volume: 0.95 },
+            { sfxId: 'sfx_fast_whoosh', startUs: 2_650_000, volume: 0.8 },
+        ],
+    },
+    {
+        id: 'tpl_v12_food_review_viral',
+        name: 'Review Quán Ngon & Đồ Ăn Viral',
+        category: 'ecommerce',
+        categoryLabel: 'TikTok Shop & Chốt Đơn',
+        aspectRatio: '9:16',
+        bpm: 118,
+        desc: 'Màu đồ ăn căng mọng + Slow-mo Hero kéo phô mai/rót nước + Thẻ chấm điểm 5 Sao & Địa chỉ quán',
+        lutId: 'lut_food_vibrant',
+        musicId: 'mus_pop_summer',
+        previewGradient: 'linear-gradient(135deg, #c2410c, #facc15)',
+        slots: [
+            { id: 's1', label: 'Mở màn món ngon nhất', durationUs: 1_700_000, speedMode: 'curve', speedPreset: 'hero', animation: { in: 'elastic_pop', combo: 'ken_burns_in' } },
+            { id: 's2', label: 'Cận cảnh cắt / rưới sốt', durationUs: 1_600_000, transitionId: 'whip_left', speedMode: 'curve', speedPreset: 'montage', animation: { in: 'zoom_in', combo: 'handheld_float' } },
+            { id: 's3', label: 'Không gian quán & menu', durationUs: 1_500_000, transitionId: 'whip_right', animation: { in: 'slide_up', combo: 'ken_burns_out' } },
+            { id: 's4', label: 'Chốt chấm điểm & địa chỉ', durationUs: 2_000_000, transitionId: 'zoom_in', animation: { in: 'zoom_slam', combo: 'ken_burns_in' } },
+        ],
+        texts: [
+            { presetId: 'krk_hormozi', text: 'QUÁN NGON PHẢI THỬ NGAY TUẦN NÀY', startUs: 120_000, durationUs: 2_900_000, karaoke: true },
+            { presetId: 'soc_rating_5star', text: '9.8 / 10 ★★★★★ · ĐÁNG TIỀN!', startUs: 3_300_000, durationUs: 1_900_000 },
+            { presetId: 'lt_location_pin', text: 'QUẬN 1 · SÀI GÒN · 10:00 – 22:00', startUs: 5_000_000, durationUs: 1_750_000 },
+        ],
+        stickers: [
+            { presetId: 'stk_top1', startUs: 150_000, durationUs: 3_000_000, x: -0.28, y: -0.36, scale: 0.8 },
+        ],
+        sfxEvents: [
+            { sfxId: 'sfx_fast_whoosh', startUs: 1_650_000, volume: 0.8 },
+            { sfxId: 'sfx_bell_ding', startUs: 3_300_000, volume: 0.85 },
+        ],
+    },
+    {
+        id: 'tpl_v12_year_recap_memories',
+        name: 'Nhìn Lại Hành Trình Recap (6 Cảnh)',
+        category: 'slideshow',
+        categoryLabel: 'Photo Dump & Lyrics',
+        aspectRatio: '9:16',
+        bpm: 94,
+        desc: '6 khoảnh khắc đáng nhớ lướt mượt theo piano cảm xúc + hạt phim 8mm + phụ đề tâm sự',
+        lutId: 'lut_kodak_2383',
+        musicId: 'mus_cine_piano',
+        previewGradient: 'linear-gradient(135deg, #1e293b, #f59e0b)',
+        slots: [
+            { id: 's1', label: 'Khởi đầu hành trình', durationUs: 1_400_000, vfxId: 'super8_grain', animation: { in: 'fade_in', combo: 'ken_burns_in' } },
+            { id: 's2', label: 'Chuyến đi đáng nhớ', durationUs: 1_100_000, transitionId: 'light_leak', speedMode: 'curve', speedPreset: 'montage', animation: { combo: 'ken_burns_out' } },
+            { id: 's3', label: 'Gặp gỡ những người thương', durationUs: 1_100_000, transitionId: 'dissolve', vfxId: 'halation', animation: { combo: 'ken_burns_in' } },
+            { id: 's4', label: 'Cột mốc tự hào', durationUs: 1_100_000, transitionId: 'whip_left', speedMode: 'curve', speedPreset: 'hero', animation: { combo: 'handheld_float' } },
+            { id: 's5', label: 'Buổi chiều bình yên', durationUs: 1_100_000, transitionId: 'film_burn', animation: { combo: 'ken_burns_out' } },
+            { id: 's6', label: 'Sẵn sàng chương mới', durationUs: 1_700_000, transitionId: 'dissolve', vfxId: 'dreamy', animation: { combo: 'ken_burns_in', out: 'fade_out' } },
+        ],
+        texts: [
+            { presetId: 'ttl_vlog_stamp', text: 'CHAPTER 2026 · RECAP', startUs: 150_000, durationUs: 2_300_000, y: 0.31 },
+            { presetId: 'krk_liquid_glass', text: 'Cảm ơn tất cả những khoảnh khắc đã qua', startUs: 2_700_000, durationUs: 4_400_000, karaoke: true, y: 0.3 },
+        ],
+        stickers: [
+            { presetId: 'ptc_golden_dust', startUs: 0, durationUs: 7_400_000, x: 0, y: 0, scale: 1 },
+        ],
+        sfxEvents: [
+            { sfxId: 'sfx_camera_shutter', startUs: 1_380_000, volume: 0.78 },
+            { sfxId: 'sfx_camera_shutter', startUs: 3_580_000, volume: 0.78 },
+        ],
+    },
+    {
+        id: 'tpl_v12_ootd_lookbook_split',
+        name: 'OOTD Lookbook 4 Góc Sành Điệu',
+        category: 'collage',
+        categoryLabel: 'PiP & Ghép Khung',
+        aspectRatio: '9:16',
+        bpm: 124,
+        desc: 'Trình diễn trang phục kiểu tạp chí: toàn thân → cận phụ kiện → chuyển góc Whip Zoom sắc nét',
+        lutId: 'lut_creamy_peach',
+        musicId: 'mus_pop_fashion',
+        previewGradient: 'linear-gradient(135deg, #4c1d95, #f472b6)',
+        slots: [
+            { id: 's1', label: 'OOTD Toàn Thân', durationUs: 1_500_000, speedMode: 'curve', speedPreset: 'flash_in', animation: { in: 'zoom_in', combo: 'ken_burns_in' } },
+            { id: 's2', label: 'Cận Chi Tiết Áo / Phụ Kiện', durationUs: 1_200_000, transitionId: 'whip_left', speedMode: 'curve', speedPreset: 'montage', animation: { in: 'whip_right_in', combo: 'handheld_float' } },
+            { id: 's3', label: 'Góc Bước Đi Tự Tin', durationUs: 1_300_000, transitionId: 'flash_white', speedMode: 'curve', speedPreset: 'hero', animation: { in: 'zoom_slam', combo: 'ken_burns_out' } },
+            { id: 's4', label: 'Chốt Dáng Tạp Chí', durationUs: 1_800_000, transitionId: 'zoom_in', vfxId: 'halation', animation: { in: 'elastic_pop', combo: 'ken_burns_in' } },
+        ],
+        texts: [
+            { presetId: 'ttl_cinematic_letter', text: 'OOTD · LOOKBOOK', startUs: 120_000, durationUs: 2_300_000 },
+            { presetId: 'krk_classic_pill', text: 'Minimal Chic · Phối Đồ Chuẩn Gu', startUs: 2_800_000, durationUs: 2_700_000, karaoke: true },
+        ],
+        stickers: [
+            { presetId: 'stk_verified', startUs: 200_000, durationUs: 5_200_000, x: 0.32, y: -0.36, scale: 0.75 },
+        ],
+        sfxEvents: [
+            { sfxId: 'sfx_camera_shutter', startUs: 1_480_000, volume: 0.82 },
+            { sfxId: 'sfx_fast_whoosh', startUs: 2_650_000, volume: 0.85 },
+        ],
+    },
+    {
+        id: 'tpl_v12_kpi_founder_pitch',
+        name: 'Báo Cáo KPI & Pitch Khởi Nghiệp',
+        category: 'commercial',
+        categoryLabel: 'Bán hàng & Review',
+        aspectRatio: '16:9',
+        bpm: 112,
+        desc: 'Video thuyết trình startup & báo cáo tăng trưởng sạch đẹp chuẩn Apple Keynote với thẻ Glass',
+        lutId: 'lut_minimal_bright',
+        musicId: 'mus_tech_review',
+        previewGradient: 'linear-gradient(135deg, #0f172a, #0284c7)',
+        slots: [
+            { id: 's1', label: 'Mở Màn Tầm Nhìn Sản Phẩm', durationUs: 2_200_000, animation: { in: 'fade_in', combo: 'ken_burns_in' } },
+            { id: 's2', label: 'Demo Tính Năng Cốt Lõi', durationUs: 2_200_000, transitionId: 'whip_left', animation: { in: 'slide_up', combo: 'handheld_float' } },
+            { id: 's3', label: 'Con Số Tăng Trưởng KPI', durationUs: 2_200_000, transitionId: 'zoom_in', animation: { in: 'zoom_in', combo: 'ken_burns_in' } },
+            { id: 's4', label: 'Kêu Gọi Hợp Tác / CTA', durationUs: 2_400_000, transitionId: 'dissolve', animation: { in: 'fade_in', combo: 'ken_burns_out' } },
+        ],
+        texts: [
+            { presetId: 'ttl_chapter_01', text: 'Q4 GROWTH REPORT · +320% ARR', startUs: 150_000, durationUs: 2_100_000, y: 0.28 },
+            { presetId: 'krk_classic_pill', text: 'Tự động hóa quy trình · Hiệu suất x4', startUs: 2_400_000, durationUs: 2_100_000, y: 0.3 },
+            { presetId: 'krk_liquid_glass', text: 'Sẵn sàng mở rộng quy mô toàn cầu', startUs: 4_700_000, durationUs: 3_800_000, karaoke: true, y: 0.3 },
+        ],
+        sfxEvents: [
+            { sfxId: 'sfx_crisp_click', startUs: 2_180_000, volume: 0.8 },
+            { sfxId: 'sfx_notif_chime', startUs: 4_400_000, volume: 0.85 },
+        ],
+    },
 ];
 
-// Curated 38 flagship real templates spanning all 12 categories and aspect ratios (zero scraped web stubs).
+// Curated 48 flagship real templates spanning all 12 categories and aspect ratios (zero scraped web stubs).
 export const FLAGSHIP_TEMPLATE_IDS: readonly string[] = [
-    // Beat-Sync & Velocity (4)
+    // Beat-Sync & Velocity (6)
     'tpl_tiktok_beatsync',
     'tpl_velocity_edit',
+    'tpl_v12_glowup_transform',
     'tpl_beatsync_phonk_nightclub',
     'tpl_v6_car_drift_edit',
-    // TikTok Shop & E-Commerce (4)
+    'tpl_v7_fitness_drop_edit',
+    // TikTok Shop & E-Commerce (5)
     'tpl_v7_tiktok_shop_live',
+    'tpl_v12_food_review_viral',
     'tpl_shop_unboxing_4k',
     'tpl_shop_cosmetic_glow',
     'tpl_shop_fashion_hauls',
-    // Split Screen & Comparison (4)
+    // Split Screen & Comparison (5)
     'tpl_split_top_bottom',
     'tpl_split_vs_battle',
     'tpl_split_three_strip',
     'tpl_v6_before_after_slider',
-    // PiP & Collage (4)
+    'tpl_v7_before_after_wipe',
+    // PiP & Collage (5)
+    'tpl_v12_ootd_lookbook_split',
     'tpl_pip_podcast_circle',
     'tpl_collage_4grid_album',
     'tpl_pip_macbook_demo',
     'tpl_v6_scrapbook_collage',
-    // Vlog & Aesthetic (4)
+    // Vlog & Aesthetic (5)
     'tpl_daily_vlog',
     'tpl_v7_cafe_food_aesthetic',
+    'tpl_v7_daily_mini_film',
     'tpl_vlog_blur_frame_43',
     'tpl_vlog_90s_camcorder',
-    // Talking Head & Podcast (4)
+    // Talking Head & Podcast (5)
     'tpl_hormozi_viral',
     'tpl_v7_podcast_viral_split',
     'tpl_talking_news_breaking',
     'tpl_v7_top5_countdown',
-    // Commercial & Review (3)
+    'tpl_v7_edu_explainer_pro',
+    // Commercial & Review (4)
     'tpl_v7_ai_saas_launch',
+    'tpl_v12_kpi_founder_pitch',
     'tpl_v7_realestate_luxury',
     'tpl_flash_sale_1_1',
-    // Travel & Cinematic (3)
+    // Travel & Cinematic (4)
     'tpl_travel_cinema',
+    'tpl_v7_wedding_travel_slowmo',
     'tpl_v6_film_roll_35mm',
     'tpl_v6_island_drone_4k',
     // Quotes & Lyric MV (2)
     'tpl_quote_midnight_lofi',
     'tpl_v6_lyric_mv_karaoke',
-    // Photo Dump & Slideshow (2)
+    // Photo Dump & Slideshow (3)
+    'tpl_v12_year_recap_memories',
     'tpl_photo_dump_polaroid',
     'tpl_slideshow_wedding_gold',
     // Intro & Outro (2)
@@ -1995,6 +2150,69 @@ function defaultAnimationForSlot(tpl: VideoTemplatePreset, slot: TemplateSlotSpe
     return { in: idx === 0 ? 'fade_in' : 'zoom_in', inDurationUs: 380_000, combo: idx % 2 === 0 ? 'ken_burns_in' : 'handheld_float' };
 }
 
+const CANONICAL_CATEGORY_LABELS: Record<TemplateCategory, string> = {
+    beatsync: 'Beat-Sync & Velocity',
+    splitscreen: 'Chia Màn Hình & So Sánh',
+    collage: 'PiP & Ghép Khung',
+    ecommerce: 'TikTok Shop & Chốt Đơn',
+    quotes: 'Quotes & Chữ Nghệ Thuật',
+    vlog: 'Vlog & Aesthetic',
+    talking_head: 'Talking Head & Podcast',
+    commercial: 'Bán hàng & Review',
+    travel: 'Du lịch & Cinematic',
+    intro_outro: 'Intro & Outro',
+    gaming: 'Gaming & Anime',
+    slideshow: 'Photo Dump & Lyrics',
+};
+
+export function buildSpeedCurveForPreset(preset: NonNullable<TemplateSlotSpec['speedPreset']>): Array<{ position: number; speed: number }> {
+    switch (preset) {
+        case 'hero':
+            return [
+                { position: 0, speed: 1.0 },
+                { position: 0.25, speed: 2.6 },
+                { position: 0.55, speed: 0.42 },
+                { position: 0.82, speed: 2.3 },
+                { position: 1, speed: 1.0 },
+            ];
+        case 'bullet':
+            return [
+                { position: 0, speed: 3.0 },
+                { position: 0.28, speed: 0.38 },
+                { position: 0.72, speed: 0.45 },
+                { position: 1, speed: 2.8 },
+            ];
+        case 'jump_cut':
+            return [
+                { position: 0, speed: 0.8 },
+                { position: 0.25, speed: 2.6 },
+                { position: 0.5, speed: 0.55 },
+                { position: 0.75, speed: 2.6 },
+                { position: 1, speed: 0.8 },
+            ];
+        case 'flash_in':
+            return [
+                { position: 0, speed: 3.2 },
+                { position: 0.32, speed: 0.95 },
+                { position: 1, speed: 0.85 },
+            ];
+        case 'flash_out':
+            return [
+                { position: 0, speed: 0.85 },
+                { position: 0.68, speed: 1.0 },
+                { position: 1, speed: 3.2 },
+            ];
+        case 'montage':
+        default:
+            return [
+                { position: 0, speed: 2.4 },
+                { position: 0.35, speed: 0.55 },
+                { position: 0.72, speed: 0.75 },
+                { position: 1, speed: 2.2 },
+            ];
+    }
+}
+
 function enrichFlagshipTemplate(tpl: VideoTemplatePreset): VideoTemplatePreset {
     const slots = tpl.slots.map((slot, idx) => {
         const anim = defaultAnimationForSlot(tpl, slot, idx);
@@ -2011,6 +2229,7 @@ function enrichFlagshipTemplate(tpl: VideoTemplatePreset): VideoTemplatePreset {
     }
     return {
         ...tpl,
+        categoryLabel: CANONICAL_CATEGORY_LABELS[tpl.category] ?? tpl.categoryLabel,
         previewVideoUrl: `/template-previews/${tpl.id}.mp4`,
         previewPosterUrl: `/template-previews/${tpl.id}.webp`,
         slots,
@@ -2043,7 +2262,23 @@ export const TEMPLATE_BY_ID: Record<string, VideoTemplatePreset> = Object.fromEn
 /**
  * Instantiate a complete ready-to-edit Project timeline from a VideoTemplatePreset + matched slot MediaAssets + optional music MediaAsset.
  */
-export function applyVideoTemplateToProject(baseProject: Project, template: VideoTemplatePreset, slotAssets: Array<MediaAsset | null>, musicAsset?: MediaAsset | null, opts?: { slotSlipUs?: Record<number, number>; textOverrides?: Record<number, string>; sfxAssetsById?: Record<string, MediaAsset> }): Project {
+export interface ApplyVideoTemplateOptions {
+    slotSlipUs?: Record<number, number>;
+    textOverrides?: Record<number, string>;
+    sfxAssetsById?: Record<string, MediaAsset>;
+    lutIntensity?: number;
+    keepOriginalAudio?: boolean;
+    musicVolume?: number;
+    pacingScale?: number;
+}
+
+export function applyVideoTemplateToProject(baseProject: Project, template: VideoTemplatePreset, slotAssets: Array<MediaAsset | null>, musicAsset?: MediaAsset | null, opts?: ApplyVideoTemplateOptions): Project {
+    const pacing = Math.max(0.6, Math.min(1.6, opts?.pacingScale ?? 1.0));
+    const scaleTime = (us: number) => Math.max(150_000, Math.round(us / pacing));
+    const scaleOffset = (us: number) => Math.max(0, Math.round(us / pacing));
+    const lutIntensity = Math.max(0, Math.min(1, opts?.lutIntensity ?? 0.85));
+    const keepOriginalAudio = opts?.keepOriginalAudio ?? true;
+    const musicVolume = Math.max(0, Math.min(1.5, opts?.musicVolume ?? 0.72));
     const next = JSON.parse(JSON.stringify(baseProject));
     const fresh = createEmptyProject(baseProject.id, `${template.name}`);
     fresh.templateId = template.id;
@@ -2072,23 +2307,21 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
         fresh.assets[asset.id] = asset;
         const isOverlay = slot.trackRole === 'overlay';
         const targetTrack = isOverlay ? overlayTrack : mainTrack;
-        const clipStartUs = isOverlay ? Math.max(0, slot.startUs ?? 0) : mainCursorUs;
+        const slotDurUs = scaleTime(slot.durationUs);
+        const clipStartUs = isOverlay ? scaleOffset(slot.startUs ?? 0) : mainCursorUs;
         const clipId = `tpl_v_${idx}_${Date.now()}`;
         const vfx = slot.vfxId ? VFX_BY_ID[slot.vfxId] : undefined;
         const trans = slot.transitionId ? TRANSITION_BY_ID[slot.transitionId] : undefined;
         const cg = createDefaultColorGrade();
         cg.lutId = template.lutId;
         cg.lutName = template.lutId;
-        cg.lutIntensity = 0.85;
+        cg.lutIntensity = lutIntensity;
         const speed = createDefaultSpeed();
         if (slot.speedMode === 'curve') {
             speed.mode = 'curve';
-            speed.presetName = slot.speedPreset ?? 'montage';
-            speed.curvePoints = [
-                { position: 0, speed: 0.7 },
-                { position: 0.4, speed: 2.5 },
-                { position: 1, speed: 0.8 },
-            ];
+            const presetName = slot.speedPreset ?? 'montage';
+            speed.presetName = presetName;
+            speed.curvePoints = buildSpeedCurveForPreset(presetName);
         }
         else if (slot.speedRate) {
             speed.rate = slot.speedRate;
@@ -2097,18 +2330,18 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             ? {
                 scaleX: [
                     { id: `kb1_${idx}`, timeUs: 0, value: 1.0, easing: [0.42, 0, 0.58, 1] },
-                    { id: `kb2_${idx}`, timeUs: slot.durationUs, value: 1.18, easing: [0.42, 0, 0.58, 1] },
+                    { id: `kb2_${idx}`, timeUs: slotDurUs, value: 1.18, easing: [0.42, 0, 0.58, 1] },
                 ],
                 scaleY: [
                     { id: `kb3_${idx}`, timeUs: 0, value: 1.0, easing: [0.42, 0, 0.58, 1] },
-                    { id: `kb4_${idx}`, timeUs: slot.durationUs, value: 1.18, easing: [0.42, 0, 0.58, 1] },
+                    { id: `kb4_${idx}`, timeUs: slotDurUs, value: 1.18, easing: [0.42, 0, 0.58, 1] },
                 ],
             }
             : {};
         const requestedSlipUs = Math.max(0, opts?.slotSlipUs?.[idx] ?? 0);
-        const maxSlipUs = asset.kind === 'image' ? 0 : Math.max(0, asset.durationUs - slot.durationUs);
+        const maxSlipUs = asset.kind === 'image' ? 0 : Math.max(0, asset.durationUs - slotDurUs);
         const clampedSlipUs = Math.min(requestedSlipUs, maxSlipUs);
-        const srcDur = asset.kind === 'image' ? slot.durationUs : Math.min(Math.max(0, asset.durationUs - clampedSlipUs), slot.durationUs);
+        const srcDur = asset.kind === 'image' ? slotDurUs : Math.min(Math.max(0, asset.durationUs - clampedSlipUs), slotDurUs);
         fresh.clips[clipId] = {
             id: clipId,
             trackId: targetTrack.id,
@@ -2116,7 +2349,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             kind: asset.kind === 'image' ? 'image' : 'video',
             name: `${slot.label}`,
             timelineStartUs: clipStartUs,
-            durationUs: slot.durationUs,
+            durationUs: slotDurUs,
             sourceStartUs: clampedSlipUs,
             sourceDurationUs: srcDur,
             locked: false,
@@ -2126,11 +2359,11 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             chromaKey: createDefaultChromaKey(),
             mask: { ...createDefaultMask(), ...(slot.maskOverride ?? {}) },
             speed,
-            audio: isOverlay ? { ...createDefaultAudioState(), muted: true, volume: 0 } : createDefaultAudioState(),
+            audio: isOverlay || !keepOriginalAudio ? { ...createDefaultAudioState(), muted: true, volume: 0 } : createDefaultAudioState(),
             keyframes,
             animation: slot.animation,
             transitionIn: trans
-                ? { id: `tr_${idx}`, name: trans.name, type: trans.id, durationUs: trans.defaultDurationUs }
+                ? { id: `tr_${idx}`, name: trans.name, type: trans.id, durationUs: Math.min(trans.defaultDurationUs, Math.round(slotDurUs * 0.45)) }
                 : null,
             effects: vfx
                 ? [
@@ -2151,23 +2384,25 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             templateSlotLabel: slot.label,
         };
         if (!isOverlay) {
-            mainCursorUs += slot.durationUs;
+            mainCursorUs += slotDurUs;
         }
-        maxTimelineUs = Math.max(maxTimelineUs, clipStartUs + slot.durationUs);
+        maxTimelineUs = Math.max(maxTimelineUs, clipStartUs + slotDurUs);
     });
     // Add Template Text / Karaoke Overlays
     template.texts.forEach((ts, ti) => {
         const preset = TEXT_CATALOG.find((p) => p.id === ts.presetId) ?? TEXT_CATALOG[0];
         const finalText = opts?.textOverrides?.[ti]?.trim() ? opts.textOverrides[ti].trim() : ts.text;
         const style = buildTextStyleFromPreset(preset, finalText);
+        const txtStartUs = scaleOffset(ts.startUs);
+        const txtDurUs = scaleTime(ts.durationUs);
         if (ts.karaoke) {
             const rawWords = finalText.trim().split(/\s+/);
-            const step = Math.floor(ts.durationUs / Math.max(1, rawWords.length));
+            const step = Math.floor(txtDurUs / Math.max(1, rawWords.length));
             style.karaokeEnabled = true;
             style.words = rawWords.map((w, wi) => ({
                 text: w,
-                startUs: ts.startUs + wi * step,
-                endUs: wi === rawWords.length - 1 ? ts.startUs + ts.durationUs : ts.startUs + (wi + 1) * step,
+                startUs: txtStartUs + wi * step,
+                endUs: wi === rawWords.length - 1 ? txtStartUs + txtDurUs : txtStartUs + (wi + 1) * step,
             }));
         }
         const id = `tpl_txt_${ti}_${Date.now()}`;
@@ -2177,13 +2412,13 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             assetId: null,
             kind: 'text',
             name: finalText.slice(0, 24),
-            timelineStartUs: ts.startUs,
-            durationUs: ts.durationUs,
+            timelineStartUs: txtStartUs,
+            durationUs: txtDurUs,
             sourceStartUs: 0,
-            sourceDurationUs: ts.durationUs,
+            sourceDurationUs: txtDurUs,
             locked: false,
             disabled: false,
-            transform: { ...createDefaultTransform(), y: preset.defaultY },
+            transform: { ...createDefaultTransform(), y: ts.y ?? preset.defaultY },
             colorGrade: createDefaultColorGrade(),
             chromaKey: createDefaultChromaKey(),
             mask: createDefaultMask(),
@@ -2201,6 +2436,8 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
         const preset = STICKERS_CATALOG.find((s) => s.id === st.presetId);
         if (!preset)
             return;
+        const stkStartUs = scaleOffset(st.startUs);
+        const stkDurUs = scaleTime(st.durationUs);
         const id = `tpl_stk_${si}_${Date.now()}`;
         fresh.clips[id] = {
             id,
@@ -2208,10 +2445,10 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             assetId: null,
             kind: 'sticker',
             name: preset.name,
-            timelineStartUs: st.startUs,
-            durationUs: st.durationUs,
+            timelineStartUs: stkStartUs,
+            durationUs: stkDurUs,
             sourceStartUs: 0,
-            sourceDurationUs: st.durationUs,
+            sourceDurationUs: stkDurUs,
             locked: false,
             disabled: false,
             transform: {
@@ -2304,7 +2541,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
                     assetId: sfxAsset.id,
                     kind: 'audio',
                     name: sfxAsset.name,
-                    timelineStartUs: ev.startUs,
+                    timelineStartUs: scaleOffset(ev.startUs),
                     durationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
                     sourceStartUs: 0,
                     sourceDurationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
@@ -2346,7 +2583,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             chromaKey: createDefaultChromaKey(),
             mask: createDefaultMask(),
             speed: createDefaultSpeed(),
-            audio: { ...createDefaultAudioState(), volume: 0.72, fadeOutUs: 800_000, autoDucking: true },
+            audio: { ...createDefaultAudioState(), volume: musicVolume, fadeOutUs: 800_000, autoDucking: true },
             keyframes: {},
             effects: [],
             aiMattingEnabled: false,

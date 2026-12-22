@@ -1,5 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
+  BookmarkPlus,
   Download,
   FileJson,
   FolderSearch,
@@ -10,20 +12,36 @@ import {
   Search,
   Sparkles,
   Star,
+  Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import { US_PER_SEC } from '@t-capcut/schema';
 import { SUB_TEMPLATES_CATALOG } from '@t-capcut/presets/sub-templates';
 import {
   TEMPLATE_CATEGORIES,
   VIDEO_TEMPLATES_CATALOG,
+  type VideoTemplatePreset,
 } from '@t-capcut/presets/templates';
 import { engineApi } from '../engine/api';
+import {
+  createCustomTemplateFromProject,
+  deleteCustomTemplate,
+  loadCustomTemplates,
+  saveCustomTemplate,
+} from '../engine/customTemplates';
 import { useEditorStore } from '../store/useEditorStore';
 import { TemplateVideoCard } from './TemplateVideoCard';
 
 const RATIO_FILTERS = ['all', '9:16', '16:9', '1:1', '2.35:1'] as const;
+type SlotRangeFilter = 'all' | '1-2' | '3-4' | '5+';
+type SortMode = 'featured' | 'shortest' | 'most_slots' | 'high_bpm';
+
+function getTemplateDurationUs(tpl: VideoTemplatePreset): number {
+  const mainSlots = tpl.slots.filter((sl) => sl.trackRole !== 'overlay');
+  return (mainSlots.length > 0 ? mainSlots : tpl.slots).reduce((s, sl) => s + sl.durationUs, 0);
+}
 
 export const TemplateHubModal: React.FC = () => {
   const project = useEditorStore((s) => s.project);
@@ -40,11 +58,16 @@ export const TemplateHubModal: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [hubTab, setHubTab] = useState<'builtin' | 'external'>('builtin');
+  const [hubTab, setHubTab] = useState<'builtin' | 'my_templates' | 'external'>('builtin');
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('all');
-  const [visibleLimit, setVisibleLimit] = useState(40);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [ratio, setRatio] = useState<(typeof RATIO_FILTERS)[number]>('all');
+  const [slotFilter, setSlotFilter] = useState<SlotRangeFilter>('all');
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [sortMode, setSortMode] = useState<SortMode>('featured');
+  const [myTemplates, setMyTemplates] = useState<VideoTemplatePreset[]>(() => loadCustomTemplates());
+  const [mySaveName, setMySaveName] = useState('');
   const [customDir, setCustomDir] = useState('');
   const [directFilePath, setDirectFilePath] = useState('');
   const [capcutUrlInput, setCapcutUrlInput] = useState('');
@@ -63,18 +86,57 @@ export const TemplateHubModal: React.FC = () => {
     Array<{ name: string; draftPath: string; modifiedAt: number; source?: string; clipCount?: number }>
   >([]);
 
+  useEffect(() => {
+    if (templateHubOpen) setMyTemplates(loadCustomTemplates());
+  }, [templateHubOpen]);
+
+  useEffect(() => {
+    const refresh = () => setMyTemplates(loadCustomTemplates());
+    window.addEventListener('tcapcut:custom-templates-changed', refresh);
+    return () => window.removeEventListener('tcapcut:custom-templates-changed', refresh);
+  }, []);
+
+  const projectVisualCount = useMemo(() => {
+    if (!project) return 0;
+    return Object.values(project.assets).filter((a) => a.kind === 'video' || a.kind === 'image').length;
+  }, [project]);
+
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return VIDEO_TEMPLATES_CATALOG.filter((t) => {
+    const list = VIDEO_TEMPLATES_CATALOG.filter((t) => {
       if (cat !== 'all' && t.category !== cat) return false;
       if (ratio !== 'all' && t.aspectRatio !== ratio) return false;
+      if (onlyFavorites && !favoritePresetIds.includes(t.id)) return false;
+      const sc = t.slots.length;
+      if (slotFilter === '1-2' && sc > 2) return false;
+      if (slotFilter === '3-4' && (sc < 3 || sc > 4)) return false;
+      if (slotFilter === '5+' && sc < 5) return false;
       if (q) {
         const hay = `${t.name} ${t.desc} ${t.categoryLabel} ${t.aspectRatio} ${t.bpm}bpm`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [search, cat, ratio]);
+    if (sortMode === 'shortest') {
+      return [...list].sort((a, b) => getTemplateDurationUs(a) - getTemplateDurationUs(b));
+    }
+    if (sortMode === 'most_slots') {
+      return [...list].sort((a, b) => b.slots.length - a.slots.length);
+    }
+    if (sortMode === 'high_bpm') {
+      return [...list].sort((a, b) => b.bpm - a.bpm);
+    }
+    return list;
+  }, [search, cat, ratio, onlyFavorites, favoritePresetIds, slotFilter, sortMode]);
+
+  const handleSaveCurrentProjectAsTemplate = () => {
+    if (!project) return;
+    const saved = createCustomTemplateFromProject(project, mySaveName.trim() || undefined);
+    const nextList = saveCustomTemplate(saved);
+    setMyTemplates(nextList);
+    setMySaveName('');
+    setStatusMessage(`Đã lưu dự án "${saved.name}" (${saved.slots.length} cảnh) thành Mẫu Của Tôi!`);
+  };
 
   const handleImportCapCutUrl = async () => {
     const raw = capcutUrlInput.trim();
@@ -228,6 +290,15 @@ export const TemplateHubModal: React.FC = () => {
               <Sparkles size={13} style={{ color: 'var(--accent)' }} /> Kho Mẫu ({VIDEO_TEMPLATES_CATALOG.length})
             </button>
             <button
+              className={`glass-btn ${hubTab === 'my_templates' ? 'glass-btn-active' : ''}`}
+              onClick={() => {
+                setMyTemplates(loadCustomTemplates());
+                setHubTab('my_templates');
+              }}
+            >
+              <Bookmark size={13} style={{ color: '#34d399' }} /> Mẫu Của Tôi ({myTemplates.length})
+            </button>
+            <button
               className={`glass-btn ${hubTab === 'external' ? 'glass-btn-active' : ''}`}
               onClick={() => setHubTab('external')}
             >
@@ -252,13 +323,13 @@ export const TemplateHubModal: React.FC = () => {
                     value={search}
                     onChange={(e) => {
                       setSearch(e.target.value);
-                      setVisibleLimit(36);
+                      setVisibleLimit(60);
                     }}
                     placeholder="Tìm mẫu CapCut: Beat-Sync, Velocity, Vlog, Hormozi, Gaming, Polaroid..."
                     style={{ width: '100%', paddingLeft: 30 }}
                   />
                 </div>
-                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginRight: 2 }}>Tỉ lệ:</span>
                   {RATIO_FILTERS.map((r) => (
                     <button
@@ -267,29 +338,65 @@ export const TemplateHubModal: React.FC = () => {
                       style={{ padding: '4px 9px', fontSize: 11 }}
                       onClick={() => {
                         setRatio(r);
-                        setVisibleLimit(36);
+                        setVisibleLimit(60);
                       }}
                     >
                       {r === 'all' ? 'Tất cả' : r}
                     </button>
                   ))}
+                  <button
+                    className={`glass-btn ${onlyFavorites ? 'glass-btn-active' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 11 }}
+                    onClick={() => setOnlyFavorites((v) => !v)}
+                    title="Chỉ hiển thị mẫu đã đánh dấu yêu thích"
+                  >
+                    <Star size={11} fill={onlyFavorites ? '#facc15' : 'none'} color={onlyFavorites ? '#facc15' : undefined} /> Yêu thích
+                  </button>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {TEMPLATE_CATEGORIES.map((c) => (
-                  <button
-                    key={c.id}
-                    className={`glass-btn ${cat === c.id ? 'glass-btn-active' : ''}`}
-                    style={{ padding: '4px 10px', fontSize: 11, borderRadius: 999 }}
-                    onClick={() => {
-                      setCat(c.id);
-                      setVisibleLimit(36);
-                    }}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flex: 1 }}>
+                  {TEMPLATE_CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      className={`glass-btn ${cat === c.id ? 'glass-btn-active' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 11, borderRadius: 999 }}
+                      onClick={() => {
+                        setCat(c.id);
+                        setVisibleLimit(60);
+                      }}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <select
+                    className="glass-select"
+                    aria-label="Lọc theo số cảnh"
+                    value={slotFilter}
+                    onChange={(e) => setSlotFilter(e.target.value as SlotRangeFilter)}
+                    style={{ fontSize: 11, padding: '4px 8px', width: 'auto' }}
                   >
-                    {c.label}
-                  </button>
-                ))}
+                    <option value="all">Số cảnh: Tất cả</option>
+                    <option value="1-2">1–2 cảnh</option>
+                    <option value="3-4">3–4 cảnh</option>
+                    <option value="5+">5+ cảnh</option>
+                  </select>
+                  <select
+                    className="glass-select"
+                    aria-label="Sắp xếp mẫu"
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as SortMode)}
+                    style={{ fontSize: 11, padding: '4px 8px', width: 'auto' }}
+                  >
+                    <option value="featured">Sắp xếp: Nổi bật</option>
+                    <option value="shortest">Ngắn nhất</option>
+                    <option value="most_slots">Nhiều cảnh nhất</option>
+                    <option value="high_bpm">BPM cao nhất</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -420,28 +527,61 @@ export const TemplateHubModal: React.FC = () => {
                         <span className="mono" style={{ fontSize: 9.5, color: 'rgba(226,232,240,0.85)' }}>
                           {tpl.slots.length} cảnh · {tpl.bpm} BPM
                         </span>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 3,
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            background: 'rgba(10, 132, 255, 0.9)',
-                            color: '#fff',
-                            fontSize: 9.5,
-                            fontWeight: 700,
-                            flexShrink: 0,
-                          }}
-                        >
-                          <Play size={8.5} fill="#fff" /> Dùng
-                        </span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                          {projectVisualCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTemplateHubOpen(false);
+                                setTemplateModalPreset(tpl, { initialStage: 'edit', autoFillProjectMedia: true });
+                              }}
+                              title="Tự điền clip trong dự án hiện tại và mở ngay khung chỉnh"
+                              style={{
+                                pointerEvents: 'auto',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 2,
+                                padding: '2px 6px',
+                                borderRadius: 999,
+                                border: '1px solid rgba(52,211,153,0.45)',
+                                background: 'rgba(6, 78, 59, 0.88)',
+                                color: '#6ee7b7',
+                                fontSize: 9,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Zap size={8} /> Nhanh
+                            </button>
+                          )}
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: 'rgba(10, 132, 255, 0.9)',
+                              color: '#fff',
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                            }}
+                          >
+                            <Play size={8.5} fill="#fff" /> Dùng
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
                 );
               })}
               </div>
+              {filteredTemplates.length === 0 && (
+                <div style={{ textAlign: 'center', padding: '44px 16px', color: 'var(--muted)', fontSize: 13 }}>
+                  Không tìm thấy mẫu nào khớp bộ lọc hiện tại.
+                </div>
+              )}
               {filteredTemplates.length > visibleLimit && (
                 <div style={{ display: 'flex', justifyContent: 'center', marginTop: 16 }}>
                   <button
@@ -454,6 +594,154 @@ export const TemplateHubModal: React.FC = () => {
                 </div>
               )}
             </div>
+          </div>
+        ) : hubTab === 'my_templates' ? (
+          <div className="glass-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* Save Current Timeline Project as Reusable CapCut Template */}
+            <div style={{ padding: 14, borderRadius: 14, background: 'var(--raised)', border: '1px solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 750, color: 'var(--text)' }}>Lưu Dự Án Hiện Tại Thành Mẫu Tái Sử Dụng</div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                  Tự động trích cấu trúc cảnh, chuyển cảnh, VFX, Speed Ramp, lớp chữ và bộ màu 3D LUT từ Timeline hiện tại để dùng lại chỉ với 1 bấm.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  className="glass-input"
+                  value={mySaveName}
+                  onChange={(e) => setMySaveName(e.target.value)}
+                  placeholder={`Tên mẫu mới (mặc định: ${project?.name || 'Dự án'} — Mẫu)...`}
+                  style={{ flex: 1, minWidth: 240 }}
+                />
+                <button
+                  className="glass-btn glass-btn-primary"
+                  disabled={!project}
+                  onClick={handleSaveCurrentProjectAsTemplate}
+                >
+                  <BookmarkPlus size={13} /> Lưu Dự Án Hiện Tại Thành Mẫu
+                </button>
+              </div>
+            </div>
+
+            {myTemplates.length === 0 ? (
+              <div
+                style={{
+                  padding: '44px 20px',
+                  borderRadius: 16,
+                  border: '1px dashed var(--line2)',
+                  textAlign: 'center',
+                  color: 'var(--muted)',
+                  fontSize: 12.5,
+                  lineHeight: 1.6,
+                }}
+              >
+                Chưa có mẫu cá nhân nào. Bấm <strong>Lưu Dự Án Hiện Tại Thành Mẫu</strong> phía trên hoặc mở tab <strong>Tùy Chỉnh</strong> trong bất kỳ mẫu nào rồi bấm <strong>Lưu Vào Kho Mẫu</strong>.
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(196px, 1fr))',
+                  gap: 12,
+                  alignContent: 'start',
+                }}
+              >
+                {myTemplates.map((tpl) => {
+                  const totalSec = (getTemplateDurationUs(tpl) / US_PER_SEC).toFixed(1);
+                  return (
+                    <div
+                      key={tpl.id}
+                      onClick={() => {
+                        setTemplateHubOpen(false);
+                        setTemplateModalPreset(tpl, { initialStage: 'edit' });
+                      }}
+                      style={{
+                        position: 'relative',
+                        height: 290,
+                        borderRadius: 14,
+                        overflow: 'hidden',
+                        background: '#090b10',
+                        border: '1px solid var(--line2)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <TemplateVideoCard template={tpl} height={290} showPlayHint={false} allowHoverAudio={false} />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: 8,
+                          left: 8,
+                          right: 8,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            background: 'rgba(6, 78, 59, 0.85)',
+                            border: '1px solid rgba(52, 211, 153, 0.45)',
+                            padding: '2px 7px',
+                            borderRadius: 6,
+                            color: '#6ee7b7',
+                          }}
+                        >
+                          {tpl.aspectRatio} · {totalSec}s
+                        </span>
+                        <button
+                          type="button"
+                          title="Xóa mẫu này"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMyTemplates(deleteCustomTemplate(tpl.id));
+                          }}
+                          style={{
+                            pointerEvents: 'auto',
+                            background: 'rgba(15, 23, 42, 0.78)',
+                            border: '1px solid rgba(255,255,255,0.16)',
+                            borderRadius: 7,
+                            padding: 4.5,
+                            color: '#fda4af',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          padding: '36px 10px 10px',
+                          background: 'linear-gradient(to top, rgba(4,6,12,0.96) 0%, rgba(4,6,12,0.68) 54%, transparent 100%)',
+                          pointerEvents: 'none',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        <div style={{ fontSize: 12.5, fontWeight: 750, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {tpl.name}
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 9.5, color: 'rgba(226,232,240,0.85)' }}>
+                          <span className="mono">{tpl.slots.length} cảnh · {tpl.bpm} BPM</span>
+                          <span style={{ padding: '2px 7px', borderRadius: 999, background: 'rgba(10, 132, 255, 0.9)', color: '#fff', fontWeight: 700 }}>
+                            Mở Mẫu
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : (
           <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>

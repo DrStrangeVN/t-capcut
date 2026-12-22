@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play } from 'lucide-react';
+import { Play, Volume2, VolumeX } from 'lucide-react';
 import type { VideoTemplatePreset } from '@t-capcut/presets/templates';
 import { TemplateLivePreview } from './TemplateLivePreview';
 
@@ -10,12 +10,22 @@ export interface TemplateVideoCardProps {
   autoPlay?: boolean;
   autoPlayOnVisible?: boolean;
   showPlayHint?: boolean;
+  allowHoverAudio?: boolean;
 }
 
 // Lightweight global concurrency cap so up to 4 visible CapCut feed cards animate simultaneously without GPU spikes
 const MAX_VISIBLE_AUTOPLAY = 4;
 let nextCardUid = 1;
 const visibleQueue = new Map<number, (granted: boolean) => void>();
+
+// Single-active-audio mutex so unmuting one card automatically mutes any previously unmuted card
+let activeAudioUid: number | null = null;
+const audioListeners = new Set<(uid: number | null) => void>();
+
+function setGlobalActiveAudio(uid: number | null) {
+  activeAudioUid = uid;
+  for (const cb of audioListeners) cb(uid);
+}
 
 function reconcileVisibleAutoplay() {
   let slot = 0;
@@ -38,6 +48,7 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
   autoPlay = false,
   autoPlayOnVisible = false,
   showPlayHint = true,
+  allowHoverAudio = true,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -47,11 +58,34 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
   const [visibleSlotGranted, setVisibleSlotGranted] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [mediaFailed, setMediaFailed] = useState(false);
+  const [soundOn, setSoundOn] = useState(false);
 
   const posterUrl = template.previewPosterUrl;
   const videoUrl = template.previewVideoUrl;
   const isHovered = hovered ?? localHover;
   const activePlay = autoPlay || isHovered || (autoPlayOnVisible && visibleSlotGranted);
+
+  useEffect(() => {
+    const uid = cardUidRef.current;
+    const onAudioChange = (ownerUid: number | null) => {
+      if (ownerUid !== uid) {
+        setSoundOn(false);
+        if (videoRef.current) videoRef.current.muted = true;
+      }
+    };
+    audioListeners.add(onAudioChange);
+    return () => {
+      audioListeners.delete(onAudioChange);
+      if (activeAudioUid === uid) setGlobalActiveAudio(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isHovered && soundOn) {
+      setSoundOn(false);
+      if (activeAudioUid === cardUidRef.current) setGlobalActiveAudio(null);
+    }
+  }, [isHovered, soundOn]);
 
   useEffect(() => {
     setMediaFailed(false);
@@ -96,14 +130,18 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
+    vid.muted = !soundOn;
+    vid.volume = 0.85;
     if (activePlay) {
-      vid.currentTime = 0;
-      void vid.play().catch(() => {});
+      if (vid.paused) {
+        vid.currentTime = 0;
+        void vid.play().catch(() => {});
+      }
     } else {
       vid.pause();
       setVideoReady(false);
     }
-  }, [activePlay]);
+  }, [activePlay, soundOn]);
 
   if (!posterUrl || !videoUrl || mediaFailed) {
     return (
@@ -161,7 +199,7 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
           ref={videoRef}
           src={videoUrl}
           poster={posterUrl}
-          muted
+          muted={!soundOn}
           loop
           playsInline
           autoPlay
@@ -180,6 +218,51 @@ export const TemplateVideoCard: React.FC<TemplateVideoCardProps> = ({
             transition: 'opacity 0.18s ease',
           }}
         />
+      )}
+
+      {/* Hover quick audio toggle with single-active-audio mutex */}
+      {allowHoverAudio && isHovered && activePlay && (
+        <button
+          type="button"
+          aria-label={soundOn ? 'Tắt tiếng preview' : 'Bật tiếng preview'}
+          title={soundOn ? 'Tắt tiếng preview' : 'Nghe thử nhạc mẫu'}
+          onClick={(e) => {
+            e.stopPropagation();
+            const uid = cardUidRef.current;
+            if (soundOn) {
+              setSoundOn(false);
+              if (activeAudioUid === uid) setGlobalActiveAudio(null);
+            } else {
+              setGlobalActiveAudio(uid);
+              setSoundOn(true);
+              if (videoRef.current) {
+                videoRef.current.muted = false;
+                videoRef.current.volume = 0.85;
+                void videoRef.current.play().catch(() => {});
+              }
+            }
+          }}
+          style={{
+            position: 'absolute',
+            right: 8,
+            top: 36,
+            zIndex: 5,
+            width: 24,
+            height: 24,
+            borderRadius: 999,
+            border: soundOn ? '1px solid rgba(52, 211, 153, 0.7)' : '1px solid rgba(255,255,255,0.2)',
+            background: soundOn ? 'rgba(6, 78, 59, 0.85)' : 'rgba(8, 10, 16, 0.72)',
+            backdropFilter: 'blur(8px)',
+            color: soundOn ? '#34d399' : '#f8fafc',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            padding: 0,
+          }}
+        >
+          {soundOn ? <Volume2 size={12} /> : <VolumeX size={12} />}
+        </button>
       )}
 
       {/* Subtle bottom gradient for badge legibility */}

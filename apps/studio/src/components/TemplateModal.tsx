@@ -1,19 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookmarkPlus,
   Check,
   ChevronLeft,
   ChevronRight,
   Download,
   Film,
   FolderOpen,
+  Gauge,
   Image as ImageIcon,
+  Maximize2,
   Music,
   Palette,
   Pause,
   Play,
   RotateCcw,
   Scissors,
+  Shuffle,
   Sliders,
   Sparkles,
   Type,
@@ -23,14 +27,22 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { US_PER_SEC, type MediaAsset } from '@t-capcut/schema';
-import { AUDIO_BY_ID } from '@t-capcut/presets/core';
-import { LUT_BY_ID } from '@t-capcut/presets/luts';
-import { VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets/templates';
+import { US_PER_SEC, type AspectRatioPreset, type MediaAsset } from '@t-capcut/schema';
+import { AUDIO_BY_ID, AUDIO_MUSIC_CATALOG } from '@t-capcut/presets/core';
+import { LUT_BY_ID, LUTS_CATALOG } from '@t-capcut/presets/luts';
+import { VIDEO_TEMPLATES_CATALOG, type VideoTemplatePreset } from '@t-capcut/presets/templates';
 import { assetMediaUrl, engineApi } from '../engine/api';
+import { rotateAssignedSlots, saveCustomTemplate, swapSlotRecord } from '../engine/customTemplates';
 import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
 import { useEditorStore } from '../store/useEditorStore';
 import { TemplateRealPreview } from './TemplateRealPreview';
+
+const STAGE2_ASPECT_RATIOS: Array<Exclude<AspectRatioPreset, 'custom'>> = ['9:16', '16:9', '1:1', '4:3', '2.35:1'];
+const STAGE2_PACING_MODES: Array<{ value: number; label: string }> = [
+  { value: 0.8, label: 'Chậm 0.8x' },
+  { value: 1.0, label: 'Chuẩn 1.0x' },
+  { value: 1.25, label: 'Nhanh 1.25x' },
+];
 
 function formatSec(us: number): string {
   return `${(Math.max(0, us) / US_PER_SEC).toFixed(1)}s`;
@@ -39,6 +51,7 @@ function formatSec(us: number): string {
 export const TemplateModal: React.FC = () => {
   const project = useEditorStore((s) => s.project);
   const template = useEditorStore((s) => s.templateModalPreset);
+  const launchOpts = useEditorStore((s) => s.templateModalLaunchOpts);
   const importReport = useEditorStore((s) => s.importReport);
   const setTemplateModalPreset = useEditorStore((s) => s.setTemplateModalPreset);
   const setImportReport = useEditorStore((s) => s.setImportReport);
@@ -60,7 +73,19 @@ export const TemplateModal: React.FC = () => {
   const [demoCurSec, setDemoCurSec] = useState<number>(0);
   const [demoDurSec, setDemoDurSec] = useState<number>(0);
   const [playingSlotIdx, setPlayingSlotIdx] = useState<number>(0);
-  const [rightTab, setRightTab] = useState<'media' | 'text'>('media');
+  const [rightTab, setRightTab] = useState<'media' | 'text' | 'customize'>('media');
+
+  // Stage 2 live customization overrides (music, 3D LUT + intensity, aspect ratio, pacing, original audio)
+  const [customLutId, setCustomLutId] = useState<string>('');
+  const [lutIntensity, setLutIntensity] = useState<number>(0.85);
+  const [customMusicId, setCustomMusicId] = useState<string>('');
+  const [musicVolume, setMusicVolume] = useState<number>(0.72);
+  const [keepOriginalAudio, setKeepOriginalAudio] = useState<boolean>(false);
+  const [customAspectRatio, setCustomAspectRatio] = useState<Exclude<AspectRatioPreset, 'custom'>>('9:16');
+  const [pacingScale, setPacingScale] = useState<number>(1.0);
+  const [customSaveName, setCustomSaveName] = useState<string>('');
+  const [dragSlotIdx, setDragSlotIdx] = useState<number | null>(null);
+  const [dragOverSlotIdx, setDragOverSlotIdx] = useState<number | null>(null);
 
   // Assigned slot -> MediaAsset (local map ensures newly imported files appear immediately without waiting for re-render lag)
   const [slotAssetsMap, setSlotAssetsMap] = useState<Record<number, MediaAsset>>({});
@@ -80,21 +105,49 @@ export const TemplateModal: React.FC = () => {
   // Reset cleanly whenever a new template is opened
   useEffect(() => {
     if (!template) return;
-    setStage(template.previewVideoUrl ? 'preview' : 'edit');
+    const requestedStage = launchOpts?.initialStage;
+    setStage(requestedStage ?? (template.previewVideoUrl ? 'preview' : 'edit'));
     setDemoMuted(false);
     setDemoPlaying(true);
     setDemoCurSec(0);
     setDemoDurSec(0);
     setPlayingSlotIdx(0);
     setRightTab('media');
-    setSlotAssetsMap({});
+    setCustomLutId(template.lutId);
+    setLutIntensity(0.85);
+    setCustomMusicId(template.musicId);
+    setMusicVolume(0.72);
+    setKeepOriginalAudio(false);
+    setCustomAspectRatio(template.aspectRatio);
+    setPacingScale(1.0);
+    setCustomSaveName(`${template.name} (Của tôi)`);
+    setDragSlotIdx(null);
+    setDragOverSlotIdx(null);
+
+    if (launchOpts?.autoFillProjectMedia) {
+      const curProj = useEditorStore.getState().project;
+      const visuals = curProj
+        ? Object.values(curProj.assets).filter((a) => a.kind === 'video' || a.kind === 'image')
+        : [];
+      if (visuals.length > 0) {
+        const filled: Record<number, MediaAsset> = {};
+        template.slots.forEach((_, idx) => {
+          filled[idx] = visuals[idx % visuals.length]!;
+        });
+        setSlotAssetsMap(filled);
+      } else {
+        setSlotAssetsMap({});
+      }
+    } else {
+      setSlotAssetsMap({});
+    }
     setSlotSlipUs({});
     setTextOverrides({});
     setActiveSlotSafe(0);
     setFocusSlotIdx(null);
     setSeekTrigger(0);
     setBuildingAction('none');
-  }, [template?.id]);
+  }, [template?.id, launchOpts]);
 
   // Attempt unmuted autoplay in Stage 1 Demo Theater; gracefully fall back to muted if browser policy blocks
   useEffect(() => {
@@ -149,9 +202,35 @@ export const TemplateModal: React.FC = () => {
     return Object.values(project.assets).filter((a) => a.kind === 'video' || a.kind === 'image');
   }, [project]);
 
+  // Merge live Stage 2 customization overrides (LUT, music, aspect ratio) into an effective template
+  const effectiveTemplate = useMemo<VideoTemplatePreset | null>(() => {
+    if (!template) return null;
+    const nextLutId = customLutId || template.lutId;
+    const nextMusicId = customMusicId || template.musicId;
+    const nextRatio = customAspectRatio || template.aspectRatio;
+    const pickedMusic = AUDIO_BY_ID[nextMusicId];
+    return {
+      ...template,
+      lutId: nextLutId,
+      musicId: nextMusicId,
+      aspectRatio: nextRatio,
+      bpm: pickedMusic?.bpm && pickedMusic.bpm > 0 ? pickedMusic.bpm : template.bpm,
+    };
+  }, [template, customLutId, customMusicId, customAspectRatio]);
+
+  // Curated LUT list for quick Stage 2 dropdown (always includes template's own LUT even if cloned)
+  const selectableLuts = useMemo(() => {
+    const base = LUTS_CATALOG.slice(0, 28);
+    if (template && !base.some((l) => l.id === template.lutId)) {
+      const own = LUT_BY_ID[template.lutId];
+      if (own) return [own, ...base];
+    }
+    return base;
+  }, [template?.lutId]);
+
   const templateSceneIds = useMemo(
-    () => (template ? resolveTemplateSceneIds(template) : []),
-    [template]
+    () => (effectiveTemplate ? resolveTemplateSceneIds(effectiveTemplate) : []),
+    [effectiveTemplate]
   );
 
   // Ordered array of MediaAsset | null passed straight into TemplateRealPreview
@@ -273,17 +352,28 @@ export const TemplateModal: React.FC = () => {
     );
   }
 
-  if (!template) return null;
+  if (!template || !effectiveTemplate) return null;
 
-  const lutInfo = LUT_BY_ID[template.lutId];
-  const musicInfo = AUDIO_BY_ID[template.musicId];
-  const mainSlots = template.slots.filter((s) => s.trackRole !== 'overlay');
+  const lutInfo = LUT_BY_ID[effectiveTemplate.lutId];
+  const musicInfo = AUDIO_BY_ID[effectiveTemplate.musicId];
+  const mainSlots = effectiveTemplate.slots.filter((s) => s.trackRole !== 'overlay');
+  const effectiveScale = Math.max(0.6, Math.min(1.6, pacingScale || 1));
   const totalSec = (
-    (mainSlots.length > 0 ? mainSlots : template.slots).reduce((acc, s) => acc + s.durationUs, 0) / US_PER_SEC
+    ((mainSlots.length > 0 ? mainSlots : effectiveTemplate.slots).reduce((acc, s) => acc + s.durationUs, 0) /
+      effectiveScale) /
+    US_PER_SEC
   ).toFixed(1);
   const filledCount = Object.keys(slotAssetsMap).length;
-  const activeSlot = template.slots[activeSlotIdx] ?? template.slots[0]!;
+  const activeSlot = effectiveTemplate.slots[activeSlotIdx] ?? effectiveTemplate.slots[0]!;
   const activeAsset = slotAssetsMap[activeSlotIdx] ?? null;
+  const hasCustomOverrides =
+    effectiveTemplate.lutId !== template.lutId ||
+    effectiveTemplate.musicId !== template.musicId ||
+    effectiveTemplate.aspectRatio !== template.aspectRatio ||
+    Math.abs(lutIntensity - 0.85) > 0.01 ||
+    Math.abs(musicVolume - 0.72) > 0.01 ||
+    Math.abs(pacingScale - 1.0) > 0.01 ||
+    keepOriginalAudio;
 
   const findNextEmptySlot = (map: Record<number, MediaAsset>, startAfter: number): number => {
     for (let i = startAfter + 1; i < template.slots.length; i++) {
@@ -369,7 +459,7 @@ export const TemplateModal: React.FC = () => {
     fileInputRef.current?.click();
   };
 
-  const handleBrowserFilesPicked = async (files: FileList | null) => {
+  const handleBrowserFilesPicked = async (files: FileList | null, startSlotOverride?: number) => {
     if (!files || files.length === 0) return;
     setImportingFiles(true);
     try {
@@ -384,12 +474,50 @@ export const TemplateModal: React.FC = () => {
         if (added) imported.push(added);
       }
       if (imported.length > 0) {
-        assignAssetsSequentially(imported, activeSlotIdx);
+        assignAssetsSequentially(imported, startSlotOverride ?? activeSlotIdx);
         setStatusMessage(`Đã nạp ${imported.length} video/ảnh vào mẫu "${template.name}"!`);
       }
     } finally {
       setImportingFiles(false);
     }
+  };
+
+  const handleSwapSlots = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setSlotAssetsMap((prev) => swapSlotRecord(prev, fromIdx, toIdx));
+    setSlotSlipUs((prev) => swapSlotRecord(prev, fromIdx, toIdx));
+    setActiveSlotSafe(toIdx);
+    setFocusSlotIdx(toIdx);
+    setSeekTrigger((t) => t + 1);
+  };
+
+  const handleShuffleAssignedSlots = () => {
+    if (filledCount < 2) return;
+    setSlotAssetsMap((prev) => rotateAssignedSlots(prev, template.slots.length));
+    setSlotSlipUs((prev) => rotateAssignedSlots(prev, template.slots.length));
+    setFocusSlotIdx(0);
+    setSeekTrigger((t) => t + 1);
+  };
+
+  const handleSaveAsCustomTemplate = () => {
+    const cleanName = (customSaveName || `${effectiveTemplate.name} (Của tôi)`).trim();
+    const saved: VideoTemplatePreset = {
+      ...effectiveTemplate,
+      id: `tpl_custom_${Date.now().toString(36)}`,
+      name: cleanName,
+      categoryLabel: 'Mẫu Của Tôi',
+      texts: effectiveTemplate.texts.map((t, ti) => ({
+        ...t,
+        text: textOverrides[ti] ?? t.text,
+      })),
+      slots: effectiveTemplate.slots.map((s) => ({
+        ...s,
+        durationUs: Math.max(300_000, Math.round(s.durationUs / effectiveScale)),
+      })),
+      previewVideoUrl: undefined,
+    };
+    saveCustomTemplate(saved);
+    setStatusMessage(`Đã lưu "${cleanName}" vào mục Mẫu Của Tôi trong Kho Mẫu!`);
   };
 
   const handleAutoFillFromProject = () => {
@@ -428,19 +556,24 @@ export const TemplateModal: React.FC = () => {
     setBuildingAction(mode);
     try {
       const resolved = await resolveFinalSlots(mode === 'demo');
-      await applyTemplateProject(template, resolved, {
+      await applyTemplateProject(effectiveTemplate, resolved, {
         slotSlipUs,
         textOverrides,
         openExportAfter: mode === 'export',
+        lutIntensity,
+        keepOriginalAudio,
+        musicVolume,
+        pacingScale: effectiveScale,
       });
     } finally {
       setBuildingAction('none');
     }
   };
 
+  const activeSlotDurationUs = Math.max(300_000, Math.round(activeSlot.durationUs / effectiveScale));
   const maxSlipUs =
     activeAsset && activeAsset.kind === 'video'
-      ? Math.max(0, activeAsset.durationUs - activeSlot.durationUs)
+      ? Math.max(0, activeAsset.durationUs - activeSlotDurationUs)
       : 0;
   const currentSlipUs = Math.min(maxSlipUs, slotSlipUs[activeSlotIdx] ?? 0);
 
@@ -502,13 +635,19 @@ export const TemplateModal: React.FC = () => {
                 {template.name}
               </div>
               <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span className="mono">{template.aspectRatio}</span>
+                <span className="mono">{effectiveTemplate.aspectRatio}</span>
                 <span>·</span>
                 <span className="mono">{totalSec}s</span>
                 <span>·</span>
-                <span>{template.slots.length} cảnh</span>
+                <span>{effectiveTemplate.slots.length} cảnh</span>
                 <span>·</span>
-                <span className="mono">{template.bpm} BPM</span>
+                <span className="mono">{effectiveTemplate.bpm} BPM</span>
+                {hasCustomOverrides && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: 'var(--accent)', fontWeight: 650 }}>Đã tùy chỉnh</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -870,10 +1009,14 @@ export const TemplateModal: React.FC = () => {
                 }}
               >
                 <TemplateRealPreview
-                  template={template}
+                  template={effectiveTemplate}
                   slotAssets={slotAssetsArray}
                   slotSlipUs={slotSlipUs}
                   textOverrides={textOverrides}
+                  lutIntensity={lutIntensity}
+                  pacingScale={effectiveScale}
+                  musicVolume={musicVolume}
+                  keepOriginalAudio={keepOriginalAudio}
                   focusSlotIdx={focusSlotIdx}
                   seekTrigger={seekTrigger}
                   height={370}
@@ -882,22 +1025,29 @@ export const TemplateModal: React.FC = () => {
                 />
               </div>
 
-              {/* Right Panel: Media Picker & Live Text Editor */}
+              {/* Right Panel: Media Picker, Live Text Editor & Live Customization */}
               <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', background: 'var(--side-bg)' }}>
-                <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
                   <button
                     className={`glass-btn ${rightTab === 'media' ? 'glass-btn-active' : ''}`}
-                    style={{ justifyContent: 'center', fontSize: 11.5 }}
+                    style={{ justifyContent: 'center', fontSize: 11, padding: '6px 6px' }}
                     onClick={() => setRightTab('media')}
                   >
-                    <Film size={12} /> Chọn Video / Ảnh
+                    <Film size={12} /> Chọn Clip
                   </button>
                   <button
                     className={`glass-btn ${rightTab === 'text' ? 'glass-btn-active' : ''}`}
-                    style={{ justifyContent: 'center', fontSize: 11.5 }}
+                    style={{ justifyContent: 'center', fontSize: 11, padding: '6px 6px' }}
                     onClick={() => setRightTab('text')}
                   >
-                    <Type size={12} /> Sửa Chữ ({template.texts.length})
+                    <Type size={12} /> Chữ ({effectiveTemplate.texts.length})
+                  </button>
+                  <button
+                    className={`glass-btn ${rightTab === 'customize' ? 'glass-btn-active' : ''}`}
+                    style={{ justifyContent: 'center', fontSize: 11, padding: '6px 6px' }}
+                    onClick={() => setRightTab('customize')}
+                  >
+                    <Sliders size={12} /> Tùy Chỉnh
                   </button>
                 </div>
 
@@ -942,18 +1092,28 @@ export const TemplateModal: React.FC = () => {
                     />
 
                     {/* Quick Actions */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
                       <button
                         className="glass-btn"
-                        style={{ justifyContent: 'center', fontSize: 11 }}
+                        style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
                         disabled={projectVisualAssets.length === 0}
                         onClick={handleAutoFillFromProject}
+                        title="Tự động điền các clip có sẵn trong dự án"
                       >
-                        <Wand2 size={12} /> Tự Điền Từ Dự Án
+                        <Wand2 size={11} /> Tự Điền
                       </button>
                       <button
                         className="glass-btn"
-                        style={{ justifyContent: 'center', fontSize: 11 }}
+                        style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
+                        disabled={filledCount < 2}
+                        onClick={handleShuffleAssignedSlots}
+                        title="Đảo vị trí các clip đã gắn giữa các cảnh"
+                      >
+                        <Shuffle size={11} /> Đảo Cảnh
+                      </button>
+                      <button
+                        className="glass-btn"
+                        style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
                         disabled={filledCount === 0}
                         onClick={() => {
                           setSlotAssetsMap({});
@@ -962,8 +1122,9 @@ export const TemplateModal: React.FC = () => {
                           setFocusSlotIdx(0);
                           setSeekTrigger((t) => t + 1);
                         }}
+                        title="Xóa hết clip đã chọn"
                       >
-                        <RotateCcw size={12} /> Xóa Hết Đã Chọn
+                        <RotateCcw size={11} /> Xóa Hết
                       </button>
                     </div>
 
@@ -1066,19 +1227,19 @@ export const TemplateModal: React.FC = () => {
                       </div>
                     )}
                   </div>
-                ) : (
+                ) : rightTab === 'text' ? (
                   /* Live Inline Text Editor */
                   <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {template.texts.length === 0 ? (
+                    {effectiveTemplate.texts.length === 0 ? (
                       <div style={{ fontSize: 12, color: 'var(--muted)', padding: 12, textAlign: 'center' }}>
                         Mẫu này không có lớp chữ cố định.
                       </div>
                     ) : (
-                      template.texts.map((t, ti) => (
+                      effectiveTemplate.texts.map((t, ti) => (
                         <div key={ti} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--muted)' }}>
                             <span>Chữ #{ti + 1} {t.karaoke ? '· Karaoke' : ''}</span>
-                            <span className="mono">{formatSec(t.startUs)} – {formatSec(t.startUs + t.durationUs)}</span>
+                            <span className="mono">{formatSec(t.startUs / effectiveScale)} – {formatSec((t.startUs + t.durationUs) / effectiveScale)}</span>
                           </div>
                           <input
                             className="glass-input"
@@ -1092,6 +1253,173 @@ export const TemplateModal: React.FC = () => {
                         </div>
                       ))
                     )}
+                  </div>
+                ) : (
+                  /* Live Stage 2 Customization Tab: Aspect Ratio, Pacing, 3D LUT, Music & Save Custom Template */
+                  <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {/* Aspect Ratio */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Maximize2 size={11} /> Tỉ Lệ Khung Hình
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4 }}>
+                        {STAGE2_ASPECT_RATIOS.map((ratio) => (
+                          <button
+                            key={ratio}
+                            className={`glass-btn ${customAspectRatio === ratio ? 'glass-btn-active' : ''}`}
+                            style={{ justifyContent: 'center', fontSize: 10.5, padding: '5px 4px' }}
+                            onClick={() => setCustomAspectRatio(ratio)}
+                          >
+                            {ratio}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Pacing Speed */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Gauge size={11} /> Nhịp Dựng (Tốc Độ Chuyển Cảnh)
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+                        {STAGE2_PACING_MODES.map((m) => (
+                          <button
+                            key={m.value}
+                            className={`glass-btn ${Math.abs(pacingScale - m.value) < 0.01 ? 'glass-btn-active' : ''}`}
+                            style={{ justifyContent: 'center', fontSize: 10.5, padding: '5px 6px' }}
+                            onClick={() => setPacingScale(m.value)}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 3D LUT + Intensity */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 11, background: 'var(--raised)', border: '1px solid var(--line)' }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Palette size={12} color="var(--accent)" /> Bộ Màu 3D LUT
+                        </span>
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                          {Math.round(lutIntensity * 100)}%
+                        </span>
+                      </div>
+                      <select
+                        className="glass-select"
+                        aria-label="Chọn bộ màu 3D LUT"
+                        value={customLutId}
+                        onChange={(e) => setCustomLutId(e.target.value)}
+                        style={{ fontSize: 11.5 }}
+                      >
+                        {selectableLuts.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.title} ({l.categoryLabel})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="range"
+                        aria-label="Cường độ màu LUT"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={lutIntensity}
+                        onChange={(e) => setLutIntensity(Number(e.target.value))}
+                      />
+                    </div>
+
+                    {/* Music Track + Volume + Original Clip Audio */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 11, background: 'var(--raised)', border: '1px solid var(--line)' }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Music size={12} color="#34d399" /> Nhạc Nền Mẫu
+                        </span>
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                          {Math.round(musicVolume * 100)}%
+                        </span>
+                      </div>
+                      <select
+                        className="glass-select"
+                        aria-label="Chọn nhạc nền mẫu"
+                        value={customMusicId}
+                        onChange={(e) => setCustomMusicId(e.target.value)}
+                        style={{ fontSize: 11.5 }}
+                      >
+                        {AUDIO_MUSIC_CATALOG.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} · {m.bpm} BPM
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="range"
+                        aria-label="Âm lượng nhạc nền"
+                        min={0}
+                        max={1.2}
+                        step={0.04}
+                        value={musicVolume}
+                        onChange={(e) => setMusicVolume(Number(e.target.value))}
+                      />
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          fontSize: 11,
+                          color: 'var(--muted)',
+                          cursor: 'pointer',
+                          paddingTop: 2,
+                        }}
+                      >
+                        <span>Giữ âm thanh gốc của clip video</span>
+                        <input
+                          type="checkbox"
+                          checked={keepOriginalAudio}
+                          onChange={(e) => setKeepOriginalAudio(e.target.checked)}
+                        />
+                      </label>
+                    </div>
+
+                    {/* Save as Reusable Custom Template */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 11, background: 'var(--raised)', border: '1px solid var(--line)' }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <BookmarkPlus size={12} color="var(--accent)" /> Lưu Thành "Mẫu Của Tôi"
+                      </div>
+                      <input
+                        className="glass-input"
+                        value={customSaveName}
+                        onChange={(e) => setCustomSaveName(e.target.value)}
+                        placeholder="Đặt tên mẫu mới..."
+                        style={{ fontSize: 11.5 }}
+                      />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 6 }}>
+                        <button
+                          className="glass-btn glass-btn-primary"
+                          style={{ justifyContent: 'center', fontSize: 11, padding: '6px 10px' }}
+                          onClick={handleSaveAsCustomTemplate}
+                        >
+                          <BookmarkPlus size={12} /> Lưu Vào Kho Mẫu
+                        </button>
+                        <button
+                          className="glass-btn"
+                          style={{ justifyContent: 'center', fontSize: 11, padding: '6px 8px' }}
+                          disabled={!hasCustomOverrides}
+                          title="Đặt lại thông số mặc định của mẫu"
+                          onClick={() => {
+                            setCustomLutId(template.lutId);
+                            setLutIntensity(0.85);
+                            setCustomMusicId(template.musicId);
+                            setMusicVolume(0.72);
+                            setKeepOriginalAudio(false);
+                            setCustomAspectRatio(template.aspectRatio);
+                            setPacingScale(1.0);
+                          }}
+                        >
+                          <RotateCcw size={12} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1129,7 +1457,7 @@ export const TemplateModal: React.FC = () => {
                   style={{ flex: 1 }}
                 />
                 <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', flexShrink: 0 }}>
-                  {formatSec(currentSlipUs)} → {formatSec(currentSlipUs + activeSlot.durationUs)} / {formatSec(activeAsset.durationUs)}
+                  {formatSec(currentSlipUs)} → {formatSec(currentSlipUs + activeSlotDurationUs)} / {formatSec(activeAsset.durationUs)}
                 </span>
               </div>
             )}
@@ -1168,28 +1496,65 @@ export const TemplateModal: React.FC = () => {
                   return (
                     <div
                       key={slot.id}
+                      draggable
+                      onDragStart={(e) => {
+                        setDragSlotIdx(idx);
+                        e.dataTransfer.effectAllowed = 'move';
+                        try {
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverSlotIdx !== idx) setDragOverSlotIdx(idx);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverSlotIdx === idx) setDragOverSlotIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const fromIdx = dragSlotIdx;
+                        setDragSlotIdx(null);
+                        setDragOverSlotIdx(null);
+                        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                          void handleBrowserFilesPicked(e.dataTransfer.files, idx);
+                          return;
+                        }
+                        if (fromIdx !== null && fromIdx !== idx) {
+                          handleSwapSlots(fromIdx, idx);
+                        }
+                      }}
+                      onDragEnd={() => {
+                        setDragSlotIdx(null);
+                        setDragOverSlotIdx(null);
+                      }}
                       onClick={() => {
                         setActiveSlotSafe(idx);
                         setFocusSlotIdx(idx);
                         setSeekTrigger((t) => t + 1);
                       }}
-                      title={`#${idx + 1} · ${slot.label} (${formatSec(slot.durationUs)})`}
+                      title={`#${idx + 1} · ${slot.label} (${formatSec(slot.durationUs / effectiveScale)}) · Kéo để đổi vị trí hoặc thả file từ Finder`}
                       style={{
                         width: 132,
                         flexShrink: 0,
                         borderRadius: 11,
                         overflow: 'hidden',
-                        cursor: 'pointer',
+                        cursor: 'grab',
                         background: '#0a0d14',
-                        border: isActive
-                          ? '2px solid var(--accent)'
-                          : isPlayingNow
-                            ? '1.5px solid rgba(56, 189, 248, 0.85)'
-                            : assigned
-                              ? '1.5px solid rgba(52, 211, 153, 0.7)'
-                              : '1px solid var(--line2)',
+                        opacity: dragSlotIdx === idx ? 0.55 : 1,
+                        border: dragOverSlotIdx === idx
+                          ? '2px dashed #38bdf8'
+                          : isActive
+                            ? '2px solid var(--accent)'
+                            : isPlayingNow
+                              ? '1.5px solid rgba(56, 189, 248, 0.85)'
+                              : assigned
+                                ? '1.5px solid rgba(52, 211, 153, 0.7)'
+                                : '1px solid var(--line2)',
                         boxShadow: isActive ? '0 0 0 3px var(--accent-s)' : 'none',
-                        transition: 'border-color 0.14s ease',
+                        transition: 'border-color 0.14s ease, opacity 0.14s ease',
                       }}
                     >
                       <div style={{ position: 'relative', height: 64, background: '#07090f', overflow: 'hidden' }}>
@@ -1226,7 +1591,7 @@ export const TemplateModal: React.FC = () => {
                             color: '#fff',
                           }}
                         >
-                          #{idx + 1} · {formatSec(slot.durationUs)}
+                          #{idx + 1} · {formatSec(slot.durationUs / effectiveScale)}
                         </span>
 
                         {assigned ? (
