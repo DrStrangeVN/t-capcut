@@ -15,6 +15,7 @@ import {
 import {
   AUDIO_BY_ID,
   DEMO_SCENES_CATALOG,
+  LUT_BY_ID,
   TEMPLATE_BY_ID,
   applyBrandKitToProject,
   applyVideoTemplateToProject,
@@ -304,7 +305,45 @@ export async function handleProjectRoutes(
         ctx.registeredAssets.set(musicAsset.id, musicAsset);
       }
     }
-    let next = applyVideoTemplateToProject(base, tpl, slotAssets, musicAsset, { textOverrides: body.textOverrides || {} });
+    const sfxAssetsById: Record<string, MediaAsset> = {};
+    for (const ev of tpl.sfxEvents ?? []) {
+      if (sfxAssetsById[ev.sfxId]) continue;
+      const sp = AUDIO_BY_ID[ev.sfxId];
+      if (!sp) continue;
+      const sf = path.join(ctx.presetsAssetsDir, 'audio', sp.filename);
+      if (!fs.existsSync(sf)) continue;
+      const sstat = fs.statSync(sf);
+      const sfxAsset: MediaAsset = {
+        id: `sfx_${sp.id}`,
+        name: sp.name,
+        kind: 'audio',
+        sourcePath: sf,
+        durationUs: Math.round(sp.durationSec * US_PER_SEC),
+        width: 0,
+        height: 0,
+        fps: 30,
+        hasAudio: true,
+        fileSizeBytes: sstat.size,
+        createdAt: Date.now(),
+        proxyStatus: 'ready',
+      };
+      ctx.registeredAssets.set(sfxAsset.id, sfxAsset);
+      sfxAssetsById[ev.sfxId] = sfxAsset;
+    }
+    let next = applyVideoTemplateToProject(base, tpl, slotAssets, musicAsset, {
+      textOverrides: body.textOverrides || {},
+      sfxAssetsById,
+    });
+    const lutPreset = LUT_BY_ID[tpl.lutId];
+    if (lutPreset) {
+      const lp = path.join(ctx.presetsAssetsDir, 'luts', lutPreset.filename);
+      if (fs.existsSync(lp)) {
+        next.luts = {
+          ...(next.luts ?? {}),
+          [lutPreset.id]: { id: lutPreset.id, title: lutPreset.title, size: 17, filePath: lp },
+        };
+      }
+    }
     if (body.projectName?.trim()) next.name = body.projectName.trim();
     if (body.brandKitId) {
       const kit = ctx.db.getBrandKit(body.brandKitId);

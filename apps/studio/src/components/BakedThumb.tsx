@@ -6,7 +6,14 @@ import type {
   TransitionPreset,
   VfxPreset,
 } from '@t-capcut/presets';
-import { bakeLutThumbnail, getCachedLutThumb, getReferenceSwatchCanvas } from '../engine/PresetThumbnailBaker';
+import {
+  bakeLutThumbnail,
+  getCachedLutThumb,
+  getReferenceSwatchCanvas,
+  getReferenceSwatchVersion,
+  getSecondaryReferenceSwatchCanvas,
+  subscribeReferenceSwatchReady,
+} from '../engine/PresetThumbnailBaker';
 import { presetStickerUrl } from '../engine/api';
 import { useEditorStore } from '../store/useEditorStore';
 
@@ -182,21 +189,23 @@ function drawTransitionPreviewFrame(
   p: number
 ): void {
   const e = p * p * (3 - 2 * p);
+  const swatchA = getReferenceSwatchCanvas();
+  const swatchB = getSecondaryReferenceSwatchCanvas();
   const drawSceneA = (ox = 0, oy = 0, sc = 1, alpha = 1) => {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(w * 0.5 + ox, h * 0.5 + oy);
     ctx.scale(sc, sc);
-    const g = ctx.createLinearGradient(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5);
-    g.addColorStop(0, '#0c4a6e');
-    g.addColorStop(1, '#14b8a6');
-    ctx.fillStyle = g;
-    ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.font = '700 12px -apple-system, sans-serif';
+    ctx.drawImage(swatchA, -w * 0.5, -h * 0.5, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.5 + 5, h * 0.5 - 16, 16, 12, 3);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 8px -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('CLIP A', 0, 0);
+    ctx.fillText('A', -w * 0.5 + 13, h * 0.5 - 10);
     ctx.restore();
   };
   const drawSceneB = (ox = 0, oy = 0, sc = 1, alpha = 1) => {
@@ -204,16 +213,16 @@ function drawTransitionPreviewFrame(
     ctx.globalAlpha = alpha;
     ctx.translate(w * 0.5 + ox, h * 0.5 + oy);
     ctx.scale(sc, sc);
-    const g = ctx.createLinearGradient(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5);
-    g.addColorStop(0, '#4c1d95');
-    g.addColorStop(1, '#f97316');
-    ctx.fillStyle = g;
-    ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.font = '700 12px -apple-system, sans-serif';
+    ctx.drawImage(swatchB, -w * 0.5, -h * 0.5, w, h);
+    ctx.fillStyle = 'rgba(10,132,255,0.82)';
+    ctx.beginPath();
+    ctx.roundRect(w * 0.5 - 21, h * 0.5 - 16, 16, 12, 3);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 8px -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('CLIP B', 0, 0);
+    ctx.fillText('B', w * 0.5 - 13, h * 0.5 - 10);
     ctx.restore();
   };
 
@@ -402,7 +411,14 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
   const propsRef = useRef<BakedThumbProps>(props);
   propsRef.current = props;
   const [bakedUrl, setBakedUrl] = useState<string | null>(() => (lutId ? getCachedLutThumb(lutId) : null));
+  const [swatchVer, setSwatchVer] = useState<number>(() => getReferenceSwatchVersion());
   const activeHover = props.hovered ?? localHover;
+
+  useEffect(() => {
+    return subscribeReferenceSwatchReady(() => {
+      setSwatchVer(getReferenceSwatchVersion());
+    });
+  }, []);
 
   // Lazy visibility detection via IntersectionObserver
   useEffect(() => {
@@ -424,9 +440,14 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
     return () => io.disconnect();
   }, []);
 
-  // Bake real 3D .cube LUT thumbnail once visible
+  // Bake real 3D .cube LUT thumbnail once visible (and re-bake once real reference photo loads)
   useEffect(() => {
-    if (props.kind !== 'lut' || !isVisible || bakedUrl) return;
+    if (props.kind !== 'lut' || !isVisible) return;
+    const cached = getCachedLutThumb(props.preset.id);
+    if (cached) {
+      setBakedUrl(cached);
+      return;
+    }
     let alive = true;
     const pre = loadedLuts[props.preset.id];
     void bakeLutThumbnail(
@@ -438,7 +459,7 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
     return () => {
       alive = false;
     };
-  }, [props.kind, lutId, isVisible, bakedUrl, loadedLuts]);
+  }, [props.kind, lutId, isVisible, swatchVer, loadedLuts]);
 
   // Procedural + hover-animated canvas preview for VFX, Transitions, Stickers, Composed Text Templates
   const isImageSticker = props.kind === 'sticker' && Boolean(props.preset.imageFilename);
@@ -482,7 +503,7 @@ export const BakedThumb: React.FC<BakedThumbProps> = (props) => {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [props.kind, presetId, height, isVisible, activeHover]);
+  }, [props.kind, presetId, height, isVisible, activeHover, swatchVer]);
 
   if (props.kind === 'lut') {
     return (

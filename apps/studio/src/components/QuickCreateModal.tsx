@@ -25,11 +25,10 @@ import {
   VIDEO_TEMPLATES_CATALOG,
   type VideoTemplatePreset,
 } from '@t-capcut/presets/templates';
-import type { AspectRatioPreset } from '@t-capcut/schema';
-import { assetMediaUrl } from '../engine/api';
+import type { AspectRatioPreset, MediaAsset } from '@t-capcut/schema';
 import { useEditorStore } from '../store/useEditorStore';
-import { TemplateDemoPlayer } from './TemplateDemoPlayer';
-import { TemplateLivePreview } from './TemplateLivePreview';
+import { TemplateRealPreview } from './TemplateRealPreview';
+import { TemplateVideoCard } from './TemplateVideoCard';
 
 const MONTAGE_STYLES: Array<{ id: AutoMontageStyle; name: string; desc: string }> = [
   { id: 'velocity', name: 'Velocity Beat', desc: 'Cắt 2 phách/nhịp, tốc độ cao chuẩn TikTok trend' },
@@ -53,6 +52,7 @@ export const QuickCreateModal: React.FC = () => {
   const runScriptToVideo = useEditorStore((s) => s.runScriptToVideo);
   const runAutoBeatMontage = useEditorStore((s) => s.runAutoBeatMontage);
   const insertSubTemplate = useEditorStore((s) => s.insertSubTemplate);
+  const setTemplateModalPreset = useEditorStore((s) => s.setTemplateModalPreset);
 
   // Mode 1: Template Fast-Fill state
   const [cat, setCat] = useState<string>('all');
@@ -89,19 +89,12 @@ export const QuickCreateModal: React.FC = () => {
     [project]
   );
 
-  const pickedSlotImageUrls = useMemo(() => {
-    if (pickedAssetIds.length === 0) return undefined;
-    const urls: Record<number, string> = {};
-    let hasAny = false;
-    selectedTpl.slots.forEach((_, idx) => {
+  const pickedSlotAssets = useMemo<Array<MediaAsset | null>>(() => {
+    if (pickedAssetIds.length === 0) return selectedTpl.slots.map(() => null);
+    return selectedTpl.slots.map((_, idx) => {
       const aid = pickedAssetIds[idx % pickedAssetIds.length];
-      const matched = projectVisualAssets.find((a) => a.id === aid);
-      if (matched && matched.kind === 'image') {
-        urls[idx] = assetMediaUrl(matched.id, 'source');
-        hasAny = true;
-      }
+      return projectVisualAssets.find((a) => a.id === aid) ?? null;
     });
-    return hasAny ? urls : undefined;
   }, [pickedAssetIds, projectVisualAssets, selectedTpl]);
 
   const filteredTemplates = useMemo(() => {
@@ -284,13 +277,10 @@ export const QuickCreateModal: React.FC = () => {
                       }}
                     >
                       <div style={{ position: 'relative', height: 176, minHeight: 176, flexShrink: 0, overflow: 'hidden', background: '#090b10' }}>
-                        <TemplateLivePreview
+                        <TemplateVideoCard
                           template={tpl}
                           height={176}
-                          compact
-                          fillMode="poster"
                           showPlayHint
-                          showSlotProgress
                         />
                         <div style={{ position: 'absolute', top: 7, left: 7, right: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
                           <span
@@ -309,11 +299,6 @@ export const QuickCreateModal: React.FC = () => {
                             {tpl.aspectRatio} · {totalSec}s
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}>
-                            {tpl.id.startsWith('tpl_cc_') && (
-                              <span style={{ fontSize: 8.5, fontWeight: 700, background: 'var(--accent)', color: '#fff', padding: '1.5px 5px', borderRadius: 4 }}>
-                                CapCut
-                              </span>
-                            )}
                             <button
                               className="glass-btn"
                               style={{ padding: '3px 5px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(8,10,16,0.62)' }}
@@ -383,15 +368,16 @@ export const QuickCreateModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Right: Instant Fast-Fill Configurator */}
-            <div className="glass-scroll" style={{ padding: 16, minWidth: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <TemplateDemoPlayer
-                template={selectedTpl}
-                height={232}
-                autoPlay
-                textOverrides={textOverrides}
-                slotImageUrls={pickedSlotImageUrls}
-              />
+            {/* Right: Instant Fast-Fill Configurator with Sticky Bottom CTA Footer */}
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
+              <div className="glass-scroll" style={{ flex: 1, minHeight: 0, padding: '14px 16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <TemplateRealPreview
+                  template={selectedTpl}
+                  height={216}
+                  autoPlay
+                  textOverrides={textOverrides}
+                  slotAssets={pickedSlotAssets}
+                />
               <div>
                 <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   Cấu Hình Nhanh Mẫu Đang Chọn
@@ -483,24 +469,47 @@ export const QuickCreateModal: React.FC = () => {
                 <input type="checkbox" checked={createNewProj} onChange={(e) => setCreateNewProj(e.target.checked)} />
                 Tạo thành dự án mới (không ghi đè timeline đang mở)
               </label>
+              </div>
 
-              <button
-                className="glass-btn glass-btn-primary"
-                style={{ width: '100%', padding: '10px 14px', fontSize: 13, marginTop: 'auto' }}
-                disabled={Boolean(busyTask)}
-                onClick={() =>
-                  void runQuickCreateTemplate({
-                    templateId: selectedTpl.id,
-                    projectName: projName.trim() || selectedTpl.name,
-                    assetIds: pickedAssetIds.length > 0 ? pickedAssetIds : undefined,
-                    textOverrides,
-                    brandKitId: selectedBrandKitId || undefined,
-                    createNew: createNewProj,
-                  })
-                }
+              <div
+                style={{
+                  flexShrink: 0,
+                  padding: '11px 16px',
+                  borderTop: '1px solid var(--line)',
+                  background: 'var(--side-bg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 7,
+                }}
               >
-                <Play size={14} /> Tạo Video Ngay ({selectedTpl.slots.length} Cảnh · 1 Click)
-              </button>
+                <button
+                  className="glass-btn glass-btn-primary"
+                  style={{ width: '100%', padding: '10px 14px', fontSize: 13, justifyContent: 'center' }}
+                  disabled={Boolean(busyTask)}
+                  onClick={() =>
+                    void runQuickCreateTemplate({
+                      templateId: selectedTpl.id,
+                      projectName: projName.trim() || selectedTpl.name,
+                      assetIds: pickedAssetIds.length > 0 ? pickedAssetIds : undefined,
+                      textOverrides,
+                      brandKitId: selectedBrandKitId || undefined,
+                      createNew: createNewProj,
+                    })
+                  }
+                >
+                  <Play size={14} /> Tạo Video Ngay ({selectedTpl.slots.length} Cảnh · 1 Click)
+                </button>
+                <button
+                  className="glass-btn"
+                  style={{ width: '100%', padding: '7px 12px', fontSize: 11.5, justifyContent: 'center' }}
+                  onClick={() => {
+                    setOpen(false);
+                    setTemplateModalPreset(selectedTpl);
+                  }}
+                >
+                  <Sparkles size={13} /> Mở Studio Thay Từng Cảnh Kiểu CapCut →
+                </button>
+              </div>
             </div>
           </div>
         )}

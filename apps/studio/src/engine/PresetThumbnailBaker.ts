@@ -4,8 +4,19 @@ import { sampleTrilinearLut3D } from './proControlsHelpers';
 const THUMB_W = 128;
 const THUMB_H = 72;
 
+const PRIMARY_PHOTO_URL = '/template-scenes/scene_fashion_portrait.webp';
+const SECONDARY_PHOTO_URL = '/template-scenes/scene_ocean_coast.webp';
+
 let cachedBaseImageData: ImageData | null = null;
+let cachedBaseCanvas: HTMLCanvasElement | null = null;
+let cachedSecondaryCanvas: HTMLCanvasElement | null = null;
+let usingRealPrimaryPhoto = false;
+let photoBootStarted = false;
+let swatchVersion = 0;
+
+const swatchListeners = new Set<() => void>();
 const bakedLutCache = new Map<string, string>();
+const bakedLutVersion = new Map<string, number>();
 const inFlightLutBakes = new Map<string, Promise<string | null>>();
 
 // Bounded concurrency queue so scrolling the Filters tab never floods the local server
@@ -30,84 +41,138 @@ function runQueued<T>(fn: () => Promise<T>): Promise<T> {
   });
 }
 
-/**
- * Generate a rich photographic reference swatch containing:
- * - Golden-hour sky & teal water backdrop
- * - Warm human skin-tone portrait bust highlight
- * - Emerald foliage accents & deep moody shadow
- * - 6-patch neutral + primary color checker strip at bottom
- * This makes every 3D .cube LUT's skin tone, shadow split, saturation, and contrast curve immediately readable.
- */
-function getBaseReferenceSwatch(): ImageData {
-  if (cachedBaseImageData) return cachedBaseImageData;
+function drawCoverImage(ctx: CanvasRenderingContext2D, img: HTMLImageElement, w: number, h: number): void {
+  const iw = Math.max(1, img.naturalWidth || img.width);
+  const ih = Math.max(1, img.naturalHeight || img.height);
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = (w - dw) * 0.5;
+  // Bias slightly upward on portraits so face/subject stays centered
+  const dy = (h - dh) * 0.32;
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
 
+function notifySwatchUpdated(): void {
+  swatchVersion += 1;
+  for (const cb of swatchListeners) {
+    try {
+      cb();
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+}
+
+function bootRealPhotoSwatches(): void {
+  if (photoBootStarted || typeof window === 'undefined' || typeof Image === 'undefined') return;
+  photoBootStarted = true;
+
+  const imgA = new Image();
+  imgA.decoding = 'async';
+  imgA.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = THUMB_W;
+      c.height = THUMB_H;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      drawCoverImage(ctx, imgA, THUMB_W, THUMB_H);
+      cachedBaseImageData = ctx.getImageData(0, 0, THUMB_W, THUMB_H);
+      cachedBaseCanvas = c;
+      usingRealPrimaryPhoto = true;
+      // Clear any LUT thumbnails baked with the temporary procedural fallback so they re-bake on the real photo
+      bakedLutCache.clear();
+      bakedLutVersion.clear();
+      notifySwatchUpdated();
+    } catch {
+      /* keep procedural fallback */
+    }
+  };
+  imgA.src = PRIMARY_PHOTO_URL;
+
+  const imgB = new Image();
+  imgB.decoding = 'async';
+  imgB.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = THUMB_W;
+      c.height = THUMB_H;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      drawCoverImage(ctx, imgB, THUMB_W, THUMB_H);
+      cachedSecondaryCanvas = c;
+      notifySwatchUpdated();
+    } catch {
+      /* keep procedural fallback */
+    }
+  };
+  imgB.src = SECONDARY_PHOTO_URL;
+}
+
+export function subscribeReferenceSwatchReady(cb: () => void): () => void {
+  bootRealPhotoSwatches();
+  swatchListeners.add(cb);
+  return () => {
+    swatchListeners.delete(cb);
+  };
+}
+
+export function getReferenceSwatchVersion(): number {
+  bootRealPhotoSwatches();
+  return swatchVersion;
+}
+
+function buildFallbackSwatch(): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = THUMB_W;
   canvas.height = THUMB_H;
   const ctx = canvas.getContext('2d')!;
 
-  // 1. Sky-to-horizon studio scene gradient
-  const sky = ctx.createLinearGradient(0, 0, THUMB_W, THUMB_H * 0.72);
+  const sky = ctx.createLinearGradient(0, 0, THUMB_W, THUMB_H);
   sky.addColorStop(0, '#133b5c');
-  sky.addColorStop(0.42, '#2d7fa3');
-  sky.addColorStop(0.75, '#e89f65');
-  sky.addColorStop(1, '#202636');
+  sky.addColorStop(0.5, '#2d7fa3');
+  sky.addColorStop(1, '#c87d55');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, THUMB_W, THUMB_H);
 
-  // 2. Soft sunlit mountain silhouette + emerald foliage left
-  ctx.fillStyle = '#1d4d3e';
-  ctx.beginPath();
-  ctx.moveTo(0, THUMB_H * 0.85);
-  ctx.quadraticCurveTo(THUMB_W * 0.22, THUMB_H * 0.42, THUMB_W * 0.48, THUMB_H * 0.78);
-  ctx.lineTo(0, THUMB_H);
-  ctx.closePath();
-  ctx.fill();
-
-  // 3. Warm sunset orb / specular highlight right
-  const sun = ctx.createRadialGradient(THUMB_W * 0.78, THUMB_H * 0.28, 2, THUMB_W * 0.78, THUMB_H * 0.28, 28);
-  sun.addColorStop(0, 'rgba(255, 245, 214, 0.98)');
-  sun.addColorStop(0.4, 'rgba(255, 175, 92, 0.72)');
-  sun.addColorStop(1, 'rgba(255, 120, 60, 0)');
-  ctx.fillStyle = sun;
-  ctx.fillRect(0, 0, THUMB_W, THUMB_H);
-
-  // 4. Portrait skin-tone reference sphere (center-left)
-  const skin = ctx.createRadialGradient(THUMB_W * 0.42, THUMB_H * 0.44, 3, THUMB_W * 0.45, THUMB_H * 0.5, 22);
+  const skin = ctx.createRadialGradient(THUMB_W * 0.45, THUMB_H * 0.48, 3, THUMB_W * 0.45, THUMB_H * 0.5, 22);
   skin.addColorStop(0, '#fbe1cb');
-  skin.addColorStop(0.55, '#d99a74');
-  skin.addColorStop(1, '#5c3424');
+  skin.addColorStop(0.6, '#d99a74');
+  skin.addColorStop(1, 'rgba(92, 52, 36, 0)');
   ctx.fillStyle = skin;
-  ctx.beginPath();
-  ctx.arc(THUMB_W * 0.45, THUMB_H * 0.5, 17, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillRect(0, 0, THUMB_W, THUMB_H);
+  return canvas;
+}
 
-  // 5. Crisp 6-chip ColorChecker reference bar along bottom edge
-  const chips = ['#14161d', '#7a8291', '#f3f4f6', '#e04f5f', '#34c77b', '#3b82f6'];
-  const chipW = THUMB_W / chips.length;
-  chips.forEach((hex, idx) => {
-    ctx.fillStyle = hex;
-    ctx.fillRect(idx * chipW, THUMB_H - 8, chipW + 0.5, 8);
-  });
-
-  cachedBaseImageData = ctx.getImageData(0, 0, THUMB_W, THUMB_H);
+function getBaseReferenceSwatch(): ImageData {
+  bootRealPhotoSwatches();
+  if (cachedBaseImageData) return cachedBaseImageData;
+  const c = buildFallbackSwatch();
+  cachedBaseCanvas = c;
+  cachedBaseImageData = c.getContext('2d')!.getImageData(0, 0, THUMB_W, THUMB_H);
   return cachedBaseImageData;
 }
 
 /**
- * Bake a real 3D .cube LUT into a cached PNG data URL by evaluating every pixel of the reference swatch
+ * Bake a real 3D .cube LUT into a cached data URL by evaluating every pixel of the photographic reference swatch
  * through true trilinear 3D LUT interpolation.
  */
 export function bakeLutThumbnail(
   lutId: string,
   preloaded?: { size: number; data: Float32Array | number[] }
 ): Promise<string | null> {
+  bootRealPhotoSwatches();
   const existing = bakedLutCache.get(lutId);
-  if (existing) return Promise.resolve(existing);
+  if (existing && bakedLutVersion.get(lutId) === swatchVersion) {
+    return Promise.resolve(existing);
+  }
 
-  const pending = inFlightLutBakes.get(lutId);
+  const key = `${lutId}@${swatchVersion}`;
+  const pending = inFlightLutBakes.get(key);
   if (pending) return pending;
 
+  const targetVer = swatchVersion;
   const job = runQueued(async () => {
     try {
       const lutData = preloaded ?? (await engineApi.getBuiltinLut(lutId));
@@ -133,29 +198,47 @@ export function bakeLutThumbnail(
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
       ctx.putImageData(new ImageData(out, THUMB_W, THUMB_H), 0, 0);
-      const url = canvas.toDataURL('image/png');
+      const url = canvas.toDataURL('image/jpeg', 0.86);
       bakedLutCache.set(lutId, url);
+      bakedLutVersion.set(lutId, usingRealPrimaryPhoto ? swatchVersion : targetVer);
       return url;
     } catch {
       return null;
     } finally {
-      inFlightLutBakes.delete(lutId);
+      inFlightLutBakes.delete(key);
     }
   });
 
-  inFlightLutBakes.set(lutId, job);
+  inFlightLutBakes.set(key, job);
   return job;
 }
 
 export function getCachedLutThumb(lutId: string): string | null {
+  bootRealPhotoSwatches();
+  if (bakedLutVersion.get(lutId) !== swatchVersion) return null;
   return bakedLutCache.get(lutId) ?? null;
 }
 
 export function getReferenceSwatchCanvas(): HTMLCanvasElement {
-  const base = getBaseReferenceSwatch();
+  bootRealPhotoSwatches();
+  if (cachedBaseCanvas) return cachedBaseCanvas;
+  const c = buildFallbackSwatch();
+  cachedBaseCanvas = c;
+  return c;
+}
+
+export function getSecondaryReferenceSwatchCanvas(): HTMLCanvasElement {
+  bootRealPhotoSwatches();
+  if (cachedSecondaryCanvas) return cachedSecondaryCanvas;
   const c = document.createElement('canvas');
   c.width = THUMB_W;
   c.height = THUMB_H;
-  c.getContext('2d')?.putImageData(base, 0, 0);
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, THUMB_W, THUMB_H);
+  g.addColorStop(0, '#0f3854');
+  g.addColorStop(0.55, '#0e7490');
+  g.addColorStop(1, '#f59e0b');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, THUMB_W, THUMB_H);
   return c;
 }

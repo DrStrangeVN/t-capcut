@@ -32,6 +32,7 @@ import {
   corsHeadersFor,
   readJsonBody,
   sendJson,
+  serveMediaWithRange,
   type ExportJobListener,
   type ExportJobRecord,
   type ServerRouteContext,
@@ -1154,7 +1155,15 @@ export class TCapCutEngineServer {
         res.end(injected);
         return;
       }
-      res.writeHead(200, { 'Content-Type': MIME_MAP[ext] ?? 'application/octet-stream' });
+      if (ext === '.mp4' || ext === '.mov' || ext === '.webm' || ext === '.m4a' || ext === '.mp3' || ext === '.wav') {
+        serveMediaWithRange(req, res, target);
+        return;
+      }
+      const cacheHeader =
+        ext === '.webp' || ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.svg'
+          ? { 'Cache-Control': 'public, max-age=3600' }
+          : {};
+      res.writeHead(200, { 'Content-Type': MIME_MAP[ext] ?? 'application/octet-stream', ...cacheHeader });
       fs.createReadStream(target).pipe(res);
       return;
     }

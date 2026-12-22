@@ -1745,14 +1745,14 @@ export const PlayerViewport: React.FC = () => {
               <Sparkles size={24} style={{ color: '#38bdf8' }} />
               <div style={{ fontWeight: 600, color: '#f3f5f9' }}>Bắt đầu nhanh trong 1 click</div>
               <div style={{ fontSize: 12, color: '#cbd5e1', maxWidth: 280 }}>
-                Chọn từ 344+ mẫu làm nhanh, dán kịch bản để AI dựng tự động hoặc kéo thả video vào cột Media.
+                Chọn từ 38 mẫu dựng sẵn chuẩn CapCut có video demo, dán kịch bản để AI dựng tự động hoặc kéo thả video vào cột Media.
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                 <button
                   className="glass-btn glass-btn-primary"
                   onClick={() => useEditorStore.getState().setQuickCreateOpen(true, 'templates')}
                 >
-                  Mẫu Làm Nhanh (344+)
+                  Mẫu Làm Nhanh (38)
                 </button>
                 <button
                   className="glass-btn"

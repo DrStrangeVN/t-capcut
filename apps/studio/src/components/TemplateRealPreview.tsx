@@ -1,0 +1,603 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import {
+  US_PER_SEC,
+  createEmptyProject,
+  mapLocalTimelineToSourceUs,
+  resolveEffectiveClips,
+  type MediaAsset,
+} from '@t-capcut/schema';
+import { AUDIO_BY_ID } from '@t-capcut/presets/core';
+import {
+  applyVideoTemplateToProject,
+  type VideoTemplatePreset,
+} from '@t-capcut/presets/templates';
+import { assetMediaUrl, engineApi, presetAudioStreamUrl } from '../engine/api';
+import { renderAllOverlays2D, subscribeOverlayAssetReady } from '../engine/OverlayRenderer';
+import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
+import { WebGLCompositor } from '../engine/WebGLCompositor';
+
+export interface TemplateRealPreviewProps {
+  template: VideoTemplatePreset;
+  /** Slot-indexed user assets (video or image). Null/undefined slots automatically display HD template scenes. */
+  slotAssets: Array<MediaAsset | null>;
+  slotSlipUs?: Record<number, number>;
+  textOverrides?: Record<number, string>;
+  /** When changed to a non-null slot index, seeks the live WebGL preview directly into that slot. */
+  focusSlotIdx?: number | null;
+  /** Increment to force re-seeking to focusSlotIdx (e.g. when scrubbing slot slip). */
+  seekTrigger?: number;
+  height?: number;
+  autoPlay?: boolean;
+  onActiveSlotChange?: (slotIdx: number) => void;
+}
+
+function formatSec(us: number): string {
+  const s = Math.max(0, us / US_PER_SEC);
+  return `${s.toFixed(1)}s`;
+}
+
+/**
+ * Embedded REAL WebGL2 + Overlay2D + Audio WYSIWYG Preview Engine for CapCut-style Template editing.
+ * Renders BOTH user videos and user images with the template's real 3D .cube LUT, GPU VFX shaders,
+ * WebGL transitions, split/PiP masks, clip animations, and live-edited WordArt/Karaoke/Stickers.
+ */
+export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
+  template,
+  slotAssets,
+  slotSlipUs,
+  textOverrides,
+  focusSlotIdx = null,
+  seekTrigger = 0,
+  height = 380,
+  autoPlay = true,
+  onActiveSlotChange,
+}) => {
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ovCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const compositorRef = useRef<WebGLCompositor | null>(null);
+  const mediaMapRef = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map());
+  const srcSigRef = useRef<Map<string, string>>(new Map());
+  const emptyMaskMapRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const curTimeUsRef = useRef<number>(0);
+  const playingRef = useRef<boolean>(autoPlay);
+  const assetReadyVerRef = useRef<number>(0);
+  const lastSlotReportedRef = useRef<number>(-1);
+  const progressFillRef = useRef<HTMLDivElement | null>(null);
+  const timeLabelRef = useRef<HTMLSpanElement | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState<boolean>(autoPlay);
+  const [muted, setMuted] = useState<boolean>(true);
+  const [lutReadyVer, setLutReadyVer] = useState<number>(0);
+
+  useEffect(() => {
+    playingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  const fallbackSceneIds = useMemo(() => resolveTemplateSceneIds(template), [template]);
+
+  // Build real in-memory Project matching Timeline & Export 1:1
+  const { previewProject, totalDurationUs, slotRanges } = useMemo(() => {
+    const resolvedAssets: MediaAsset[] = template.slots.map((slot, idx) => {
+      const assigned = slotAssets[idx];
+      if (assigned) return assigned;
+      const sid = fallbackSceneIds[idx % Math.max(1, fallbackSceneIds.length)] ?? 'scene_fashion_portrait';
+      const info = SCENE_BY_ID[sid];
+      return {
+        id: `__scene_${sid}_${idx}`,
+        name: slot.label,
+        kind: 'image',
+        sourcePath: info?.url ?? `/template-scenes/${sid}.webp`,
+        durationUs: 6 * US_PER_SEC,
+        width: info?.orientation === 'landscape' ? 960 : 540,
+        height: info?.orientation === 'landscape' ? 540 : 960,
+        fps: 30,
+        hasAudio: false,
+        fileSizeBytes: 1,
+        createdAt: 0,
+        proxyStatus: 'ready',
+      };
+    });
+
+    const base = createEmptyProject(`tpl_prev_${template.id}`, template.name);
+    const proj = applyVideoTemplateToProject(base, template, resolvedAssets, null, {
+      slotSlipUs,
+      textOverrides,
+    });
+
+    const clips = Object.values(proj.clips);
+    const ranges: Array<{ slotIdx: number; startUs: number; endUs: number; isOverlay: boolean }> = [];
+    for (const c of clips) {
+      if (typeof c.templateSlotIndex === 'number') {
+        ranges.push({
+          slotIdx: c.templateSlotIndex,
+          startUs: c.timelineStartUs,
+          endUs: c.timelineStartUs + c.durationUs,
+          isOverlay: template.slots[c.templateSlotIndex]?.trackRole === 'overlay',
+        });
+      }
+    }
+    ranges.sort((a, b) => a.slotIdx - b.slotIdx);
+    const maxUs = Math.max(
+      2 * US_PER_SEC,
+      clips.reduce((acc, c) => Math.max(acc, c.timelineStartUs + c.durationUs), 0)
+    );
+    return { previewProject: proj, totalDurationUs: maxUs, slotRanges: ranges };
+  }, [template, slotAssets, slotSlipUs, textOverrides, fallbackSceneIds]);
+
+  const musicPreset = AUDIO_BY_ID[template.musicId];
+  const musicUrl = musicPreset ? presetAudioStreamUrl(musicPreset.filename) : null;
+
+  // Reset playhead when template switches
+  useEffect(() => {
+    curTimeUsRef.current = 0;
+    lastSlotReportedRef.current = -1;
+    setIsPlaying(autoPlay);
+    playingRef.current = autoPlay;
+  }, [template.id, autoPlay]);
+
+  // Seek directly into focused slot when user clicks a slot card or drags slip slider
+  useEffect(() => {
+    if (focusSlotIdx == null) return;
+    const r = slotRanges.find((x) => x.slotIdx === focusSlotIdx);
+    if (!r) return;
+    const target = Math.min(r.endUs - 50_000, r.startUs + Math.min(350_000, (r.endUs - r.startUs) * 0.25));
+    curTimeUsRef.current = Math.max(0, target);
+    if (audioRef.current && musicUrl) {
+      try {
+        audioRef.current.currentTime = curTimeUsRef.current / US_PER_SEC;
+      } catch {
+        /* ignore */
+      }
+    }
+    assetReadyVerRef.current += 1;
+  }, [focusSlotIdx, seekTrigger, slotRanges, musicUrl]);
+
+  // Initialize dedicated WebGL2 compositor
+  useEffect(() => {
+    const glCanvas = glCanvasRef.current;
+    if (!glCanvas) return;
+    const comp = new WebGLCompositor(glCanvas);
+    compositorRef.current = comp;
+    return () => {
+      comp.dispose();
+      compositorRef.current = null;
+      mediaMapRef.current.forEach((el) => {
+        if (el instanceof HTMLVideoElement) {
+          el.pause();
+          el.removeAttribute('src');
+          el.load();
+        }
+      });
+      mediaMapRef.current.clear();
+      srcSigRef.current.clear();
+    };
+  }, []);
+
+  // Load and upload template's real 3D .cube LUT into GPU
+  useEffect(() => {
+    let alive = true;
+    void engineApi
+      .getBuiltinLut(template.lutId)
+      .then((res) => {
+        if (!alive || !compositorRef.current) return;
+        compositorRef.current.uploadLut({
+          id: template.lutId,
+          title: res.title,
+          size: res.size,
+          data: new Float32Array(res.data),
+        });
+        assetReadyVerRef.current += 1;
+        setLutReadyVer((v) => v + 1);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [template.lutId]);
+
+  // Sync HTMLVideoElement / HTMLImageElement pool keyed by clip.id
+  useEffect(() => {
+    const flatClips = resolveEffectiveClips(previewProject, null);
+    const map = mediaMapRef.current;
+    const sigMap = srcSigRef.current;
+    const validIds = new Set<string>();
+
+    for (const clip of flatClips) {
+      if (!clip.assetId || (clip.kind !== 'video' && clip.kind !== 'image')) continue;
+      const asset = previewProject.assets[clip.assetId];
+      if (!asset) continue;
+      validIds.add(clip.id);
+
+      const isFallbackScene = asset.id.startsWith('__scene_');
+      const srcUrl = isFallbackScene
+        ? asset.sourcePath
+        : assetMediaUrl(asset.id, asset.proxyPath ? 'proxy' : 'source');
+
+      if (asset.kind === 'image') {
+        let img = map.get(clip.id) as HTMLImageElement | undefined;
+        if (!img || !(img instanceof HTMLImageElement)) {
+          img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.addEventListener('load', () => {
+            assetReadyVerRef.current += 1;
+          });
+          img.src = srcUrl;
+          map.set(clip.id, img);
+          sigMap.set(clip.id, srcUrl);
+        } else if (sigMap.get(clip.id) !== srcUrl) {
+          img.src = srcUrl;
+          sigMap.set(clip.id, srcUrl);
+        }
+      } else {
+        let vid = map.get(clip.id) as HTMLVideoElement | undefined;
+        if (!vid || !(vid instanceof HTMLVideoElement)) {
+          vid = document.createElement('video');
+          vid.crossOrigin = 'anonymous';
+          vid.preload = 'auto';
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.addEventListener('loadeddata', () => {
+            assetReadyVerRef.current += 1;
+          });
+          vid.addEventListener('seeked', () => {
+            assetReadyVerRef.current += 1;
+          });
+          vid.src = srcUrl;
+          map.set(clip.id, vid);
+          sigMap.set(clip.id, srcUrl);
+        } else if (sigMap.get(clip.id) !== srcUrl) {
+          vid.src = srcUrl;
+          sigMap.set(clip.id, srcUrl);
+        }
+      }
+    }
+
+    for (const oldId of Array.from(map.keys())) {
+      if (!validIds.has(oldId)) {
+        const el = map.get(oldId);
+        if (el instanceof HTMLVideoElement) {
+          el.pause();
+          el.removeAttribute('src');
+          el.load();
+        }
+        map.delete(oldId);
+        sigMap.delete(oldId);
+      }
+    }
+    assetReadyVerRef.current += 1;
+  }, [previewProject]);
+
+  // Sync background music element
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = muted;
+    audio.volume = 0.72;
+    if (isPlaying && !muted && musicUrl) {
+      audio.currentTime = (curTimeUsRef.current / US_PER_SEC) % Math.max(1, audio.duration || 30);
+      void audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }, [isPlaying, muted, musicUrl]);
+
+  // Main real-time WebGL2 + Overlay2D render loop
+  useEffect(() => {
+    const flatClips = resolveEffectiveClips(previewProject, null);
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastKey = '';
+
+    const unsubOverlay = subscribeOverlayAssetReady(() => {
+      assetReadyVerRef.current += 1;
+      lastKey = '';
+    });
+
+    const tick = (now: number) => {
+      const dtMs = Math.min(80, Math.max(0, now - lastTs));
+      lastTs = now;
+
+      if (playingRef.current) {
+        curTimeUsRef.current += Math.round(dtMs * 1000);
+        if (curTimeUsRef.current >= totalDurationUs) {
+          curTimeUsRef.current = 0;
+          if (audioRef.current && !audioRef.current.paused) {
+            audioRef.current.currentTime = 0;
+          }
+        }
+      }
+
+      const curUs = curTimeUsRef.current;
+
+      // Update progress bar + timecode directly via DOM (zero React re-renders)
+      if (progressFillRef.current) {
+        progressFillRef.current.style.width = `${Math.min(100, (curUs / totalDurationUs) * 100).toFixed(2)}%`;
+      }
+      if (timeLabelRef.current) {
+        timeLabelRef.current.textContent = `${formatSec(curUs)} / ${formatSec(totalDurationUs)}`;
+      }
+
+      // Report active main slot index back to parent tray when it changes
+      if (onActiveSlotChange) {
+        const activeRange =
+          slotRanges.find((r) => !r.isOverlay && curUs >= r.startUs && curUs < r.endUs) ??
+          slotRanges.find((r) => curUs >= r.startUs && curUs < r.endUs);
+        if (activeRange && activeRange.slotIdx !== lastSlotReportedRef.current) {
+          lastSlotReportedRef.current = activeRange.slotIdx;
+          onActiveSlotChange(activeRange.slotIdx);
+        }
+      }
+
+      // Synchronize active video elements
+      const activeVisuals = flatClips.filter(
+        (c) => (c.kind === 'video' || c.kind === 'image') && c.assetId && curUs >= c.timelineStartUs && curUs < c.timelineStartUs + c.durationUs
+      );
+      const activeIds = new Set(activeVisuals.map((c) => c.id));
+      let hasActiveVideo = false;
+
+      mediaMapRef.current.forEach((el, clipId) => {
+        if (!(el instanceof HTMLVideoElement)) return;
+        if (!activeIds.has(clipId)) {
+          if (!el.paused) el.pause();
+          return;
+        }
+        hasActiveVideo = true;
+        const clip = activeVisuals.find((c) => c.id === clipId);
+        if (!clip) return;
+        const localUs = curUs - clip.timelineStartUs;
+        const rawTargetSec = mapLocalTimelineToSourceUs(clip, localUs) / US_PER_SEC;
+        const safeDur = Number.isFinite(el.duration) && el.duration > 0.1 ? el.duration : 60;
+        const targetSec = Math.max(0, Math.min(safeDur - 0.04, rawTargetSec % safeDur));
+        el.playbackRate = Math.min(4, Math.max(0.25, clip.speed.rate || 1));
+
+        if (playingRef.current) {
+          if (el.paused) {
+            el.currentTime = targetSec;
+            void el.play().catch(() => {});
+          } else if (Math.abs(el.currentTime - targetSec) > 0.18) {
+            el.currentTime = targetSec;
+          }
+        } else {
+          if (!el.paused) el.pause();
+          if (Math.abs(el.currentTime - targetSec) > 0.03) {
+            el.currentTime = targetSec;
+          }
+        }
+      });
+
+      const key = `${curUs}:${assetReadyVerRef.current}:${lutReadyVer}:${playingRef.current ? 1 : 0}`;
+      if (playingRef.current || hasActiveVideo || key !== lastKey) {
+        lastKey = key;
+        const comp = compositorRef.current;
+        if (comp) {
+          comp.renderFrame(previewProject, curUs, mediaMapRef.current, emptyMaskMapRef.current, {
+            previewScale: 0.72,
+          });
+        }
+        const ovCanvas = ovCanvasRef.current;
+        if (ovCanvas) {
+          const w = previewProject.settings.width;
+          const h = previewProject.settings.height;
+          if (ovCanvas.width !== w || ovCanvas.height !== h) {
+            ovCanvas.width = w;
+            ovCanvas.height = h;
+          }
+          const ovCtx = ovCanvas.getContext('2d');
+          if (ovCtx) {
+            renderAllOverlays2D(ovCtx, flatClips, curUs, w, h, {
+              selectedClipId: null,
+              burnSubtitles: true,
+              layerFilter: 'front',
+            });
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      unsubOverlay();
+    };
+  }, [previewProject, totalDurationUs, slotRanges, lutReadyVer, onActiveSlotChange]);
+
+  const aspectCss = `${previewProject.settings.width} / ${previewProject.settings.height}`;
+
+  const handleScrub = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    curTimeUsRef.current = Math.round(frac * totalDurationUs);
+    if (audioRef.current && musicUrl) {
+      try {
+        audioRef.current.currentTime = curTimeUsRef.current / US_PER_SEC;
+      } catch {
+        /* ignore */
+      }
+    }
+    assetReadyVerRef.current += 1;
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+      {/* Live WebGL2 + Overlay2D Stage */}
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          height,
+          borderRadius: 14,
+          background: '#05070c',
+          border: '1px solid var(--line2)',
+          overflow: 'hidden',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'pointer',
+        }}
+        onClick={() => setIsPlaying((p) => !p)}
+      >
+        <div
+          style={{
+            position: 'relative',
+            aspectRatio: aspectCss,
+            height: '100%',
+            maxWidth: '100%',
+            maxHeight: '100%',
+            boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+            background: '#000',
+            overflow: 'hidden',
+          }}
+        >
+          <canvas
+            ref={glCanvasRef}
+            style={{ width: '100%', height: '100%', display: 'block' }}
+          />
+          <canvas
+            ref={ovCanvasRef}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              pointerEvents: 'none',
+              display: 'block',
+            }}
+          />
+        </div>
+
+        {/* Live WebGL Badge */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 10,
+            left: 10,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '3px 8px',
+            borderRadius: 999,
+            background: 'rgba(8,10,16,0.72)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid rgba(255,255,255,0.14)',
+            fontSize: 10,
+            fontWeight: 700,
+            color: '#e2e8f0',
+            pointerEvents: 'none',
+          }}
+        >
+          <span
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: isPlaying ? '#34d399' : '#94a3b8',
+            }}
+          />
+          LIVE WebGL2 · {template.aspectRatio}
+        </div>
+      </div>
+
+      {/* Interactive Transport & Slot-Cut Scrub Bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '6px 10px',
+          borderRadius: 10,
+          background: 'var(--raised)',
+          border: '1px solid var(--line)',
+        }}
+      >
+        <button
+          className="glass-btn"
+          style={{ padding: '4px 7px' }}
+          onClick={() => setIsPlaying((p) => !p)}
+          title={isPlaying ? 'Tạm dừng' : 'Phát'}
+        >
+          {isPlaying ? <Pause size={13} /> : <Play size={13} fill="currentColor" />}
+        </button>
+
+        <button
+          className="glass-btn"
+          style={{ padding: '4px 6px' }}
+          onClick={() => {
+            curTimeUsRef.current = 0;
+            if (audioRef.current) audioRef.current.currentTime = 0;
+            setIsPlaying(true);
+            assetReadyVerRef.current += 1;
+          }}
+          title="Phát lại từ đầu"
+        >
+          <RotateCcw size={12} />
+        </button>
+
+        {/* Progress track with slot cut ticks */}
+        <div
+          onClick={handleScrub}
+          style={{
+            position: 'relative',
+            flex: 1,
+            height: 8,
+            borderRadius: 999,
+            background: 'rgba(255,255,255,0.12)',
+            cursor: 'pointer',
+            overflow: 'hidden',
+          }}
+          title="Kéo/nhấp để tua xem từng cảnh"
+        >
+          <div
+            ref={progressFillRef}
+            style={{
+              height: '100%',
+              width: '0%',
+              background: 'var(--accent)',
+              borderRadius: 999,
+            }}
+          />
+          {slotRanges
+            .filter((r) => !r.isOverlay && r.startUs > 0)
+            .map((r) => (
+              <div
+                key={r.slotIdx}
+                style={{
+                  position: 'absolute',
+                  left: `${(r.startUs / totalDurationUs) * 100}%`,
+                  top: 0,
+                  bottom: 0,
+                  width: 1.5,
+                  background: 'rgba(255,255,255,0.55)',
+                  pointerEvents: 'none',
+                }}
+              />
+            ))}
+        </div>
+
+        <span ref={timeLabelRef} className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', minWidth: 68, textAlign: 'right' }}>
+          0.0s / {formatSec(totalDurationUs)}
+        </span>
+
+        {musicUrl && (
+          <button
+            className={`glass-btn ${!muted ? 'glass-btn-active' : ''}`}
+            style={{ padding: '4px 7px', fontSize: 10.5 }}
+            onClick={() => {
+              const nextMuted = !muted;
+              setMuted(nextMuted);
+              if (!nextMuted && !isPlaying) setIsPlaying(true);
+            }}
+            title={muted ? 'Bật nhạc nền' : 'Tắt tiếng'}
+          >
+            {muted ? <VolumeX size={13} /> : <Volume2 size={13} color="#34d399" />}
+          </button>
+        )}
+      </div>
+
+      {musicUrl && <audio ref={audioRef} src={musicUrl} loop preload="none" style={{ display: 'none' }} />}
+    </div>
+  );
+};

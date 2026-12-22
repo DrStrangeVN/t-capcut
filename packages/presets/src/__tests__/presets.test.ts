@@ -64,19 +64,28 @@ test('all creative catalog counts, unique IDs, and cross-references match v8.0.0
   assert.equal(AUDIO_MUSIC_CATALOG.length, 45);
   assert.equal(AUDIO_SFX_CATALOG.length, 100);
   assert.equal(STOCK_MEDIA_CATALOG.length, 32);
-  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 84 + CAPCUT_CLONED_TEMPLATES.length);
-  assert.ok(CAPCUT_CLONED_TEMPLATES.length >= 200);
+  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 38);
+  assert.equal(CAPCUT_CLONED_TEMPLATES.length, 38);
   assert.equal(SUB_TEMPLATES_CATALOG.length, 32);
   assert.ok(CLIP_ANIM_IN_CATALOG.length + CLIP_ANIM_OUT_CATALOG.length + CLIP_ANIM_COMBO_CATALOG.length >= 48);
 
   const textIds = new Set(TEXT_CATALOG.map((t) => t.id));
   const stickerIds = new Set(STICKERS_CATALOG.map((s) => s.id));
+  const animInIds = new Set(CLIP_ANIM_IN_CATALOG.map((a) => a.id));
+  const animOutIds = new Set(CLIP_ANIM_OUT_CATALOG.map((a) => a.id));
+  const animComboIds = new Set(CLIP_ANIM_COMBO_CATALOG.map((a) => a.id));
   for (const tpl of VIDEO_TEMPLATES_CATALOG) {
     assert.ok(LUT_BY_ID[tpl.lutId], `Invalid lutId ${tpl.lutId} in ${tpl.id}`);
     assert.ok(AUDIO_BY_ID[tpl.musicId], `Invalid musicId ${tpl.musicId} in ${tpl.id}`);
+    assert.equal(tpl.previewVideoUrl, `/template-previews/${tpl.id}.mp4`);
+    assert.equal(tpl.previewPosterUrl, `/template-previews/${tpl.id}.webp`);
+    assert.ok(!/like\+follow|zubayer|efxran/i.test(JSON.stringify(tpl.texts)), `Spam subtitle found in ${tpl.id}`);
     for (const s of tpl.slots) {
       if (s.vfxId) assert.ok(VFX_BY_ID[s.vfxId], `Invalid vfxId ${s.vfxId} in ${tpl.id}`);
       if (s.transitionId) assert.ok(TRANSITION_BY_ID[s.transitionId], `Invalid transitionId ${s.transitionId} in ${tpl.id}`);
+      if (s.animation?.in) assert.ok(animInIds.has(s.animation.in), `Invalid animIn ${s.animation.in} in ${tpl.id}`);
+      if (s.animation?.out) assert.ok(animOutIds.has(s.animation.out), `Invalid animOut ${s.animation.out} in ${tpl.id}`);
+      if (s.animation?.combo) assert.ok(animComboIds.has(s.animation.combo), `Invalid animCombo ${s.animation.combo} in ${tpl.id}`);
     }
     for (const tx of tpl.texts) {
       assert.ok(textIds.has(tx.presetId), `Invalid text presetId ${tx.presetId} in ${tpl.id}`);

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { VIDEO_TEMPLATES_CATALOG } from '@t-capcut/presets/templates';
 import { useEditorStore } from '../store/useEditorStore';
-import { TemplateLivePreview } from './TemplateLivePreview';
+import { TemplateVideoCard } from './TemplateVideoCard';
 
 export const ProjectHomeModal: React.FC = () => {
   const open = useEditorStore((s) => s.homeHubOpen);
@@ -220,13 +220,10 @@ export const ProjectHomeModal: React.FC = () => {
                     }}
                     title="Bấm để mở Demo & Thay Clip"
                   >
-                    <TemplateLivePreview
+                    <TemplateVideoCard
                       template={tpl}
                       height={154}
-                      compact
-                      fillMode="poster"
                       showPlayHint
-                      showSlotProgress
                     />
                     <div
                       style={{

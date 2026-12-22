@@ -49,6 +49,19 @@ function evaluateClipAnimation(
       dScaleX *= s;
       dScaleY *= s;
       dOpacity *= Math.min(1, t * 2.2);
+    } else if (animIn === 'zoom_slam') {
+      const s = t < 0.72 ? 1.82 - 0.85 * easeOutCubic(t / 0.72) : 0.97 + 0.03 * ((t - 0.72) / 0.28);
+      dScaleX *= s;
+      dScaleY *= s;
+      dOpacity *= Math.min(1, t * 5.0);
+    } else if (animIn === 'whip_left_in') {
+      dx += inv * 1.85;
+      dScaleX *= 1 + inv * 0.22;
+      dOpacity *= Math.min(1, t * 4.5);
+    } else if (animIn === 'whip_right_in') {
+      dx -= inv * 1.85;
+      dScaleX *= 1 + inv * 0.22;
+      dOpacity *= Math.min(1, t * 4.5);
     } else if (animIn === 'slide_left') dx -= inv * 1.4;
     else if (animIn === 'slide_right') dx += inv * 1.4;
     else if (animIn === 'slide_up') dy += inv * 1.2;
@@ -150,9 +163,14 @@ function evaluateClipAnimation(
     const prog = durationUs > 0 ? Math.max(0, Math.min(1, localUs / durationUs)) : 0;
     if (animCombo === 'pendulum' || animCombo === 'spin_pendulum') {
       dRot += Math.sin(sec * Math.PI * 2.2) * (animCombo === 'spin_pendulum' ? 14 : 6);
+      const os = animCombo === 'spin_pendulum' ? 1.18 : 1.09;
+      dScaleX *= os;
+      dScaleY *= os;
     } else if (animCombo === 'wobble') {
       dx += Math.sin(sec * 8.0) * 0.035;
       dRot += Math.cos(sec * 6.0) * 3.5;
+      dScaleX *= 1.08;
+      dScaleY *= 1.08;
     } else if (animCombo === 'beat_pulse') {
       const pulse = Math.pow(Math.max(0, Math.sin(sec * Math.PI * 2.0)), 6);
       dScaleX *= 1 + pulse * 0.12;
@@ -163,9 +181,53 @@ function evaluateClipAnimation(
       dScaleY *= s;
     } else if (animCombo === 'distort_swing') {
       dRot += Math.sin(sec * Math.PI * 3.0) * 8;
-      const s = 1.04 + Math.cos(sec * Math.PI * 3.0) * 0.05;
+      const s = 1.12 + Math.cos(sec * Math.PI * 3.0) * 0.05;
       dScaleX *= s;
       dScaleY *= s;
+    } else if (animCombo === 'rock_vertical') {
+      const wave = Math.sin(sec * Math.PI * 2.4);
+      dy += wave * 0.055;
+      const s = 1.09 + Math.abs(wave) * 0.045;
+      dScaleX *= s;
+      dScaleY *= s;
+    } else if (animCombo === 'rock_horizontal') {
+      const wave = Math.sin(sec * Math.PI * 2.4);
+      dx += wave * 0.06;
+      dRot += wave * 2.8;
+      dScaleX *= 1.11;
+      dScaleY *= 1.11;
+    } else if (animCombo === 'bounce_3d') {
+      const wave = Math.sin(sec * Math.PI * 2.2);
+      const s = 1.05 + wave * wave * 0.11;
+      dScaleX *= s;
+      dScaleY *= s;
+      dRot += wave * 3.5;
+    } else if (animCombo === 'whip_zoom_loop') {
+      const p = (sec * 1.15) % 1;
+      const curve = p < 0.35 ? easeOutCubic(p / 0.35) : 1 - easeOutCubic((p - 0.35) / 0.65) * 0.68;
+      const s = 1.02 + curve * 0.28;
+      dScaleX *= s;
+      dScaleY *= s;
+      dRot += Math.sin(p * Math.PI * 2) * 2.2;
+    } else if (animCombo === 'distort_left') {
+      const settle = 1 - easeOutCubic(Math.min(1, prog * 2.2));
+      dx -= settle * 0.14;
+      dRot -= settle * 6.5;
+      dScaleX *= 1.12 + settle * 0.14;
+      dScaleY *= 1.12;
+    } else if (animCombo === 'distort_right') {
+      const settle = 1 - easeOutCubic(Math.min(1, prog * 2.2));
+      dx += settle * 0.14;
+      dRot += settle * 6.5;
+      dScaleX *= 1.12 + settle * 0.14;
+      dScaleY *= 1.12;
+    } else if (animCombo === 'film_jitter') {
+      const step = Math.floor(sec * 16);
+      dx += Math.sin(step * 12.9898) * 0.009;
+      dy += Math.cos(step * 78.233) * 0.011;
+      dRot += Math.sin(step * 37.719) * 0.45;
+      dScaleX *= 1.04;
+      dScaleY *= 1.04;
     } else if (animCombo === 'ken_burns_in') {
       const s = 1.0 + prog * 0.14;
       dScaleX *= s;
@@ -174,14 +236,17 @@ function evaluateClipAnimation(
       const s = 1.14 - prog * 0.14;
       dScaleX *= s;
       dScaleY *= s;
-    } else if (animCombo === 'handheld_cam' || animCombo === 'float_drift') {
+    } else if (animCombo === 'handheld_cam' || animCombo === 'float_drift' || animCombo === 'handheld_float') {
       dx += Math.sin(sec * 1.9) * 0.018;
       dy += Math.cos(sec * 1.5) * 0.014;
       dRot += Math.sin(sec * 1.3) * 1.2;
+      dScaleX *= 1.06;
+      dScaleY *= 1.06;
     } else if (animCombo === 'glitch_pulse') {
       const hit = Math.sin(sec * 24) > 0.88 ? 1 : 0;
       dx += hit * Math.sin(sec * 130) * 0.05;
-      dScaleX *= 1 + hit * 0.06;
+      dScaleX *= 1.04 + hit * 0.06;
+      dScaleY *= 1.04;
     }
   }
 

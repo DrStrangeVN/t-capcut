@@ -189,7 +189,7 @@ interface EditorState {
   applyTemplateProject: (
     template: VideoTemplatePreset,
     slotAssets: Array<MediaAsset | null>,
-    opts?: { slotSlipUs?: Record<number, number>; textOverrides?: Record<number, string> }
+    opts?: { slotSlipUs?: Record<number, number>; textOverrides?: Record<number, string>; openExportAfter?: boolean }
   ) => Promise<void>;
   importLocalPresetPack: (pack: {
     packName?: string;
@@ -1300,9 +1300,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!p) return;
     set({ busyTask: `Đang dựng Smart Template "${template.name}"...` });
     try {
-      const [loadedLut, musicRes] = await Promise.all([
+      const uniqueSfxIds = Array.from(new Set((template.sfxEvents ?? []).map((e) => e.sfxId)));
+      const [loadedLut, musicRes, ...sfxResults] = await Promise.all([
         engineApi.getBuiltinLut(template.lutId).catch(() => null),
         engineApi.addBuiltinAudio(template.musicId).catch(() => null),
+        ...uniqueSfxIds.map((sfxId) =>
+          engineApi
+            .addBuiltinAudio(sfxId)
+            .then((r) => [sfxId, r.asset] as const)
+            .catch(() => null)
+        ),
       ]);
       if (loadedLut) {
         get().registerLut({
@@ -1312,8 +1319,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           data: new Float32Array(loadedLut.data),
         });
       }
+      const sfxAssetsById: Record<string, MediaAsset> = {};
+      for (const entry of sfxResults) {
+        if (entry && entry[1]) sfxAssetsById[entry[0]] = entry[1];
+      }
       const { applyVideoTemplateToProject } = await import('@t-capcut/presets/templates');
-      const nextProj = applyVideoTemplateToProject(p, template, slotAssets, musicRes?.asset ?? null, opts);
+      const nextProj = applyVideoTemplateToProject(p, template, slotAssets, musicRes?.asset ?? null, {
+        ...opts,
+        sfxAssetsById,
+      });
       if (loadedLut) {
         nextProj.luts = {
           ...(nextProj.luts ?? {}),
@@ -1322,15 +1336,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       await get().commitProject(`Áp dụng Template: ${template.name}`, nextProj);
       if (musicRes?.asset) await get().loadWaveform(musicRes.asset);
+      const shouldAutoPlay = !opts?.openExportAfter;
       playbackClock.setTimeUs(0);
-      playbackClock.setPlaying(true);
+      playbackClock.setPlaying(shouldAutoPlay);
       set({
         playheadUs: 0,
-        isPlaying: true,
+        isPlaying: shouldAutoPlay,
         templateModalPreset: null,
         templateHubOpen: false,
+        quickCreateOpen: false,
+        homeHubOpen: false,
+        exportModalOpen: Boolean(opts?.openExportAfter),
         selectedClipId: null,
-        statusMessage: `Đã tạo video từ Template "${template.name}" (${template.slots.length} cảnh + Nhạc + LUT + Karaoke)!`,
+        statusMessage: `Đã tạo video từ Template "${template.name}" (${template.slots.length} cảnh + Nhạc + LUT + SFX)!`,
       });
     } catch (err) {
       set({ errorMessage: `Lỗi tạo Template: ${err instanceof Error ? err.message : String(err)}` });
@@ -2942,20 +2960,51 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         textOverrides: opts.textOverrides,
         brandKitId: opts.brandKitId,
       });
+      // Ensure 3D .cube LUT used by template clips is loaded into GPU memory immediately
+      const lutIds = new Set<string>();
+      Object.values(res.project.clips).forEach((c) => {
+        if (c.colorGrade?.lutId) lutIds.add(c.colorGrade.lutId);
+      });
+      const loadedLutEntries = await Promise.all(
+        Array.from(lutIds).map((lid) =>
+          engineApi
+            .getBuiltinLut(lid)
+            .then((d) => [lid, d] as const)
+            .catch(() => null)
+        )
+      );
+      const nextProj = clone(res.project);
+      for (const entry of loadedLutEntries) {
+        if (!entry) continue;
+        const [lid, loadedLut] = entry;
+        get().registerLut({
+          id: lid,
+          title: loadedLut.title,
+          size: loadedLut.size,
+          data: new Float32Array(loadedLut.data),
+        });
+        nextProj.luts = {
+          ...(nextProj.luts ?? {}),
+          [lid]: { id: lid, title: loadedLut.title, size: loadedLut.size, filePath: loadedLut.filePath },
+        };
+      }
       const list = await engineApi.listProjects();
-      playbackClock.setPlaying(false);
       playbackClock.setTimeUs(0);
+      playbackClock.setPlaying(true);
       set({
-        project: res.project,
+        project: nextProj,
         history: res.history,
         projectsList: list.projects,
         quickCreateOpen: false,
         homeHubOpen: false,
+        templateHubOpen: false,
         playheadUs: 0,
-        isPlaying: false,
+        isPlaying: true,
         selectedClipId: null,
-        statusMessage: `Quick Create hoàn tất "${res.project.name}" (${Object.keys(res.project.clips).length} clips)!`,
+        statusMessage: `Quick Create hoàn tất "${nextProj.name}" (${Object.keys(nextProj.clips).length} clips)!`,
       });
+      const audioAssets = Object.values(nextProj.assets).filter((a) => a.kind === 'audio');
+      await Promise.all(audioAssets.map((a) => get().loadWaveform(a).catch(() => {})));
     } catch (err) {
       set({ errorMessage: `Lỗi Quick Create: ${err instanceof Error ? err.message : String(err)}` });
     } finally {

@@ -3,7 +3,6 @@ import { STICKERS_CATALOG } from './stickers-catalog.js';
 import { TEXT_CATALOG, buildTextStyleFromPreset } from './text-catalog.js';
 import { TRANSITION_BY_ID } from './transitions-catalog.js';
 import { VFX_BY_ID } from './vfx-catalog.js';
-import { CAPCUT_CLONED_TEMPLATES } from './capcut-cloned-templates.js';
 
 export type TemplateCategory = 'beatsync' | 'vlog' | 'talking_head' | 'commercial' | 'travel' | 'intro_outro' | 'gaming' | 'slideshow' | 'splitscreen' | 'collage' | 'ecommerce' | 'quotes';
 export interface TemplateSlotSpec {
@@ -53,6 +52,8 @@ export interface VideoTemplatePreset {
     lutId: string;
     musicId: string;
     previewGradient: string;
+    previewVideoUrl?: string;
+    previewPosterUrl?: string;
     canvasBackground?: CanvasBackgroundConfig;
     adjustmentGrade?: Partial<ColorGradeState>;
     slots: TemplateSlotSpec[];
@@ -64,7 +65,7 @@ export interface VideoTemplatePreset {
  * Instantiate a complete ready-to-edit Project timeline from a VideoTemplatePreset + matched slot MediaAssets + optional music MediaAsset.
  */
 
-export const VIDEO_TEMPLATES_CATALOG: VideoTemplatePreset[] = [
+const RAW_HANDCRAFTED_TEMPLATES: VideoTemplatePreset[] = [
     {
         id: 'tpl_tiktok_beatsync',
         name: 'TikTok Beat-Sync Flash (6 Slots)',
@@ -1904,8 +1905,125 @@ export const VIDEO_TEMPLATES_CATALOG: VideoTemplatePreset[] = [
         stickers: [{ presetId: 'stk_subscribe', startUs: 6_100_000, durationUs: 2_300_000, x: 0, y: 0.3, scale: 0.9 }],
         sfxEvents: [{ sfxId: 'sfx_fast_whoosh', startUs: 2_450_000, volume: 0.8 }, { sfxId: 'sfx_bell_ding', startUs: 6_100_000, volume: 0.85 }],
     },
-    ...CAPCUT_CLONED_TEMPLATES,
 ];
+
+// Curated 38 flagship real templates spanning all 12 categories and aspect ratios (zero scraped web stubs).
+export const FLAGSHIP_TEMPLATE_IDS: readonly string[] = [
+    // Beat-Sync & Velocity (4)
+    'tpl_tiktok_beatsync',
+    'tpl_velocity_edit',
+    'tpl_beatsync_phonk_nightclub',
+    'tpl_v6_car_drift_edit',
+    // TikTok Shop & E-Commerce (4)
+    'tpl_v7_tiktok_shop_live',
+    'tpl_shop_unboxing_4k',
+    'tpl_shop_cosmetic_glow',
+    'tpl_shop_fashion_hauls',
+    // Split Screen & Comparison (4)
+    'tpl_split_top_bottom',
+    'tpl_split_vs_battle',
+    'tpl_split_three_strip',
+    'tpl_v6_before_after_slider',
+    // PiP & Collage (4)
+    'tpl_pip_podcast_circle',
+    'tpl_collage_4grid_album',
+    'tpl_pip_macbook_demo',
+    'tpl_v6_scrapbook_collage',
+    // Vlog & Aesthetic (4)
+    'tpl_daily_vlog',
+    'tpl_v7_cafe_food_aesthetic',
+    'tpl_vlog_blur_frame_43',
+    'tpl_vlog_90s_camcorder',
+    // Talking Head & Podcast (4)
+    'tpl_hormozi_viral',
+    'tpl_v7_podcast_viral_split',
+    'tpl_talking_news_breaking',
+    'tpl_v7_top5_countdown',
+    // Commercial & Review (3)
+    'tpl_v7_ai_saas_launch',
+    'tpl_v7_realestate_luxury',
+    'tpl_flash_sale_1_1',
+    // Travel & Cinematic (3)
+    'tpl_travel_cinema',
+    'tpl_v6_film_roll_35mm',
+    'tpl_v6_island_drone_4k',
+    // Quotes & Lyric MV (2)
+    'tpl_quote_midnight_lofi',
+    'tpl_v6_lyric_mv_karaoke',
+    // Photo Dump & Slideshow (2)
+    'tpl_photo_dump_polaroid',
+    'tpl_slideshow_wedding_gold',
+    // Intro & Outro (2)
+    'tpl_intro_youtube_pro',
+    'tpl_v7_yt_shorts_hook_cta',
+    // Gaming & Anime (2)
+    'tpl_gaming_montage_rgb',
+    'tpl_anime_amv_flash',
+];
+
+function defaultAnimationForSlot(tpl: VideoTemplatePreset, slot: TemplateSlotSpec, idx: number): ClipAnimationState | undefined {
+    if (slot.animation) return slot.animation;
+    // Keep mask/PiP overlays pinned to their layout coordinates unless they already specify an animation
+    if (slot.trackRole === 'overlay' || slot.maskOverride) return undefined;
+    if (tpl.id === 'tpl_vlog_90s_camcorder') {
+        return { in: 'fade_in', inDurationUs: 240_000, combo: 'film_jitter' };
+    }
+    if (tpl.category === 'beatsync') {
+        const ins: Array<ClipAnimationState['in']> = ['zoom_slam', 'whip_left_in', 'whip_right_in', 'shake_in'];
+        const combos: Array<ClipAnimationState['combo']> = ['beat_pulse', 'rock_vertical', 'bounce_3d', 'whip_zoom_loop'];
+        return { in: ins[idx % ins.length], inDurationUs: 260_000, combo: combos[idx % combos.length] };
+    }
+    if (tpl.category === 'gaming') {
+        const ins: Array<ClipAnimationState['in']> = ['zoom_slam', 'glitch_in', 'shake_in', 'whip_left_in'];
+        const combos: Array<ClipAnimationState['combo']> = ['bounce_3d', 'rock_horizontal', 'distort_swing', 'whip_zoom_loop'];
+        return { in: ins[idx % ins.length], inDurationUs: 240_000, combo: combos[idx % combos.length] };
+    }
+    if (tpl.category === 'ecommerce' || tpl.category === 'commercial') {
+        const ins: Array<ClipAnimationState['in']> = ['elastic_pop', 'zoom_in', 'slide_up', 'whip_right_in'];
+        return { in: ins[idx % ins.length], inDurationUs: 320_000, combo: idx % 2 === 0 ? 'ken_burns_in' : 'handheld_float' };
+    }
+    if (tpl.category === 'intro_outro') {
+        return { in: idx === 0 ? 'zoom_slam' : 'slide_up', inDurationUs: 350_000, combo: 'ken_burns_in' };
+    }
+    if (tpl.category === 'talking_head') {
+        return { in: idx === 0 ? 'zoom_in' : 'slide_up', inDurationUs: 300_000, combo: 'handheld_float' };
+    }
+    if (tpl.category === 'slideshow') {
+        const ins: Array<ClipAnimationState['in']> = ['fade_in', 'zoom_in', 'slide_left', 'bounce_in'];
+        return { in: ins[idx % ins.length], inDurationUs: 360_000, combo: idx % 2 === 0 ? 'ken_burns_in' : 'ken_burns_out' };
+    }
+    return { in: idx === 0 ? 'fade_in' : 'zoom_in', inDurationUs: 380_000, combo: idx % 2 === 0 ? 'ken_burns_in' : 'handheld_float' };
+}
+
+function enrichFlagshipTemplate(tpl: VideoTemplatePreset): VideoTemplatePreset {
+    const slots = tpl.slots.map((slot, idx) => {
+        const anim = defaultAnimationForSlot(tpl, slot, idx);
+        return anim ? { ...slot, animation: anim } : slot;
+    });
+    let sfxEvents = tpl.sfxEvents;
+    if (!sfxEvents || sfxEvents.length === 0) {
+        const mainSlots = slots.filter((s) => s.trackRole !== 'overlay');
+        if (mainSlots.length >= 2) {
+            const cutAt = mainSlots[0]!.durationUs;
+            const sfxId = tpl.category === 'beatsync' || tpl.category === 'gaming' ? 'sfx_bass_drop' : 'sfx_fast_whoosh';
+            sfxEvents = [{ sfxId, startUs: Math.max(0, cutAt - 120_000), volume: 0.72 }];
+        }
+    }
+    return {
+        ...tpl,
+        previewVideoUrl: `/template-previews/${tpl.id}.mp4`,
+        previewPosterUrl: `/template-previews/${tpl.id}.webp`,
+        slots,
+        sfxEvents,
+    };
+}
+
+const RAW_BY_ID = new Map<string, VideoTemplatePreset>(RAW_HANDCRAFTED_TEMPLATES.map((t) => [t.id, t]));
+
+export const VIDEO_TEMPLATES_CATALOG: VideoTemplatePreset[] = FLAGSHIP_TEMPLATE_IDS
+    .map((id) => RAW_BY_ID.get(id))
+    .filter((t): t is VideoTemplatePreset => Boolean(t))
+    .map(enrichFlagshipTemplate);
 export const TEMPLATE_CATEGORIES: Array<{ id: TemplateCategory | 'all'; label: string }> = [
     { id: 'all', label: `Tất cả (${VIDEO_TEMPLATES_CATALOG.length})` },
     { id: 'beatsync', label: 'Beat-Sync & Velocity' },
@@ -2154,38 +2272,57 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             autoReframeEnabled: false,
         };
     }
-    // Add Template Sound Effects (if SFX MediaAssets supplied)
+    // Add Template Sound Effects on a dedicated SFX track so they never overlap BGM on Audio / Music
     if (template.sfxEvents && opts?.sfxAssetsById) {
-        template.sfxEvents.forEach((ev, ei) => {
-            const sfxAsset = opts?.sfxAssetsById?.[ev.sfxId];
-            if (!sfxAsset)
-                return;
-            fresh.assets[sfxAsset.id] = sfxAsset;
-            const sfxId = `tpl_sfx_${ei}_${Date.now()}`;
-            fresh.clips[sfxId] = {
-                id: sfxId,
-                trackId: audioTrack.id,
-                assetId: sfxAsset.id,
-                kind: 'audio',
-                name: sfxAsset.name,
-                timelineStartUs: ev.startUs,
-                durationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
-                sourceStartUs: 0,
-                sourceDurationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
-                locked: false,
-                disabled: false,
-                transform: createDefaultTransform(),
-                colorGrade: createDefaultColorGrade(),
-                chromaKey: createDefaultChromaKey(),
-                mask: createDefaultMask(),
-                speed: createDefaultSpeed(),
-                audio: { ...createDefaultAudioState(), volume: ev.volume ?? 0.85 },
-                keyframes: {},
-                effects: [],
-                aiMattingEnabled: false,
-                autoReframeEnabled: false,
-            };
-        });
+        const resolvedSfx = template.sfxEvents
+            .map((ev, ei) => ({ ev, ei, sfxAsset: opts?.sfxAssetsById?.[ev.sfxId] }))
+            .filter((item): item is { ev: TemplateSfxEventSpec; ei: number; sfxAsset: MediaAsset } => Boolean(item.sfxAsset));
+        if (resolvedSfx.length > 0) {
+            let sfxTrack = fresh.tracks.find((t: Track) => t.type === 'audio' && t.id !== audioTrack.id);
+            if (!sfxTrack) {
+                sfxTrack = {
+                    id: 'track_sfx_1',
+                    type: 'audio',
+                    name: 'SFX / Hiệu ứng',
+                    index: -1,
+                    isMain: false,
+                    magnetic: false,
+                    muted: false,
+                    solo: false,
+                    hidden: false,
+                    locked: false,
+                    volume: 1,
+                };
+                fresh.tracks.push(sfxTrack);
+            }
+            resolvedSfx.forEach(({ ev, ei, sfxAsset }) => {
+                fresh.assets[sfxAsset.id] = sfxAsset;
+                const sfxId = `tpl_sfx_${ei}_${Date.now()}`;
+                fresh.clips[sfxId] = {
+                    id: sfxId,
+                    trackId: sfxTrack!.id,
+                    assetId: sfxAsset.id,
+                    kind: 'audio',
+                    name: sfxAsset.name,
+                    timelineStartUs: ev.startUs,
+                    durationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
+                    sourceStartUs: 0,
+                    sourceDurationUs: Math.min(2_500_000, sfxAsset.durationUs || 1_200_000),
+                    locked: false,
+                    disabled: false,
+                    transform: createDefaultTransform(),
+                    colorGrade: createDefaultColorGrade(),
+                    chromaKey: createDefaultChromaKey(),
+                    mask: createDefaultMask(),
+                    speed: createDefaultSpeed(),
+                    audio: { ...createDefaultAudioState(), volume: ev.volume ?? 0.85 },
+                    keyframes: {},
+                    effects: [],
+                    aiMattingEnabled: false,
+                    autoReframeEnabled: false,
+                };
+            });
+        }
     }
     // Add Template Background Music + Beat Markers
     if (musicAsset) {

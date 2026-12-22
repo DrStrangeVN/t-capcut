@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Download,
   FileJson,
   FolderSearch,
@@ -22,13 +21,10 @@ import { SUB_TEMPLATES_CATALOG } from '@t-capcut/presets/sub-templates';
 import {
   TEMPLATE_CATEGORIES,
   VIDEO_TEMPLATES_CATALOG,
-  type VideoTemplatePreset,
 } from '@t-capcut/presets/templates';
 import { engineApi } from '../engine/api';
-import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
 import { useEditorStore } from '../store/useEditorStore';
-import { TemplateDemoPlayer } from './TemplateDemoPlayer';
-import { TemplateLivePreview } from './TemplateLivePreview';
+import { TemplateVideoCard } from './TemplateVideoCard';
 
 const RATIO_FILTERS = ['all', '9:16', '16:9', '1:1', '2.35:1'] as const;
 
@@ -48,11 +44,9 @@ export const TemplateHubModal: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [hubTab, setHubTab] = useState<'builtin' | 'external'>('builtin');
-  const [previewTpl, setPreviewTpl] = useState<VideoTemplatePreset | null>(null);
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('all');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'capcut' | 'studio'>('all');
-  const [visibleLimit, setVisibleLimit] = useState(36);
+  const [visibleLimit, setVisibleLimit] = useState(40);
   const [ratio, setRatio] = useState<(typeof RATIO_FILTERS)[number]>('all');
   const [customDir, setCustomDir] = useState('');
   const [directFilePath, setDirectFilePath] = useState('');
@@ -75,8 +69,6 @@ export const TemplateHubModal: React.FC = () => {
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
     return VIDEO_TEMPLATES_CATALOG.filter((t) => {
-      if (sourceFilter === 'capcut' && !t.id.startsWith('tpl_cc_')) return false;
-      if (sourceFilter === 'studio' && t.id.startsWith('tpl_cc_')) return false;
       if (cat !== 'all' && t.category !== cat) return false;
       if (ratio !== 'all' && t.aspectRatio !== ratio) return false;
       if (q) {
@@ -85,7 +77,7 @@ export const TemplateHubModal: React.FC = () => {
       }
       return true;
     });
-  }, [search, cat, ratio, sourceFilter]);
+  }, [search, cat, ratio]);
 
   const handleImportCapCutUrl = async () => {
     const raw = capcutUrlInput.trim();
@@ -270,27 +262,6 @@ export const TemplateHubModal: React.FC = () => {
                   />
                 </div>
                 <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                  {(
-                    [
-                      ['all', `Tất cả (${VIDEO_TEMPLATES_CATALOG.length})`],
-                      ['capcut', `CapCut Vault (${VIDEO_TEMPLATES_CATALOG.filter((t) => t.id.startsWith('tpl_cc_')).length})`],
-                      ['studio', `Studio (${VIDEO_TEMPLATES_CATALOG.filter((t) => !t.id.startsWith('tpl_cc_')).length})`],
-                    ] as const
-                  ).map(([sid, lbl]) => (
-                    <button
-                      key={sid}
-                      className={`glass-btn ${sourceFilter === sid ? 'glass-btn-active' : ''}`}
-                      style={{ padding: '4px 9px', fontSize: 11 }}
-                      onClick={() => {
-                        setSourceFilter(sid);
-                        setVisibleLimit(36);
-                      }}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                   <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginRight: 2 }}>Tỉ lệ:</span>
                   {RATIO_FILTERS.map((r) => (
                     <button
@@ -363,16 +334,16 @@ export const TemplateHubModal: React.FC = () => {
                     <div>
                       <div
                         style={{ position: 'relative', height: 224, minHeight: 224, flexShrink: 0, overflow: 'hidden', cursor: 'pointer', background: '#090b10' }}
-                        onClick={() => setPreviewTpl(tpl)}
-                        title="Bấm để mở Demo Theater xem mẫu chuyển động & nghe nhạc"
+                        onClick={() => {
+                          setTemplateHubOpen(false);
+                          setTemplateModalPreset(tpl);
+                        }}
+                        title="Bấm để xem video Demo kèm nhạc & thay clip kiểu CapCut"
                       >
-                        <TemplateLivePreview
+                        <TemplateVideoCard
                           template={tpl}
                           height={224}
-                          compact
-                          fillMode="poster"
                           showPlayHint
-                          showSlotProgress
                         />
                         <div
                           style={{
@@ -403,20 +374,6 @@ export const TemplateHubModal: React.FC = () => {
                             {tpl.aspectRatio} · {totalSec}s
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 5, pointerEvents: 'auto' }}>
-                            {tpl.id.startsWith('tpl_cc_') && (
-                              <span
-                                style={{
-                                  fontSize: 9,
-                                  fontWeight: 700,
-                                  background: 'var(--accent)',
-                                  padding: '2px 6px',
-                                  borderRadius: 5,
-                                  color: '#fff',
-                                }}
-                              >
-                                CapCut
-                              </span>
-                            )}
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -475,56 +432,51 @@ export const TemplateHubModal: React.FC = () => {
                         <div
                           style={{
                             marginTop: 7,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
                             fontSize: 10,
                             color: 'var(--muted)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            overflow: 'hidden',
                           }}
                         >
-                          <span
-                            style={{
-                              fontSize: 9.5,
-                              fontWeight: 650,
-                              color: 'var(--accent)',
-                              background: 'var(--accent-s)',
-                              padding: '1px 6px',
-                              borderRadius: 99,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {tpl.categoryLabel}
-                          </span>
-                          <span className="mono" style={{ flexShrink: 0 }}>{tpl.slots.length} cảnh · {tpl.bpm} BPM</span>
-                          <span>·</span>
-                          <Music size={10} color="#34d399" style={{ flexShrink: 0 }} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {musicName} · {lutName}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
+                            <span
+                              style={{
+                                fontSize: 9.5,
+                                fontWeight: 650,
+                                color: 'var(--accent)',
+                                background: 'var(--accent-s)',
+                                padding: '1px 7px',
+                                borderRadius: 99,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {tpl.categoryLabel}
+                            </span>
+                            <span className="mono" style={{ flexShrink: 0, fontSize: 9.5 }}>{tpl.slots.length} cảnh · {tpl.bpm} BPM</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                            <Music size={10} color="#34d399" style={{ flexShrink: 0 }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${musicName} · ${lutName}`}>
+                              {musicName} · {lutName}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
 
                     <div style={{ padding: '8px 12px 12px', display: 'flex', gap: 6 }}>
                       <button
-                        className="glass-btn"
-                        style={{ padding: '6px 10px', fontSize: 11, fontWeight: 600, flexShrink: 0 }}
-                        onClick={() => setPreviewTpl(tpl)}
-                        title="Xem Demo Theater toàn màn + Nghe thử nhạc"
-                      >
-                        <Play size={11} /> Demo
-                      </button>
-                      <button
                         className="glass-btn glass-btn-primary"
                         style={{ flex: 1, justifyContent: 'center', fontWeight: 700, fontSize: 11.5 }}
                         onClick={() => {
-                          setPreviewTpl(null);
                           setTemplateHubOpen(false);
                           setTemplateModalPreset(tpl);
                         }}
                       >
-                        <Sparkles size={12} /> Dùng Mẫu
+                        <Play size={12} /> Xem Demo &amp; Dùng Mẫu
                       </button>
                     </div>
                   </div>
@@ -721,184 +673,6 @@ export const TemplateHubModal: React.FC = () => {
             </div>
           </div>
         )}
-
-        {/* Inline Quick Demo Theater Overlay */}
-        {previewTpl && (() => {
-          const sceneIds = resolveTemplateSceneIds(previewTpl);
-          const lutTitle = LUT_BY_ID[previewTpl.lutId]?.title ?? previewTpl.lutId;
-          const musTitle = AUDIO_BY_ID[previewTpl.musicId]?.name ?? previewTpl.musicId;
-          const mainDur = (
-            (previewTpl.slots.filter((s) => s.trackRole !== 'overlay').length > 0
-              ? previewTpl.slots.filter((s) => s.trackRole !== 'overlay')
-              : previewTpl.slots
-            ).reduce((acc, s) => acc + s.durationUs, 0) / US_PER_SEC
-          ).toFixed(1);
-          return (
-            <div
-              onClick={() => setPreviewTpl(null)}
-              style={{
-                position: 'absolute',
-                inset: 0,
-                zIndex: 12,
-                background: 'rgba(6, 9, 16, 0.84)',
-                backdropFilter: 'blur(18px)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 20,
-              }}
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="nle-content-surface"
-                style={{
-                  width: 'min(940px, 95%)',
-                  maxHeight: '92%',
-                  borderRadius: 18,
-                  border: '1px solid var(--line2)',
-                  overflow: 'hidden',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                <div
-                  style={{
-                    padding: '12px 16px',
-                    background: 'var(--side-bg)',
-                    borderBottom: '1px solid var(--line)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                  }}
-                >
-                  <button className="glass-btn" style={{ fontSize: 11.5 }} onClick={() => setPreviewTpl(null)}>
-                    <ArrowLeft size={13} /> Quay lại Kho Mẫu
-                  </button>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text)' }}>
-                    Xem Thử Trực Tiếp — {previewTpl.name}
-                  </div>
-                  <button className="glass-btn" onClick={() => setPreviewTpl(null)}>
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <div
-                  style={{
-                    padding: 18,
-                    overflowY: 'auto',
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 0.85fr)',
-                    gap: 18,
-                    alignItems: 'start',
-                  }}
-                >
-                  <TemplateDemoPlayer template={previewTpl} height={368} autoPlay />
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div>
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          color: 'var(--accent)',
-                          background: 'var(--accent-s)',
-                          padding: '2px 8px',
-                          borderRadius: 99,
-                        }}
-                      >
-                        {previewTpl.categoryLabel}
-                      </span>
-                      <div style={{ fontSize: 17, fontWeight: 750, marginTop: 8, color: 'var(--text)' }}>
-                        {previewTpl.name}
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4, lineHeight: 1.5 }}>
-                        {previewTpl.desc}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11 }}>
-                      <span className="liquid-glass-pill" style={{ padding: '4px 9px' }}>Khung: <strong>{previewTpl.aspectRatio}</strong></span>
-                      <span className="liquid-glass-pill" style={{ padding: '4px 9px' }}>Thời lượng: <strong>{mainDur}s</strong></span>
-                      <span className="liquid-glass-pill" style={{ padding: '4px 9px' }}>Nhịp: <strong>{previewTpl.bpm} BPM</strong></span>
-                      <span className="liquid-glass-pill" style={{ padding: '4px 9px' }}>Màu: <strong>{lutTitle}</strong></span>
-                      <span className="liquid-glass-pill" style={{ padding: '4px 9px' }}>Nhạc: <strong>{musTitle}</strong></span>
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                        Cấu Trúc Kịch Bản ({previewTpl.slots.length} Cảnh · {previewTpl.texts.length} Chữ)
-                      </div>
-                      <div
-                        className="glass-scroll"
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(2, 1fr)',
-                          gap: 6,
-                          maxHeight: 176,
-                          overflowY: 'auto',
-                          paddingRight: 2,
-                        }}
-                      >
-                        {previewTpl.slots.map((sl, si) => {
-                          const sc = SCENE_BY_ID[sceneIds[si] ?? 'scene_neon_street'];
-                          return (
-                            <div
-                              key={sl.id}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 7,
-                                padding: 5,
-                                borderRadius: 9,
-                                background: 'var(--raised)',
-                                border: '1px solid var(--line)',
-                              }}
-                            >
-                              <img
-                                src={sc?.url}
-                                alt={sl.label}
-                                style={{
-                                  width: 34,
-                                  height: 34,
-                                  borderRadius: 6,
-                                  objectFit: 'cover',
-                                  flexShrink: 0,
-                                  background: '#0f172a',
-                                }}
-                              />
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ fontSize: 10.5, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  #{si + 1} {sl.label}
-                                </div>
-                                <div className="mono" style={{ fontSize: 9.5, color: 'var(--muted)' }}>
-                                  {(sl.durationUs / US_PER_SEC).toFixed(1)}s{sl.trackRole === 'overlay' ? ' · Lớp phủ' : ''}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <button
-                      className="glass-btn glass-btn-primary"
-                      style={{ width: '100%', justifyContent: 'center', padding: '10px 14px', fontSize: 13, fontWeight: 700 }}
-                      onClick={() => {
-                        const chosen = previewTpl;
-                        setPreviewTpl(null);
-                        setTemplateHubOpen(false);
-                        setTemplateModalPreset(chosen);
-                      }}
-                    >
-                      <Sparkles size={14} /> Dùng Mẫu Này &amp; Thay Clip Của Bạn →
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
       </div>
     </div>
   );

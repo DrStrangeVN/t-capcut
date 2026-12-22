@@ -22,7 +22,7 @@ import { engineApi } from '../../engine/api';
 import { useLazyLutsCatalog, useLazyTemplatesCatalog } from '../../engine/lazyCatalogs';
 import { useEditorStore } from '../../store/useEditorStore';
 import { BakedThumb } from '../BakedThumb';
-import { TemplateLivePreview } from '../TemplateLivePreview';
+import { TemplateVideoCard } from '../TemplateVideoCard';
 import {
   FavoriteButton,
   VaultSourceFilter,
@@ -124,11 +124,10 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
     if (!tplsBundle) return [];
     return tplsBundle.catalog.filter(
       (t) =>
-        matchesVaultSource(t.id, vaultSource) &&
         (tplCat === 'all' || t.category === tplCat) &&
         matchesPresetSearch(t.id, t.name, `${t.desc} ${t.categoryLabel}`, q, onlyFavorites, favoritePresetIds)
     );
-  }, [tplsBundle, tplCat, q, onlyFavorites, favoritePresetIds, vaultSource]);
+  }, [tplsBundle, tplCat, q, onlyFavorites, favoritePresetIds]);
 
   const handleImportPackFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -460,13 +459,10 @@ export const FiltersTemplatesAiTab: React.FC<FiltersTemplatesAiProps> = ({
                 title={`${tpl.name} — ${tpl.desc}`}
               >
                 <div style={{ position: 'relative', height: 158, overflow: 'hidden' }}>
-                  <TemplateLivePreview
+                  <TemplateVideoCard
                     template={tpl}
                     height={158}
-                    compact
-                    fillMode="poster"
-                    showPlayHint
-                    showSlotProgress
+                    showPlayHint={false}
                   />
                   <div
                     style={{

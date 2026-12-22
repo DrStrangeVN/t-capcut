@@ -27,7 +27,7 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
   {
     title: 'AI, Mẫu Nhanh & MCP v7.0',
     items: [
-      ['⌘ ⇧ N', 'Mở Quick Create Studio (344+ Mẫu + AI Kịch Bản)'],
+      ['⌘ ⇧ N', 'Mở Quick Create Studio (38 Mẫu Flagship + AI Kịch Bản)'],
       ['⌘ K', 'Mở T-ChatCut AI Copilot'],
       ['⌘ ⇧ A', 'Mở AI Kiểm Toán Giữ Chân & Brand Kit'],
       ['⌘ ⇧ M', 'Mở MCP AI Bridge Hub (36 công cụ)'],
