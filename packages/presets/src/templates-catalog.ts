@@ -2272,7 +2272,9 @@ export const TEMPLATE_BY_ID: Record<string, VideoTemplatePreset> = Object.fromEn
  */
 export interface ApplyVideoTemplateOptions {
     slotSlipUs?: Record<number, number>;
+    slotTransforms?: Record<number, { scale?: number; x?: number; y?: number; fillMode?: 'cover' | 'fit' }>;
     textOverrides?: Record<number, string>;
+    textPositions?: Record<number, number>;
     sfxAssetsById?: Record<string, MediaAsset>;
     lutIntensity?: number;
     keepOriginalAudio?: boolean;
@@ -2350,6 +2352,24 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
         const maxSlipUs = asset.kind === 'image' ? 0 : Math.max(0, asset.durationUs - slotDurUs);
         const clampedSlipUs = Math.min(requestedSlipUs, maxSlipUs);
         const srcDur = asset.kind === 'image' ? slotDurUs : Math.min(Math.max(0, asset.durationUs - clampedSlipUs), slotDurUs);
+        const slotCustomTf = opts?.slotTransforms?.[idx];
+        const baseTransform = { ...createDefaultTransform(), fillMode: 'cover' as const, ...(slot.transformOverride ?? {}) };
+        if (slotCustomTf) {
+            if (typeof slotCustomTf.scale === 'number' && Number.isFinite(slotCustomTf.scale)) {
+                const s = Math.max(0.5, Math.min(3.0, slotCustomTf.scale));
+                baseTransform.scaleX = Number((baseTransform.scaleX * s).toFixed(4));
+                baseTransform.scaleY = Number((baseTransform.scaleY * s).toFixed(4));
+            }
+            if (typeof slotCustomTf.x === 'number' && Number.isFinite(slotCustomTf.x)) {
+                baseTransform.x = Math.max(-0.5, Math.min(0.5, baseTransform.x + slotCustomTf.x));
+            }
+            if (typeof slotCustomTf.y === 'number' && Number.isFinite(slotCustomTf.y)) {
+                baseTransform.y = Math.max(-0.5, Math.min(0.5, baseTransform.y + slotCustomTf.y));
+            }
+            if (slotCustomTf.fillMode === 'cover' || slotCustomTf.fillMode === 'fit') {
+                baseTransform.fillMode = slotCustomTf.fillMode;
+            }
+        }
         fresh.clips[clipId] = {
             id: clipId,
             trackId: targetTrack.id,
@@ -2362,7 +2382,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             sourceDurationUs: srcDur,
             locked: false,
             disabled: false,
-            transform: { ...createDefaultTransform(), fillMode: 'cover', ...(slot.transformOverride ?? {}) },
+            transform: baseTransform,
             colorGrade: cg,
             chromaKey: createDefaultChromaKey(),
             mask: { ...createDefaultMask(), ...(slot.maskOverride ?? {}) },
@@ -2414,6 +2434,10 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             }));
         }
         const id = `tpl_txt_${ti}_${Date.now()}`;
+        const customTextY = opts?.textPositions?.[ti];
+        const resolvedTextY = typeof customTextY === 'number' && Number.isFinite(customTextY)
+            ? Math.max(-0.42, Math.min(0.42, customTextY))
+            : (ts.y ?? preset.defaultY);
         fresh.clips[id] = {
             id,
             trackId: textTrack.id,
@@ -2426,7 +2450,7 @@ export function applyVideoTemplateToProject(baseProject: Project, template: Vide
             sourceDurationUs: txtDurUs,
             locked: false,
             disabled: false,
-            transform: { ...createDefaultTransform(), y: ts.y ?? preset.defaultY },
+            transform: { ...createDefaultTransform(), y: resolvedTextY },
             colorGrade: createDefaultColorGrade(),
             chromaKey: createDefaultChromaKey(),
             mask: createDefaultMask(),

@@ -1,17 +1,31 @@
 import { AUDIO_BY_ID } from './audio-catalog.js';
-import type { TemplateCategory, VideoTemplatePreset } from './templates-catalog.js';
+import type { TemplateCategory, TemplateSlotSpec, VideoTemplatePreset } from './templates-catalog.js';
 
-type Shot = [scene: string, label: string, beats: number, transition?: string, effect?: string];
+type Shot = [
+  scene: string,
+  label: string,
+  beats: number,
+  transition?: string,
+  effect?: string,
+  speedPreset?: TemplateSlotSpec['speedPreset'],
+];
 function story(key: string, name: string, category: TemplateCategory, aspectRatio: VideoTemplatePreset['aspectRatio'],
   music: string, grade: string, title: string, headline: string, closing: string, shots: Shot[]): VideoTemplatePreset {
   const musicId = 'mus_' + music;
   const bpm = AUDIO_BY_ID[musicId]!.bpm;
   let beat = 0;
   const at = (n: number) => Math.round(n * 60_000_000 / bpm);
-  const slots = shots.map(([,label,beats,transitionId,vfxId], i) => {
+  const slots: TemplateSlotSpec[] = shots.map(([,label,beats,transitionId,vfxId,speedPreset], i) => {
     const durationUs = at(beat + beats) - at(beat);
     beat += beats;
-    return { id: key + '_' + i, label, durationUs, transitionId, vfxId };
+    return {
+      id: key + '_' + i,
+      label,
+      durationUs,
+      transitionId,
+      vfxId,
+      ...(speedPreset ? { speedMode: 'curve' as const, speedPreset } : {}),
+    };
   });
   const last = slots[slots.length - 1]!;
   const texts = [{ presetId: title, text: headline, startUs: 0, durationUs: slots[0]!.durationUs }];
@@ -74,6 +88,31 @@ export const STORYBOARDS = [
     ['concert_stage','Sân khấu',4],['fashion_portrait','Khán giả',2,'flash_white'],['neon_street','Ánh đèn',2,'spin'],['concert_stage','Điệp khúc',4,'zoom_in','beat_pulse'],['friends_sunset','Cả nhóm',4,'film_burn']]),
   story('sea','Bưu thiếp từ biển','travel','4:3','asian_zen','kodachrome_64','lt_location_pin','Bờ biển','Gửi từ miền Trung',[
     ['ocean_coast','Bờ cát',5],['mountain_sunrise','Đèo ven biển',4,'luma_fade'],['ocean_coast','Sóng vỗ',6,'dissolve']]),
+  // 12 Multi-app inspired templates (Mojo, VN, Remotion, Instagram Edits, Filmora)
+  story('mojo_brand','Mojo Story Thương Hiệu Tối Giản','ecommerce','9:16','pop_fashion','minimal_bright','wa_pastel_cream','NEW DROP 2026','MUA NGAY TRONG GIỎ',[
+    ['skincare_bottle','Cận cảnh sản phẩm',4],['fashion_portrait','Phong cách thương hiệu',3,'split_slide'],['luxury_watch','Chi tiết hoàn thiện',5,'dissolve']]),
+  story('mojo_menu','Thực Đơn Quán Cafe & Giá Món','commercial','9:16','vlog_coffee','food_vibrant','ttl_vlog_stamp','MENU HÔM NAY','Ghé quán ngay nhé',[
+    ['morning_coffee','Ly signature sáng',3],['brunch_table','Combo bánh ngọt',3,'whip_right'],['saigon_vlog','Không gian quán',3,'light_leak'],['brunch_table','Ưu đãi thành viên',4,'zoom_out']]),
+  story('remotion_stats','Remotion Thẻ Số Liệu Tăng Trưởng','commercial','16:9','tech_ai_launch','kodak_2383','ttl_chapter_01','TĂNG TRƯỞNG +240%','Đặt lịch demo ngay',[
+    ['tech_laptop','Tổng quan dashboard',4],['podcast_duo','Đội ngũ trình bày',4,'pull_in_blur'],['cinema_stage','Cột mốc & kết quả',5,'dissolve']]),
+  story('remotion_saas','Demo Ứng Dụng & Tính Năng (16:9)','commercial','16:9','tech_keynote','minimal_bright','wa_chrome_silver','RA MẮT PHIÊN BẢN MỚI','Trải nghiệm miễn phí',[
+    ['cinema_stage','Mở màn vấn đề',3],['tech_laptop','Thao tác trực tiếp',4,'split_curtains'],['podcast_duo','Phản hồi người dùng',3,'wipe_left'],['tech_laptop','Kêu gọi cài đặt',4,'dip_black']]),
+  story('vn_travel_8','VN Du Lịch Nhịp Nhanh 8 Cảnh','travel','9:16','vlog_travel_v2','teal_orange','ttl_cinematic_letter','VIỆT NAM 2026','Lưu làm lịch trình',[
+    ['saigon_vlog','Khởi hành sáng sớm',2],['mountain_sunrise','Đón bình minh',2,'whip_left'],['ocean_coast','Đường ven biển',2,'pull_in_blur'],['morning_coffee','Dừng chân quán nhỏ',2,'film_burn'],['brunch_table','Ẩm thực địa phương',2,'whip_right'],['friends_sunset','Khoảnh khắc hoàng hôn',2,'light_leak'],['neon_street','Phố đêm rực rỡ',2,'flash_white'],['ocean_coast','Khép lại hành trình',4,'luma_fade']]),
+  story('edits_talking','Edits Talking Head + B-Roll','talking_head','9:16','tech_tutorial','skin_glow','krk_hormozi','ĐỪNG BỎ QUA MẸO NÀY','Lưu video để thử',[
+    ['creator_host','Hook nói thẳng camera',4],['desk_journal','B-Roll minh họa bước 1',3,'pull_in_blur'],['tech_laptop','B-Roll kết quả thực tế',3,'whip_left'],['creator_host','Chốt CTA cuối video',4,'wipe_right']]),
+  story('edits_then_now','Hồi Đó vs Bây Giờ (Then & Now)','slideshow','9:16','cine_piano','sepia_heritage','ttl_minimal_quote','HỒI ĐÓ · 2019','VÀ BÂY GIỜ · 2026',[
+    ['friends_sunset','Kỷ niệm cũ',4,undefined,'super8_grain'],['rainy_window','Quãng thời gian chuyển tiếp',3,'film_burn'],['saigon_vlog','Hiện tại trưởng thành',3,'flash_white'],['fashion_portrait','Phiên bản hôm nay',5,'light_leak']]),
+  story('filmora_review4','Filmora Review 4 Góc Sản Phẩm','ecommerce','16:9','pop_unboxing','crisp_ecommerce','soc_rating_5star','ĐÁNH GIÁ CHI TIẾT 5★','Link ở phần mô tả',[
+    ['tech_laptop','Toàn cảnh thiết bị',4],['podcast_duo','Cảm nhận ban đầu',3,'wipe_left'],['tech_laptop','Hiệu năng thực tế',4,'zoom_in'],['cinema_stage','Tổng kết đáng mua',4,'dissolve']]),
+  story('couple_story','Chuyện Hai Đứa (Love Story)','slideshow','9:16','vlog_wedding','creamy_peach','ttl_cinematic_letter','NGÀY MÌNH GẶP NHAU','Mãi bên nhau nhé',[
+    ['morning_coffee','Buổi hẹn đầu tiên',4],['saigon_vlog','Dạo phố cùng nhau',3,'heart_reveal'],['rainy_window','Ngày mưa trú tạm',3,'dissolve'],['brunch_table','Bữa tối kỷ niệm',3,'light_leak'],['friends_sunset','Khoảnh khắc trọn vẹn',5,'luma_fade']]),
+  story('book_quote','Trích Dẫn Sách & Podcast Chill','quotes','1:1','lofi_midnight','fuji_eterna','krk_doc_serif','Một trang sách hay mỗi tối','Đọc thêm hôm nay',[
+    ['desk_journal','Trang sách bên đèn vàng',6,undefined,'halation'],['morning_coffee','Khoảnh khắc suy ngẫm',6,'dissolve']]),
+  story('event_promo','Mời Tham Gia Workshop / Sự Kiện','intro_outro','1:1','pop_flash','blockbuster_gold','wa_gold_3d','WORKSHOP SÁNG TẠO','ĐĂNG KÝ GIỮ CHỖ',[
+    ['cinema_stage','Chủ đề sự kiện',3],['concert_stage','Không khí kết nối',3,'flash_white'],['creator_host','Diễn giả & lịch hẹn',4,'zoom_out']]),
+  story('gaming_shorts','Highlight Game 15s Cực Gắt','gaming','9:16','phonk_sigma','tokyo_cyber','wa_neon_aqua','CLUTCH 1v4!','FOLLOW XEM THÊM',[
+    ['gaming_esports','Vào giao tranh',3,undefined,undefined,'flash_in'],['neon_street','Pha xử lý tốc độ',2,'glitch',undefined,'montage'],['sports_car','Chuyển cảnh cao trào',2,'shake_cut','beat_pulse','bullet'],['concert_stage','Bùng nổ chiến thắng',2,'radial_rgb_flash'],['gaming_esports','Bảng MVP chốt hạ',4,'flash_white']]),
 ];
 
 // Public page metadata fixes total runtime, aspect and shot count. Shot weights and creative choices are local.
@@ -100,4 +139,29 @@ export const LINKED_STORIES = [
     ['saigon_vlog','Điểm xuất phát',5],['mountain_sunrise','Đường đèo',5,'film_burn'],['ocean_coast','Qua biển',6,'dissolve'],['brunch_table','Món địa phương',4,'whip_down'],['friends_sunset','Bạn đồng hành',6,'light_leak'],['neon_street','Đêm cuối',6,'dip_black']])),
   linked('7692083861668269313',5900,story('diary','Mở đầu nhật ký','intro_outro','9:16','vlog_morning','fuji_eterna','quick_bg_white','NHẬT KÝ','Ngày đầu tiên',[
     ['desk_journal','Sổ tay',3],['morning_coffee','Buổi sáng',2,'page_peel'],['fashion_portrait','Nhân vật',2,'zoom_in'],['saigon_vlog','Bước ra ngoài',3,'whip_left']])),
+  // +12 Verified Public CapCut Templates
+  linked('7577216553293483269',26396,story('photodump10','Photo Dump 10 Ảnh Aesthetic','slideshow','9:16','lofi_sunset','polaroid_600','ttl_vlog_stamp','10 KHOẢNH KHẮC','Hẹn tháng sau',[
+    ['friends_sunset','Ảnh 1 · Khởi đầu',4],['morning_coffee','Ảnh 2 · Buổi sáng',4,'page_peel'],['saigon_vlog','Ảnh 3 · Đường phố',4,'dissolve'],['brunch_table','Ảnh 4 · Bữa trưa',4,'card_flip'],['desk_journal','Ảnh 5 · Góc làm việc',4,'light_leak'],['fashion_portrait','Ảnh 6 · Outfit hôm nay',4,'whip_left'],['ocean_coast','Ảnh 7 · Chiều biển',4,'film_burn'],['rainy_window','Ảnh 8 · Chiều mưa',4,'dissolve'],['neon_street','Ảnh 9 · Lên đèn',4,'flash_white'],['friends_sunset','Ảnh 10 · Tổng kết',5,'luma_fade']])),
+  linked('7598579071844371719',16147,story('loadinggo','Loading Let\'s Go Slow-Mo','beatsync','9:16','beat_tiktok128','tokyo_cyber','wa_neon_aqua','LOADING... 100%','LET\'S GO!',[
+    ['neon_street','Lấy đà mở đầu',4,undefined,undefined,'hero'],['sports_car','Chuyển tốc giữa nhịp',4,'whip_left','beat_pulse','montage'],['fashion_portrait','Slow-Mo thần thái',4,'flash_white','halation','bullet'],['concert_stage','Cao trào bùng nổ',4,'zoom_out']])),
+  linked('7522153215266245949',17900,story('trend6','Xu Hướng 6 Khung Viral','beatsync','9:16','pop_kpop_spark','seoul_pastel','wa_pastel_cream','NEW TREND 2026','THỬ NGAY NHÉ',[
+    ['fashion_portrait','Cảnh mở đầu',4],['sneaker_drop','Cận bước chuyển',3,'whip_down',undefined,'montage'],['saigon_vlog','Góc đường phố',3,'pull_in_blur'],['brunch_table','Khoảnh khắc vui',3,'flash_white'],['luxury_watch','Chi tiết điểm nhấn',3,'spin'],['friends_sunset','Kết thúc rực rỡ',4,'zoom_out']])),
+  linked('7609700048347090194',14476,story('farhad','Pro Velocity 3 Cảnh','beatsync','9:16','phonk_brazil','cinestill_800t','wa_chrome_silver','VELOCITY PRO','00:14',[
+    ['sports_car','Cảnh dẫn tốc độ',5,undefined,undefined,'flash_in'],['neon_street','Drop giữa nhịp',5,'whip_zoom_blur','beat_pulse','bullet'],['concert_stage','Hạ màn cực cuốn',5,'flash_white',undefined,'flash_out']])),
+  linked('7596198828693441797',14321,story('cinematic5','Cinematic Pro 5 Cảnh','travel','9:16','cine_horizon','teal_orange','ttl_cinematic_letter','MY CINEMA','24FPS · MEMORY',[
+    ['mountain_sunrise','Cảnh mở đại cảnh',4],['ocean_coast','Đường bờ biển',3,'luma_fade'],['saigon_vlog','Nhịp sống chậm',3,'dissolve'],['rainy_window','Ánh chiều qua kính',3,'film_burn'],['friends_sunset','Khung hình cuối',4,'dip_black']])),
+  linked('7436065574519704893',10087,story('partymonster','Party Monster Beat Flash 1:1','beatsync','1:1','edm_festival','blade_runner','wa_violet_glitch','PARTY MONSTER','TONIGHT',[
+    ['concert_stage','Nhịp 1',2],['neon_street','Nhịp 2',2,'flash_white'],['sports_car','Nhịp 3',2,'whip_left'],['fashion_portrait','Nhịp 4',2,'zoom_in'],['sneaker_drop','Nhịp 5',2,'glitch'],['luxury_watch','Nhịp 6',2,'spin'],['concert_stage','Nhịp 7',2,'flash_white'],['neon_street','Nhịp 8',2,'whip_right'],['sports_car','Nhịp 9',2,'zoom_out'],['fashion_portrait','Nhịp 10',2,'chromatic'],['friends_sunset','Nhịp 11',2,'flash_white'],['concert_stage','Nhịp 12',2,'shake_cut','beat_pulse'],['neon_street','Nhịp 13 · Kết',3,'dip_black']])),
+  linked('7590214517804584208',15448,story('aesthetic3','Aesthetic 3 Cảnh Xu Hướng','vlog','9:16','lofi_sakura','fuji_eterna','ttl_vlog_stamp','NHẸ NHÀNG THÔI','Lưu lại khoảnh khắc',[
+    ['morning_coffee','Khởi đầu buổi sáng',4],['desk_journal','Góc bàn nhỏ',4,'dissolve'],['saigon_vlog','Chiều nắng dịu',4,'light_leak']])),
+  linked('7482172478484172085',14600,story('epic8','Epic Beat-Sync 8 Cảnh','gaming','9:16','trap_hype','tokyo_cyber','wa_cyber_double','EPIC EDIT','GGWP',[
+    ['gaming_esports','Pha 1',3],['neon_street','Pha 2',2,'glitch'],['sports_car','Pha 3',2,'whip_left'],['concert_stage','Pha 4',2,'flash_white','beat_pulse'],['gaming_esports','Pha 5',2,'shake_cut'],['luxury_watch','Pha 6',2,'zoom_in'],['fashion_portrait','Pha 7',2,'chromatic'],['concert_stage','Pha 8 · Finale',3,'radial_rgb_flash']])),
+  linked('7535752053906312501',7092,story('openingsimple','Mở Bài Thuyết Trình 16:9','intro_outro','16:9','tech_studio','nordic_cold','ttl_chapter_01','BÀI THUYẾT TRÌNH','',[
+    ['cinema_stage','Khung mở đầu thuyết trình',8]])),
+  linked('7003659578818809089',25893,story('luachon6','Trend Lựa Chọn 6 Cảnh (VN)','splitscreen','9:16','vina_bounce134','minimal_bright','wa_candy_pop','BẠN CHỌN CÁI NÀO?','BÌNH LUẬN BÊN DƯỚI ↓',[
+    ['fashion_portrait','Lựa chọn 1',4],['sneaker_drop','Lựa chọn 2',4,'split_slide'],['luxury_watch','Lựa chọn 3',4,'wipe_left'],['skincare_bottle','Lựa chọn 4',4,'wipe_right'],['brunch_table','Lựa chọn 5',4,'whip_up'],['saigon_vlog','Chốt lựa chọn cuối',4,'zoom_out']])),
+  linked('7313625815688809734',17716,story('portrait4','Chân Dung Aesthetic 4 Cảnh','quotes','9:16','lofi_rainy','creamy_peach','ttl_minimal_quote','TỰ TIN LÀ CHÍNH MÌNH','Hãy dịu dàng với bản thân',[
+    ['fashion_portrait','Ánh nhìn đầu tiên',4],['rainy_window','Khoảnh khắc lắng lại',4,'dissolve'],['morning_coffee','Một góc bình yên',4,'light_leak'],['fashion_portrait','Nụ cười cuối',4,'luma_fade']])),
+  linked('7314077713449372934',8497,story('retro43','Retro 4:3 Mini Edit 6 Cảnh','collage','4:3','lofi_chillhop','kodachrome_64','ttl_vlog_stamp','MY MINI EDIT','1998 · TAPE',[
+    ['friends_sunset','Khung 1',3],['saigon_vlog','Khung 2',2,'page_peel'],['morning_coffee','Khung 3',2,'card_flip'],['brunch_table','Khung 4',2,'film_burn'],['neon_street','Khung 5',2,'whip_left'],['friends_sunset','Khung 6',3,'dissolve']])),
 ];

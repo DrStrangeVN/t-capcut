@@ -195,7 +195,9 @@ interface EditorState {
     slotAssets: Array<MediaAsset | null>,
     opts?: {
       slotSlipUs?: Record<number, number>;
+      slotTransforms?: Record<number, { scale?: number; x?: number; y?: number; fillMode?: 'cover' | 'fit' }>;
       textOverrides?: Record<number, string>;
+      textPositions?: Record<number, number>;
       openExportAfter?: boolean;
       lutIntensity?: number;
       keepOriginalAudio?: boolean;

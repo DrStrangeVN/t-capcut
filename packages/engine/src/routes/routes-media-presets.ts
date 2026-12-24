@@ -15,7 +15,12 @@ import {
 } from '@t-capcut/presets';
 import { getAiCapabilities, listSystemFonts, smartRemixAudio } from '../ai.js';
 import { downloadRemoteAudioAsset, importLocalAudioFolder, searchRoyaltyFreeAudio } from '../audio-library.js';
-import { importCapCutTemplateFromUrl, scanAndSyncLocalCapCutVault } from '../capcut-sync.js';
+import {
+  fetchCapCutTrendingTemplates,
+  importCapCutTemplateFromUrl,
+  parseExternalJsonTemplate,
+  scanAndSyncLocalCapCutVault,
+} from '../capcut-sync.js';
 import { createDemoMediaSample, extractWaveformPeaks, generateProxy, generateThumbnailStrip, probeMedia, shouldAutoGenerateProxy } from '../media.js';
 import {
   corsHeadersFor,
@@ -446,6 +451,29 @@ export async function handleMediaPresetsRoutes(
     }
     const imported = await importCapCutTemplateFromUrl(url);
     sendJson(req, res, 200, imported);
+    return true;
+  }
+
+  if (pathname === '/api/templates/capcut-trending' && req.method === 'GET') {
+    const locale = reqUrl.searchParams.get('locale') === 'en' ? 'en' : 'vi-vn';
+    const query = reqUrl.searchParams.get('q') ?? undefined;
+    const rawLimit = Number(reqUrl.searchParams.get('limit') ?? 36);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 36;
+    const trending = await fetchCapCutTrendingTemplates({ locale, query, limit });
+    sendJson(req, res, 200, trending);
+    return true;
+  }
+
+  if (pathname === '/api/templates/import-external-json' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const filename = typeof body.filename === 'string' ? body.filename : undefined;
+    const rawData = body.data ?? body.template ?? body;
+    const parsed = parseExternalJsonTemplate(rawData, filename);
+    if (!parsed) {
+      sendJson(req, res, 400, { error: 'Không nhận diện được định dạng JSON (hỗ trợ Shotstack, FableCut/OpenCut, Remotion scenes).' });
+      return true;
+    }
+    sendJson(req, res, 200, { template: parsed });
     return true;
   }
   const presetLutMatch = pathname.match(/^\/api\/presets\/luts\/([^/]+)$/);

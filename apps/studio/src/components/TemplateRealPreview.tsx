@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { Eye, Pause, Play, RotateCcw, Type, Volume2, VolumeX } from 'lucide-react';
 import {
   US_PER_SEC,
   createEmptyProject,
@@ -15,6 +15,7 @@ import {
 import { assetMediaUrl, engineApi, presetAudioStreamUrl } from '../engine/api';
 import { renderAllOverlays2D, subscribeOverlayAssetReady } from '../engine/OverlayRenderer';
 import { SCENE_BY_ID, resolveTemplateSceneIds } from '../engine/templateSceneCatalog';
+import { clampSlotTransform } from '../engine/templateWorkflow';
 import { WebGLCompositor } from '../engine/WebGLCompositor';
 
 export interface TemplateRealPreviewProps {
@@ -22,11 +23,15 @@ export interface TemplateRealPreviewProps {
   /** Slot-indexed user assets (video or image). Null/undefined slots automatically display HD template scenes. */
   slotAssets: Array<MediaAsset | null>;
   slotSlipUs?: Record<number, number>;
+  slotTransforms?: Record<number, { scale?: number; x?: number; y?: number; fillMode?: 'cover' | 'fit' }>;
   textOverrides?: Record<number, string>;
+  textPositions?: Record<number, number>;
   lutIntensity?: number;
   pacingScale?: number;
   musicVolume?: number;
   keepOriginalAudio?: boolean;
+  /** Active slot index currently selected in tray for canvas drag-to-pan. */
+  activeSlotIdx?: number;
   /** When changed to a non-null slot index, seeks the live WebGL preview directly into that slot. */
   focusSlotIdx?: number | null;
   /** Increment to force re-seeking to focusSlotIdx (e.g. when scrubbing slot slip). */
@@ -34,6 +39,8 @@ export interface TemplateRealPreviewProps {
   height?: number;
   autoPlay?: boolean;
   onActiveSlotChange?: (slotIdx: number) => void;
+  onSlotPan?: (slotIdx: number, x: number, y: number) => void;
+  onSelectText?: (textIdx: number) => void;
 }
 
 function formatSec(us: number): string {
@@ -50,19 +57,25 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
   template,
   slotAssets,
   slotSlipUs,
+  slotTransforms,
   textOverrides,
+  textPositions,
   lutIntensity,
   pacingScale,
   musicVolume,
   keepOriginalAudio,
+  activeSlotIdx = 0,
   focusSlotIdx = null,
   seekTrigger = 0,
   height = 380,
   autoPlay = true,
   onActiveSlotChange,
+  onSlotPan,
+  onSelectText,
 }) => {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ovCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageBoxRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const compositorRef = useRef<WebGLCompositor | null>(null);
   const mediaMapRef = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map());
@@ -72,12 +85,26 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
   const playingRef = useRef<boolean>(autoPlay);
   const assetReadyVerRef = useRef<number>(0);
   const lastSlotReportedRef = useRef<number>(-1);
+  const lastTextSigRef = useRef<string>('');
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const timeLabelRef = useRef<HTMLSpanElement | null>(null);
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    slotIdx: number;
+    didDrag: boolean;
+  } | null>(null);
+  const scrubDragRef = useRef<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(autoPlay);
   const [muted, setMuted] = useState<boolean>(true);
   const [lutReadyVer, setLutReadyVer] = useState<number>(0);
+  const [bypassGrade, setBypassGrade] = useState<boolean>(false);
+  const [scrubHover, setScrubHover] = useState<{ xPct: number; label: string; sec: number } | null>(null);
+  const [activeTextIndices, setActiveTextIndices] = useState<number[]>([]);
 
   useEffect(() => {
     playingRef.current = isPlaying;
@@ -111,8 +138,10 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
     const base = createEmptyProject(`tpl_prev_${template.id}`, template.name);
     const proj = applyVideoTemplateToProject(base, template, resolvedAssets, null, {
       slotSlipUs,
+      slotTransforms,
       textOverrides,
-      lutIntensity,
+      textPositions,
+      lutIntensity: bypassGrade ? 0 : lutIntensity,
       pacingScale,
       musicVolume,
       keepOriginalAudio,
@@ -136,7 +165,7 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
       clips.reduce((acc, c) => Math.max(acc, c.timelineStartUs + c.durationUs), 0)
     );
     return { previewProject: proj, totalDurationUs: maxUs, slotRanges: ranges };
-  }, [template, slotAssets, slotSlipUs, textOverrides, lutIntensity, pacingScale, musicVolume, keepOriginalAudio, fallbackSceneIds]);
+  }, [template, slotAssets, slotSlipUs, slotTransforms, textOverrides, textPositions, lutIntensity, bypassGrade, pacingScale, musicVolume, keepOriginalAudio, fallbackSceneIds]);
 
   const musicPreset = AUDIO_BY_ID[template.musicId];
   const musicUrl = musicPreset ? presetAudioStreamUrl(musicPreset.filename) : null;
@@ -342,6 +371,22 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
         }
       }
 
+      // Report currently visible template text layers for direct on-canvas edit pills
+      if (onSelectText) {
+        const scale = Math.max(0.5, Math.min(2, pacingScale ?? 1));
+        const visible: number[] = [];
+        template.texts.forEach((t, idx) => {
+          const s = Math.round(t.startUs / scale);
+          const e = Math.round((t.startUs + t.durationUs) / scale);
+          if (curUs >= s && curUs <= e) visible.push(idx);
+        });
+        const sig = visible.join(',');
+        if (sig !== lastTextSigRef.current) {
+          lastTextSigRef.current = sig;
+          setActiveTextIndices(visible);
+        }
+      }
+
       // Synchronize active video elements
       const activeVisuals = flatClips.filter(
         (c) => (c.kind === 'video' || c.kind === 'image') && c.assetId && curUs >= c.timelineStartUs && curUs < c.timelineStartUs + c.durationUs
@@ -419,23 +464,34 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
 
   const aspectCss = `${previewProject.settings.width} / ${previewProject.settings.height}`;
 
-  const handleScrub = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    curTimeUsRef.current = Math.round(frac * totalDurationUs);
+  const seekFromClientX = (el: HTMLDivElement, clientX: number) => {
+    const rect = el.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const us = Math.round(frac * totalDurationUs);
+    curTimeUsRef.current = us;
     if (audioRef.current && musicUrl) {
       try {
-        audioRef.current.currentTime = curTimeUsRef.current / US_PER_SEC;
+        audioRef.current.currentTime = us / US_PER_SEC;
       } catch {
         /* ignore */
       }
     }
     assetReadyVerRef.current += 1;
+    const hitRange =
+      slotRanges.find((r) => !r.isOverlay && us >= r.startUs && us <= r.endUs) ??
+      slotRanges[0];
+    setScrubHover({
+      xPct: frac * 100,
+      label: hitRange ? `Cảnh ${hitRange.slotIdx + 1}` : 'Xem nhanh',
+      sec: us / US_PER_SEC,
+    });
   };
+
+  const mainRanges = slotRanges.filter((r) => !r.isOverlay);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
-      {/* Live WebGL2 + Overlay2D Stage */}
+      {/* Live WebGL2 + Overlay2D Stage (Click to Play/Pause, Drag > 5px to Pan active slot) */}
       <div
         style={{
           position: 'relative',
@@ -448,11 +504,55 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          cursor: 'pointer',
+          cursor: onSlotPan ? 'grab' : 'pointer',
+          touchAction: 'none',
+          userSelect: 'none',
         }}
-        onClick={() => setIsPlaying((p) => !p)}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          const activeRange =
+            slotRanges.find((r) => !r.isOverlay && curTimeUsRef.current >= r.startUs && curTimeUsRef.current < r.endUs) ??
+            null;
+          const targetSlot = activeRange ? activeRange.slotIdx : activeSlotIdx;
+          const curTr = clampSlotTransform(slotTransforms?.[targetSlot]);
+          panDragRef.current = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: curTr.x,
+            origY: curTr.y,
+            slotIdx: targetSlot,
+            didDrag: false,
+          };
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const drag = panDragRef.current;
+          if (!drag || drag.pointerId !== e.pointerId || !onSlotPan) return;
+          const dxPx = e.clientX - drag.startX;
+          const dyPx = e.clientY - drag.startY;
+          if (!drag.didDrag && Math.hypot(dxPx, dyPx) < 5) return;
+          drag.didDrag = true;
+          const box = stageBoxRef.current?.getBoundingClientRect() ?? e.currentTarget.getBoundingClientRect();
+          const nextX = Math.max(-0.5, Math.min(0.5, Number((drag.origX + dxPx / Math.max(80, box.width)).toFixed(3))));
+          const nextY = Math.max(-0.5, Math.min(0.5, Number((drag.origY + dyPx / Math.max(80, box.height)).toFixed(3))));
+          onSlotPan(drag.slotIdx, nextX, nextY);
+        }}
+        onPointerUp={(e) => {
+          const drag = panDragRef.current;
+          panDragRef.current = null;
+          try {
+            e.currentTarget.releasePointerCapture?.(e.pointerId);
+          } catch {
+            /* ignore */
+          }
+          if (!drag || !drag.didDrag) {
+            setIsPlaying((p) => !p);
+          }
+        }}
       >
         <div
+          ref={stageBoxRef}
           style={{
             position: 'relative',
             aspectRatio: aspectCss,
@@ -506,11 +606,101 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
               width: 6,
               height: 6,
               borderRadius: '50%',
-              background: isPlaying ? '#34d399' : '#94a3b8',
+              background: bypassGrade ? '#f59e0b' : isPlaying ? '#34d399' : '#94a3b8',
             }}
           />
-          LIVE WebGL2 · {template.aspectRatio}
+          {bypassGrade ? 'GỐC (Bỏ LUT)' : `LIVE WebGL2 · ${template.aspectRatio}`}
         </div>
+
+        {/* Hold-to-Compare LUT Button */}
+        <button
+          type="button"
+          className="glass-btn"
+          style={{
+            position: 'absolute',
+            top: 10,
+            right: 10,
+            padding: '3px 8px',
+            fontSize: 10,
+            fontWeight: 700,
+            background: bypassGrade ? 'rgba(245,158,11,0.28)' : 'rgba(8,10,16,0.74)',
+            borderColor: bypassGrade ? '#f59e0b' : 'rgba(255,255,255,0.16)',
+            color: '#f8fafc',
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            setBypassGrade(true);
+            assetReadyVerRef.current += 1;
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            setBypassGrade(false);
+            assetReadyVerRef.current += 1;
+          }}
+          onPointerLeave={() => {
+            if (bypassGrade) {
+              setBypassGrade(false);
+              assetReadyVerRef.current += 1;
+            }
+          }}
+          onPointerCancel={() => setBypassGrade(false)}
+          onClick={(e) => e.stopPropagation()}
+          title="Nhấn giữ để so sánh cảnh gốc (chưa áp màu LUT)"
+        >
+          <Eye size={11} /> Gốc / Màu
+        </button>
+
+        {/* Direct clickable pills for visible texts */}
+        {onSelectText && activeTextIndices.length > 0 && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              bottom: 10,
+              left: 10,
+              right: 10,
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 5,
+              justifyContent: 'center',
+              pointerEvents: 'auto',
+            }}
+          >
+            {activeTextIndices.slice(0, 3).map((tIdx) => {
+              const label = (textOverrides?.[tIdx] ?? template.texts[tIdx]?.text ?? '').trim();
+              if (!label) return null;
+              return (
+                <button
+                  key={tIdx}
+                  type="button"
+                  onClick={() => onSelectText(tIdx)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(10,132,255,0.85)',
+                    border: '1px solid rgba(255,255,255,0.28)',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    maxWidth: 180,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title="Bấm để sửa nhanh chữ này"
+                >
+                  <Type size={10} /> {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Interactive Transport & Slot-Cut Scrub Bar */}
@@ -526,10 +716,11 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
         }}
       >
         <button
+          data-tpl-play-toggle="1"
           className="glass-btn"
           style={{ padding: '4px 7px' }}
           onClick={() => setIsPlaying((p) => !p)}
-          title={isPlaying ? 'Tạm dừng' : 'Phát'}
+          title={isPlaying ? 'Tạm dừng (Space)' : 'Phát (Space)'}
         >
           {isPlaying ? <Pause size={13} /> : <Play size={13} fill="currentColor" />}
         </button>
@@ -548,45 +739,100 @@ export const TemplateRealPreview: React.FC<TemplateRealPreviewProps> = ({
           <RotateCcw size={12} />
         </button>
 
-        {/* Progress track with slot cut ticks */}
+        {/* Pointer-draggable Progress Track with Alternating Slot Colors + Cut Markers */}
         <div
-          onClick={handleScrub}
+          onPointerDown={(e) => {
+            scrubDragRef.current = true;
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            seekFromClientX(e.currentTarget, e.clientX);
+          }}
+          onPointerMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            const us = Math.round(frac * totalDurationUs);
+            const hit = slotRanges.find((r) => !r.isOverlay && us >= r.startUs && us <= r.endUs) ?? slotRanges[0];
+            if (scrubDragRef.current) {
+              seekFromClientX(e.currentTarget, e.clientX);
+            } else {
+              setScrubHover({
+                xPct: frac * 100,
+                label: hit ? `Cảnh ${hit.slotIdx + 1}` : 'Xem nhanh',
+                sec: us / US_PER_SEC,
+              });
+            }
+          }}
+          onPointerUp={(e) => {
+            scrubDragRef.current = false;
+            try {
+              e.currentTarget.releasePointerCapture?.(e.pointerId);
+            } catch {
+              /* ignore */
+            }
+          }}
+          onPointerLeave={() => {
+            if (!scrubDragRef.current) setScrubHover(null);
+          }}
           style={{
             position: 'relative',
             flex: 1,
-            height: 8,
+            height: 11,
             borderRadius: 999,
-            background: 'rgba(255,255,255,0.12)',
-            cursor: 'pointer',
-            overflow: 'hidden',
+            background: 'rgba(255,255,255,0.1)',
+            cursor: 'ew-resize',
+            overflow: 'visible',
+            touchAction: 'none',
           }}
-          title="Kéo/nhấp để tua xem từng cảnh"
+          title="Kéo hoặc nhấp để tua xem từng cảnh"
         >
-          <div
-            ref={progressFillRef}
-            style={{
-              height: '100%',
-              width: '0%',
-              background: 'var(--accent)',
-              borderRadius: 999,
-            }}
-          />
-          {slotRanges
-            .filter((r) => !r.isOverlay && r.startUs > 0)
-            .map((r) => (
+          <div style={{ position: 'absolute', inset: 0, borderRadius: 999, overflow: 'hidden', pointerEvents: 'none' }}>
+            {mainRanges.map((r, idx) => (
               <div
                 key={r.slotIdx}
                 style={{
                   position: 'absolute',
                   left: `${(r.startUs / totalDurationUs) * 100}%`,
+                  width: `${Math.max(1, ((r.endUs - r.startUs) / totalDurationUs) * 100)}%`,
                   top: 0,
                   bottom: 0,
-                  width: 1.5,
-                  background: 'rgba(255,255,255,0.55)',
-                  pointerEvents: 'none',
+                  background: idx % 2 === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(168,85,247,0.22)',
+                  borderRight: '1px solid rgba(255,255,255,0.45)',
                 }}
               />
             ))}
+            <div
+              ref={progressFillRef}
+              style={{
+                position: 'relative',
+                height: '100%',
+                width: '0%',
+                background: 'linear-gradient(90deg, var(--accent), #38bdf8)',
+                borderRadius: 999,
+                opacity: 0.9,
+              }}
+            />
+          </div>
+          {scrubHover && (
+            <div
+              style={{
+                position: 'absolute',
+                left: `${Math.max(6, Math.min(94, scrubHover.xPct))}%`,
+                bottom: '135%',
+                transform: 'translateX(-50%)',
+                padding: '2px 7px',
+                borderRadius: 6,
+                background: 'rgba(10,12,20,0.92)',
+                border: '1px solid rgba(255,255,255,0.18)',
+                color: '#f8fafc',
+                fontSize: 10,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none',
+                zIndex: 4,
+              }}
+            >
+              {scrubHover.label} · {scrubHover.sec.toFixed(1)}s
+            </div>
+          )}
         </div>
 
         <span ref={timeLabelRef} className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', minWidth: 68, textAlign: 'right' }}>

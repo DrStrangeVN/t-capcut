@@ -64,7 +64,7 @@ test('all creative catalog counts, unique IDs, and cross-references match v8.0.0
   assert.equal(AUDIO_MUSIC_CATALOG.length, 45);
   assert.equal(AUDIO_SFX_CATALOG.length, 100);
   assert.equal(STOCK_MEDIA_CATALOG.length, 32);
-  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 76);
+  assert.equal(VIDEO_TEMPLATES_CATALOG.length, 100);
   assert.equal(CAPCUT_CLONED_TEMPLATES.length, 38);
   assert.equal(SUB_TEMPLATES_CATALOG.length, 32);
   assert.ok(CLIP_ANIM_IN_CATALOG.length + CLIP_ANIM_OUT_CATALOG.length + CLIP_ANIM_COMBO_CATALOG.length >= 48);
@@ -187,6 +187,8 @@ test('applyVideoTemplateToProject stamps slot metadata, applies Brand Kit idempo
 
   const updated = applyVideoTemplateToProject(base, tpl, [mockA, mockB], mockMus, {
     textOverrides: { 0: 'FLASH SALE 99K' },
+    textPositions: { 0: -0.28 },
+    slotTransforms: { 0: { scale: 1.35, x: 0.12, y: -0.08, fillMode: 'fit' } },
   });
 
   assert.equal(updated.templateId, tpl.id);
@@ -197,7 +199,13 @@ test('applyVideoTemplateToProject stamps slot metadata, applies Brand Kit idempo
   assert.equal(videoClips.length, tpl.slots.length);
   assert.equal(videoClips[0]!.templateSlotIndex, 0);
   assert.equal(videoClips[0]!.templateSlotLabel, tpl.slots[0]!.label);
-  assert.ok(allClips.some((c) => c.kind === 'text' && c.text?.text === 'FLASH SALE 99K'));
+  assert.equal(videoClips[0]!.transform.fillMode, 'fit');
+  assert.ok(Math.abs(videoClips[0]!.transform.scaleX - 1.35) < 0.001);
+  assert.ok(Math.abs(videoClips[0]!.transform.x - 0.12) < 0.001);
+  assert.ok(Math.abs(videoClips[0]!.transform.y - (-0.08)) < 0.001);
+  const overriddenTextClip = allClips.find((c) => c.kind === 'text' && c.text?.text === 'FLASH SALE 99K');
+  assert.ok(overriddenTextClip);
+  assert.ok(Math.abs(overriddenTextClip.transform.y - (-0.28)) < 0.001);
 
   // Verify distinct CapCut speed-ramp curves + live Stage-2 customization options (lutIntensity, keepOriginalAudio, pacingScale, musicVolume)
   const velTpl = VIDEO_TEMPLATES_CATALOG.find((t) => t.id === 'tpl_velocity_edit')!;
@@ -315,9 +323,11 @@ test('all embedded offline .cube LUTs, CapCut fonts/stickers, .m4a Audio, and St
 
 test('new storyboards have distinct, playable shot lists and local sources', async () => {
   const stories = VIDEO_TEMPLATES_CATALOG.filter(t => t.id.startsWith('tpl_story_'));
-  assert.equal(stories.length, 24);
-  assert.equal(new Set(VIDEO_TEMPLATES_CATALOG.map(t=>t.id)).size,76);
-  for(const t of stories) {
+  const linked = VIDEO_TEMPLATES_CATALOG.filter(t => t.id.startsWith('tpl_link_'));
+  assert.equal(stories.length, 36);
+  assert.equal(linked.length, 16);
+  assert.equal(new Set(VIDEO_TEMPLATES_CATALOG.map(t=>t.id)).size, 100);
+  for(const t of [...stories, ...linked]) {
     const sceneIds = t.sceneIds;
     assert.ok(sceneIds);
     assert.equal(sceneIds.length,t.slots.length);

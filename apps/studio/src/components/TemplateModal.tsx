@@ -1,5 +1,15 @@
 import { QUICK_TEXT } from '@t-capcut/presets/text';
-import { fillShots, rotateShots, saveTemplateSettings } from '../engine/templateWorkflow';
+import {
+  TEXT_POSITION_Y,
+  VIBE_PRESETS,
+  clampSlotTransform,
+  fillRemainingByCyclingAssigned,
+  fillShots,
+  parseTextPositionBucket,
+  rotateShots,
+  saveTemplateSettings,
+  type TemplateSlotTransform,
+} from '../engine/templateWorkflow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -7,6 +17,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Film,
   FolderOpen,
@@ -17,12 +28,14 @@ import {
   Palette,
   Pause,
   Play,
+  Redo2,
   RotateCcw,
   Scissors,
   Shuffle,
   Sliders,
   Sparkles,
   Type,
+  Undo2,
   Volume2,
   VolumeX,
   Wand2,
@@ -93,8 +106,14 @@ export const TemplateModal: React.FC = () => {
   const [slotAssetsMap, setSlotAssetsMap] = useState<Record<number, MediaAsset>>({});
   const [allowDemo, setAllowDemo] = useState(false);
   const [slotSlipUs, setSlotSlipUs] = useState<Record<number, number>>({});
-  const [textStyles,setTextStyles] = useState<Record<number,string>>({});
+  const [slotTransforms, setSlotTransforms] = useState<Record<number, Partial<TemplateSlotTransform>>>({});
+  const [textStyles, setTextStyles] = useState<Record<number, string>>({});
   const [textOverrides, setTextOverrides] = useState<Record<number, string>>({});
+  const [textPositions, setTextPositions] = useState<Record<number, number>>({});
+  const [focusedTextIdx, setFocusedTextIdx] = useState<number | null>(null);
+  const [modalDropActive, setModalDropActive] = useState<boolean>(false);
+  const [undoDepth, setUndoDepth] = useState<number>(0);
+  const [redoDepth, setRedoDepth] = useState<number>(0);
   const [activeSlotIdx, setActiveSlotIdx] = useState<number>(0);
   const activeSlotIdxRef = useRef<number>(0);
   const setActiveSlotSafe = (idx: number) => {
@@ -105,6 +124,82 @@ export const TemplateModal: React.FC = () => {
   const [seekTrigger, setSeekTrigger] = useState<number>(0);
   const [importingFiles, setImportingFiles] = useState<boolean>(false);
   const [buildingAction, setBuildingAction] = useState<'none' | 'timeline' | 'export' | 'demo'>('none');
+
+  type Stage2Snapshot = {
+    slotAssetsMap: Record<number, MediaAsset>;
+    slotSlipUs: Record<number, number>;
+    slotTransforms: Record<number, Partial<TemplateSlotTransform>>;
+    textStyles: Record<number, string>;
+    textOverrides: Record<number, string>;
+    textPositions: Record<number, number>;
+    customLutId: string;
+    lutIntensity: number;
+    customMusicId: string;
+    musicVolume: number;
+    keepOriginalAudio: boolean;
+    customAspectRatio: Exclude<AspectRatioPreset, 'custom'>;
+    pacingScale: number;
+  };
+  const undoStackRef = useRef<Stage2Snapshot[]>([]);
+  const redoStackRef = useRef<Stage2Snapshot[]>([]);
+
+  const captureSnapshot = (): Stage2Snapshot => ({
+    slotAssetsMap: { ...slotAssetsMap },
+    slotSlipUs: { ...slotSlipUs },
+    slotTransforms: { ...slotTransforms },
+    textStyles: { ...textStyles },
+    textOverrides: { ...textOverrides },
+    textPositions: { ...textPositions },
+    customLutId,
+    lutIntensity,
+    customMusicId,
+    musicVolume,
+    keepOriginalAudio,
+    customAspectRatio,
+    pacingScale,
+  });
+
+  const applySnapshot = (snap: Stage2Snapshot) => {
+    setSlotAssetsMap(snap.slotAssetsMap);
+    setSlotSlipUs(snap.slotSlipUs);
+    setSlotTransforms(snap.slotTransforms);
+    setTextStyles(snap.textStyles);
+    setTextOverrides(snap.textOverrides);
+    setTextPositions(snap.textPositions);
+    setCustomLutId(snap.customLutId);
+    setLutIntensity(snap.lutIntensity);
+    setCustomMusicId(snap.customMusicId);
+    setMusicVolume(snap.musicVolume);
+    setKeepOriginalAudio(snap.keepOriginalAudio);
+    setCustomAspectRatio(snap.customAspectRatio);
+    setPacingScale(snap.pacingScale);
+  };
+
+  const pushUndoSnapshot = () => {
+    undoStackRef.current.push(captureSnapshot());
+    if (undoStackRef.current.length > 40) undoStackRef.current.shift();
+    redoStackRef.current = [];
+    setUndoDepth(undoStackRef.current.length);
+    setRedoDepth(0);
+  };
+
+  const handleUndoStage2 = () => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    redoStackRef.current.push(captureSnapshot());
+    applySnapshot(prev);
+    setUndoDepth(undoStackRef.current.length);
+    setRedoDepth(redoStackRef.current.length);
+  };
+
+  const handleRedoStage2 = () => {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current.push(captureSnapshot());
+    applySnapshot(next);
+    setUndoDepth(undoStackRef.current.length);
+    setRedoDepth(redoStackRef.current.length);
+  };
 
   // Reset cleanly whenever a new template is opened
   useEffect(() => {
@@ -147,8 +242,16 @@ export const TemplateModal: React.FC = () => {
     }
     setAllowDemo(false);
     setSlotSlipUs({});
+    setSlotTransforms({});
     setTextStyles({});
     setTextOverrides({});
+    setTextPositions({});
+    setFocusedTextIdx(null);
+    setModalDropActive(false);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setUndoDepth(0);
+    setRedoDepth(0);
     setActiveSlotSafe(0);
     setFocusSlotIdx(null);
     setSeekTrigger(0);
@@ -193,6 +296,27 @@ export const TemplateModal: React.FC = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [stage, catalogIdx, feed, setTemplateModalPreset]);
+
+  useEffect(() => {
+    if (stage !== 'edit') return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = Boolean(target && target.closest('input,textarea,select,[contenteditable]'));
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (inInput) return;
+        e.preventDefault();
+        if (e.shiftKey) handleRedoStage2();
+        else handleUndoStage2();
+        return;
+      }
+      if (e.key === ' ' && !inInput && !target?.closest('[data-shot]')) {
+        e.preventDefault();
+        document.querySelector<HTMLButtonElement>('[data-tpl-play-toggle="1"]')?.click();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const projectVisualAssets: MediaAsset[] = useMemo(() => {
     if (!project) return [];
@@ -385,6 +509,7 @@ export const TemplateModal: React.FC = () => {
 
   const assignAssetsSequentially = (newAssets: MediaAsset[], startIdx: number) => {
     if (newAssets.length === 0) return;
+    pushUndoSnapshot();
     const result = fillShots(slotAssetsMap, slotSlipUs, template.slots.length, startIdx, newAssets);
     setSlotAssetsMap(result.media);
     setSlotSlipUs(result.slips);
@@ -456,8 +581,10 @@ export const TemplateModal: React.FC = () => {
 
   const handleSwapSlots = (fromIdx: number, toIdx: number) => {
     if (fromIdx === toIdx) return;
+    pushUndoSnapshot();
     setSlotAssetsMap((prev) => swapSlotRecord(prev, fromIdx, toIdx));
     setSlotSlipUs((prev) => swapSlotRecord(prev, fromIdx, toIdx));
+    setSlotTransforms((prev) => swapSlotRecord(prev, fromIdx, toIdx));
     setActiveSlotSafe(toIdx);
     setFocusSlotIdx(toIdx);
     setSeekTrigger((t) => t + 1);
@@ -465,6 +592,7 @@ export const TemplateModal: React.FC = () => {
 
   const handleShuffleAssignedSlots = () => {
     if (filledCount < 2) return;
+    pushUndoSnapshot();
     const rotated = rotateShots(slotAssetsMap, slotSlipUs, template.slots.length);
     setSlotAssetsMap(rotated.media);
     setSlotSlipUs(rotated.slips);
@@ -472,11 +600,25 @@ export const TemplateModal: React.FC = () => {
     setSeekTrigger((t) => t + 1);
   };
 
+  const handleRepeatAssignedToRemaining = () => {
+    if (filledCount === 0 || missing === 0) return;
+    pushUndoSnapshot();
+    const cycled = fillRemainingByCyclingAssigned(slotAssetsMap, template.slots.length);
+    setSlotAssetsMap(cycled.media);
+    setStatusMessage(`Đã lặp clip đã chọn để lấp đầy ${cycled.added} ô trống còn lại!`);
+    setFocusSlotIdx(0);
+    setSeekTrigger((t) => t + 1);
+  };
+
   const handleSaveAsCustomTemplate = async () => {
     const cleanName = (customSaveName || `${effectiveTemplate.name} (Của tôi)`).trim();
-    const saved = saveTemplateSettings(effectiveTemplate, cleanName || template.name, textOverrides, {
-      pacingScale: effectiveScale, musicVolume, lutIntensity, keepOriginalAudio,
-    });
+    const saved = saveTemplateSettings(
+      effectiveTemplate,
+      cleanName || template.name,
+      textOverrides,
+      { pacingScale: effectiveScale, musicVolume, lutIntensity, keepOriginalAudio },
+      textPositions
+    );
     try {
       await engineApi.saveRecipe(saved);
       window.dispatchEvent(new Event('tcapcut:custom-templates-changed'));
@@ -486,6 +628,7 @@ export const TemplateModal: React.FC = () => {
 
   const handleAutoFillFromProject = () => {
     if (projectVisualAssets.length === 0) return;
+    pushUndoSnapshot();
     const filled = { ...slotAssetsMap };
     const used = new Set(Object.values(filled).map(a=>a.id));
     const pool = [...projectVisualAssets.filter(a=>!used.has(a.id)),...projectVisualAssets.filter(a=>used.has(a.id))];
@@ -512,7 +655,9 @@ export const TemplateModal: React.FC = () => {
       const resolved = await resolveFinalSlots(mode === 'demo');
       await applyTemplateProject(effectiveTemplate, resolved, {
         slotSlipUs,
+        slotTransforms,
         textOverrides,
+        textPositions,
         openExportAfter: mode === 'export',
         lutIntensity,
         keepOriginalAudio,
@@ -951,14 +1096,58 @@ export const TemplateModal: React.FC = () => {
           </div>
         ) : (
           /* STAGE 2: CapCut-Style Guided Slot Studio */
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div
+            style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) {
+                e.preventDefault();
+                if (!modalDropActive) setModalDropActive(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setModalDropActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                e.preventDefault();
+                setModalDropActive(false);
+                void handleBrowserFilesPicked(e.dataTransfer.files, activeSlotIdx);
+              } else {
+                setModalDropActive(false);
+              }
+            }}
+          >
+            {modalDropActive && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 10,
+                  zIndex: 40,
+                  borderRadius: 16,
+                  border: '2px dashed var(--accent)',
+                  background: 'rgba(10,132,255,0.16)',
+                  backdropFilter: 'blur(6px)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  pointerEvents: 'none',
+                  fontSize: 15,
+                  fontWeight: 750,
+                  color: '#fff',
+                }}
+              >
+                Thả ảnh hoặc video vào đây để gắn nhanh từ Cảnh #{activeSlotIdx + 1}
+              </div>
+            )}
             {/* Main Workspace: Live Real WebGL2 Preview + Right Media/Text Inspector */}
             <div
               style={{
                 flex: 1,
                 minHeight: 0,
                 display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) 336px',
+                gridTemplateColumns: 'minmax(0, 1fr) 348px',
                 overflow: 'hidden',
               }}
             >
@@ -978,16 +1167,32 @@ export const TemplateModal: React.FC = () => {
                   template={effectiveTemplate}
                   slotAssets={slotAssetsArray}
                   slotSlipUs={slotSlipUs}
+                  slotTransforms={slotTransforms}
                   textOverrides={textOverrides}
+                  textPositions={textPositions}
                   lutIntensity={lutIntensity}
                   pacingScale={effectiveScale}
                   musicVolume={musicVolume}
                   keepOriginalAudio={keepOriginalAudio}
+                  activeSlotIdx={activeSlotIdx}
                   focusSlotIdx={focusSlotIdx}
                   seekTrigger={seekTrigger}
                   height={370}
                   autoPlay
                   onActiveSlotChange={setPlayingSlotIdx}
+                  onSlotPan={(sIdx, x, y) => {
+                    setSlotTransforms((prev) => ({
+                      ...prev,
+                      [sIdx]: { ...clampSlotTransform(prev[sIdx]), x, y },
+                    }));
+                  }}
+                  onSelectText={(tIdx) => {
+                    setRightTab('text');
+                    setFocusedTextIdx(tIdx);
+                    setTimeout(() => {
+                      document.querySelector<HTMLInputElement>(`[data-tpl-text-input="${tIdx}"]`)?.focus();
+                    }, 40);
+                  }}
                 />
               </div>
 
@@ -1062,15 +1267,24 @@ export const TemplateModal: React.FC = () => {
                       {activeAsset?.kind === 'video' && activeAsset.durationUs < activeSlotDurationUs &&
                         <div style={{color:'var(--accent)'}}>Video chỉ dài {formatSec(activeAsset.durationUs)}. Chọn đoạn dài hơn để đủ cảnh.</div>}
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
                       <button
                         className="glass-btn"
                         style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
                         disabled={importingFiles || !missing || projectVisualAssets.length === 0}
                         onClick={handleAutoFillFromProject}
-                        title="Chỉ điền ô trống, lặp lại khi thiếu clip"
+                        title="Chỉ điền ô trống từ thư viện dự án"
                       >
                         <Wand2 size={11} /> Điền ô trống
+                      </button>
+                      <button
+                        className="glass-btn"
+                        style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
+                        disabled={filledCount === 0 || missing === 0}
+                        onClick={handleRepeatAssignedToRemaining}
+                        title="Lặp tuần hoàn các clip bạn đã chọn để lấp đầy ô còn trống"
+                      >
+                        <Copy size={11} /> Lặp clip đã chọn
                       </button>
                       <button
                         className="glass-btn"
@@ -1086,8 +1300,10 @@ export const TemplateModal: React.FC = () => {
                         style={{ justifyContent: 'center', fontSize: 10.5, padding: '6px 6px' }}
                         disabled={filledCount === 0}
                         onClick={() => {
+                          pushUndoSnapshot();
                           setSlotAssetsMap({});
                           setSlotSlipUs({});
+                          setSlotTransforms({});
                           setActiveSlotSafe(0);
                           setFocusSlotIdx(0);
                           setSeekTrigger((t) => t + 1);
@@ -1097,6 +1313,83 @@ export const TemplateModal: React.FC = () => {
                         <RotateCcw size={11} /> Xóa Hết
                       </button>
                     </div>
+
+                    {/* 1-Line Framing Controls for Active Slot */}
+                    {(() => {
+                      const tr = clampSlotTransform(slotTransforms[activeSlotIdx]);
+                      const hasCustomFrame = tr.scale !== 1 || tr.x !== 0 || tr.y !== 0 || tr.fillMode !== 'cover';
+                      return (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '6px 8px',
+                            borderRadius: 9,
+                            background: 'var(--raised)',
+                            border: '1px solid var(--line)',
+                            fontSize: 10.5,
+                          }}
+                        >
+                          <span style={{ fontWeight: 700, color: 'var(--muted)', flexShrink: 0 }}>Khung:</span>
+                          <input
+                            type="range"
+                            aria-label="Zoom khung hình cảnh"
+                            min={0.5}
+                            max={2.5}
+                            step={0.05}
+                            value={tr.scale}
+                            onChange={(e) => {
+                              const nextScale = Number(e.target.value);
+                              setSlotTransforms((prev) => ({
+                                ...prev,
+                                [activeSlotIdx]: { ...clampSlotTransform(prev[activeSlotIdx]), scale: nextScale },
+                              }));
+                            }}
+                            style={{ flex: 1, minWidth: 64 }}
+                            title="Zoom cảnh hiện tại (hoặc kéo trực tiếp trên màn xem trước để chỉnh X/Y)"
+                          />
+                          <span className="mono" style={{ width: 32, textAlign: 'right', color: 'var(--muted)' }}>
+                            {tr.scale.toFixed(1)}x
+                          </span>
+                          <button
+                            type="button"
+                            className={`glass-btn ${tr.fillMode === 'fit' ? 'glass-btn-active' : ''}`}
+                            style={{ padding: '3px 6px', fontSize: 10 }}
+                            onClick={() => {
+                              pushUndoSnapshot();
+                              setSlotTransforms((prev) => {
+                                const cur = clampSlotTransform(prev[activeSlotIdx]);
+                                return {
+                                  ...prev,
+                                  [activeSlotIdx]: { ...cur, fillMode: cur.fillMode === 'fit' ? 'cover' : 'fit' },
+                                };
+                              });
+                            }}
+                            title="Chuyển Đầy khung (cover) / Nguyên khung (fit)"
+                          >
+                            {tr.fillMode === 'fit' ? 'Nguyên khung' : 'Đầy khung'}
+                          </button>
+                          <button
+                            type="button"
+                            className="glass-btn"
+                            style={{ padding: '3px 5px', fontSize: 10 }}
+                            disabled={!hasCustomFrame}
+                            onClick={() => {
+                              pushUndoSnapshot();
+                              setSlotTransforms((prev) => {
+                                const next = { ...prev };
+                                delete next[activeSlotIdx];
+                                return next;
+                              });
+                            }}
+                            title="Đặt lại khung hình cảnh này"
+                          >
+                            <RotateCcw size={10} />
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                     {/* Project Media Strip */}
                     <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', marginTop: 2 }}>
@@ -1205,33 +1498,154 @@ export const TemplateModal: React.FC = () => {
                         Mẫu này không có lớp chữ cố định.
                       </div>
                     ) : (
-                      effectiveTemplate.texts.map((t, ti) => (
-                        <div key={ti} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--muted)' }}>
-                            <span>Chữ #{ti + 1} {t.karaoke ? '· Karaoke' : ''}</span>
-                            <span className="mono">{formatSec(t.startUs / effectiveScale)} – {formatSec((t.startUs + t.durationUs) / effectiveScale)}</span>
-                          </div>
-                          <input
-                            className="glass-input"
-                            value={textOverrides[ti] ?? t.text}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setTextOverrides((prev) => ({ ...prev, [ti]: val }));
+                      effectiveTemplate.texts.map((t, ti) => {
+                        const posBucket = parseTextPositionBucket(textPositions[ti] ?? t.y);
+                        const isFocused = focusedTextIdx === ti;
+                        const seekToTextSlot = () => {
+                          setFocusedTextIdx(ti);
+                          let accUs = 0;
+                          const targetIdx = effectiveTemplate.slots.findIndex((s) => {
+                            const start = accUs;
+                            accUs += s.durationUs;
+                            return t.startUs >= start && t.startUs < accUs;
+                          });
+                          setFocusSlotIdx(targetIdx >= 0 ? targetIdx : 0);
+                          setSeekTrigger((n) => n + 1);
+                        };
+                        return (
+                          <div
+                            key={ti}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 5,
+                              padding: 8,
+                              borderRadius: 10,
+                              background: isFocused ? 'rgba(10,132,255,0.08)' : 'var(--raised)',
+                              border: isFocused ? '1px solid var(--accent)' : '1px solid var(--line)',
                             }}
-                            placeholder={t.text}
-                          />
-                          <select className="glass-select" aria-label={`Kiểu chữ ${ti+1}`} value={textStyles[ti] ?? ''}
-                            onChange={e=>setTextStyles(prev=>({...prev,[ti]:e.target.value}))}>
-                            <option value="">Kiểu gốc</option>
-                            {QUICK_TEXT.map(style=><option key={style.id} value={style.id}>{style.name}</option>)}
-                          </select>
-                        </div>
-                      ))
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--muted)' }}>
+                              <span>Chữ #{ti + 1} {t.karaoke ? '· Karaoke' : ''}</span>
+                              <span className="mono">{formatSec(t.startUs / effectiveScale)} – {formatSec((t.startUs + t.durationUs) / effectiveScale)}</span>
+                            </div>
+                            <input
+                              data-tpl-text-input={ti}
+                              className="glass-input"
+                              value={textOverrides[ti] ?? t.text}
+                              onFocus={seekToTextSlot}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setTextOverrides((prev) => ({ ...prev, [ti]: val }));
+                              }}
+                              placeholder={t.text}
+                            />
+                            {/* Position pills (Top / Center / Bottom) */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              {(['top', 'center', 'bottom'] as const).map((pos) => (
+                                <button
+                                  key={pos}
+                                  type="button"
+                                  className={`glass-btn ${posBucket === pos ? 'glass-btn-active' : ''}`}
+                                  style={{ flex: 1, justifyContent: 'center', padding: '3px 6px', fontSize: 10 }}
+                                  onClick={() => {
+                                    pushUndoSnapshot();
+                                    setTextPositions((prev) => ({ ...prev, [ti]: TEXT_POSITION_Y[pos] }));
+                                    seekToTextSlot();
+                                  }}
+                                >
+                                  {pos === 'top' ? 'Trên' : pos === 'center' ? 'Giữa' : 'Dưới'}
+                                </button>
+                              ))}
+                            </div>
+                            {/* Visual Quick-Text swatches + dropdown */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <div style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
+                                {QUICK_TEXT.slice(0, 5).map((qt) => {
+                                  const activeStyle = (textStyles[ti] ?? t.presetId) === qt.id;
+                                  return (
+                                    <button
+                                      key={qt.id}
+                                      type="button"
+                                      title={qt.name}
+                                      onClick={() => {
+                                        pushUndoSnapshot();
+                                        setTextStyles((prev) => ({ ...prev, [ti]: qt.id }));
+                                      }}
+                                      style={{
+                                        width: 18,
+                                        height: 18,
+                                        borderRadius: 99,
+                                        border: activeStyle ? '2px solid #fff' : '1px solid rgba(255,255,255,0.28)',
+                                        background: qt.style.color || '#ffffff',
+                                        boxShadow: qt.style.strokeColor ? `inset 0 0 0 2px ${qt.style.strokeColor}` : undefined,
+                                        cursor: 'pointer',
+                                        padding: 0,
+                                      }}
+                                    />
+                                  );
+                                })}
+                              </div>
+                              <select
+                                className="glass-select"
+                                style={{ flex: 1, fontSize: 11 }}
+                                aria-label={`Kiểu chữ ${ti + 1}`}
+                                value={textStyles[ti] ?? ''}
+                                onChange={(e) => setTextStyles((prev) => ({ ...prev, [ti]: e.target.value }))}
+                              >
+                                <option value="">Kiểu gốc</option>
+                                {QUICK_TEXT.map((style) => (
+                                  <option key={style.id} value={style.id}>
+                                    {style.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 ) : (
-                  /* Live Stage 2 Customization Tab: Aspect Ratio, Pacing, 3D LUT, Music & Save Custom Template */
+                  /* Live Stage 2 Customization Tab: Quick Vibes, Aspect Ratio, Pacing, 3D LUT, Music & Save Custom Template */
                   <div className="glass-scroll" style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {/* 1-Tap Mood Vibes */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Sparkles size={11} /> Phong Cách Nhanh (1 Chạm)
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+                        {VIBE_PRESETS.map((vibe) => {
+                          const active = customLutId === vibe.lutId && Math.abs(lutIntensity - vibe.lutIntensity) < 0.06;
+                          return (
+                            <button
+                              key={vibe.id}
+                              type="button"
+                              className={`glass-btn ${active ? 'glass-btn-active' : ''}`}
+                              style={{ justifyContent: 'flex-start', fontSize: 10.5, padding: '5px 7px', gap: 5 }}
+                              onClick={() => {
+                                pushUndoSnapshot();
+                                setCustomLutId(vibe.lutId);
+                                setLutIntensity(vibe.lutIntensity);
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 10,
+                                  height: 10,
+                                  borderRadius: 99,
+                                  background: vibe.previewSwatch,
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {vibe.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     {/* Aspect Ratio */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                       <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -1525,7 +1939,11 @@ export const TemplateModal: React.FC = () => {
                         setFocusSlotIdx(idx);
                         setSeekTrigger((t) => t + 1);
                       }}
-                      title={`#${idx + 1} · ${slot.label} (${formatSec(slot.durationUs / effectiveScale)}) · Kéo để đổi vị trí hoặc thả file từ Finder`}
+                      onDoubleClick={() => {
+                        setActiveSlotSafe(idx);
+                        void handlePickFromDevice();
+                      }}
+                      title={`#${idx + 1} · ${slot.label} (${formatSec(slot.durationUs / effectiveScale)}) · Nhấp đôi để chọn tệp, kéo để đổi vị trí`}
                       style={{
                         width: 132,
                         flexShrink: 0,
@@ -1678,6 +2096,24 @@ export const TemplateModal: React.FC = () => {
                   </> : <span>Đủ cảnh · Kéo hoặc nhấn ⌥ ← / → để đổi vị trí</span>}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    className="glass-btn"
+                    style={{ padding: '8px 9px' }}
+                    disabled={undoDepth === 0}
+                    onClick={handleUndoStage2}
+                    title="Hoàn tác thao tác trong mẫu (⌘Z)"
+                  >
+                    <Undo2 size={13} />
+                  </button>
+                  <button
+                    className="glass-btn"
+                    style={{ padding: '8px 9px' }}
+                    disabled={redoDepth === 0}
+                    onClick={handleRedoStage2}
+                    title="Làm lại thao tác trong mẫu (⌘⇧Z)"
+                  >
+                    <Redo2 size={13} />
+                  </button>
                   <button
                     className="glass-btn"
                     style={{ padding: '8px 14px', fontSize: 12, fontWeight: 650 }}

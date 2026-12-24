@@ -336,17 +336,18 @@ export function scanAndSyncLocalCapCutVault(opts: {
 
 function cleanStr(s: string): string {
   return String(s || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
     .normalize('NFC')
     .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
-  template: VideoTemplatePreset;
-  sourceUrl: string;
-  useCount: number;
-}> {
+const ALLOWED_CAPCUT_HOSTS = new Set(['www.capcut.com', 'capcut.com', 'm.capcut.com']);
+
+export function validateCapCutUrl(rawUrl: string): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -354,30 +355,419 @@ export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
     throw new Error('URL mẫu CapCut không hợp lệ. Vui lòng dán link https://www.capcut.com/...');
   }
   const host = parsed.hostname.toLowerCase();
-  const allowedHosts = new Set(['www.capcut.com', 'capcut.com', 'm.capcut.com']);
-  if (parsed.protocol !== 'https:' || !allowedHosts.has(host) || parsed.username || parsed.password || parsed.port) {
+  if (parsed.protocol !== 'https:' || !ALLOWED_CAPCUT_HOSTS.has(host) || parsed.username || parsed.password || parsed.port) {
     throw new Error('Chỉ hỗ trợ nhập link công khai từ https://www.capcut.com/...');
   }
-  const res = await fetch(parsed, {
-    headers: { 'Accept-Language':'en-US,en;q=0.9' },
-    redirect:'error',
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok || !res.body) throw new Error(`Không tải được trang mẫu CapCut (HTTP ${res.status}).`);
-  const reader=res.body.getReader();
-  const chunks:Uint8Array[]=[];
-  let bytes=0;
+  return parsed;
+}
+
+async function fetchCapCutWithRedirects(
+  startUrl: URL,
+  acceptLanguage = 'en-US,en;q=0.9'
+): Promise<{ html: string; finalUrl: URL }> {
+  let current = startUrl;
+  let res: Response | null = null;
+  for (let hop = 0; hop <= 3; hop++) {
+    res = await fetch(current, {
+      headers: {
+        'Accept-Language': acceptLanguage,
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error(`Chuyển hướng CapCut thiếu đích đến (HTTP ${res.status}).`);
+      const nextUrl = new URL(loc, current.toString());
+      current = validateCapCutUrl(nextUrl.toString());
+      continue;
+    }
+    break;
+  }
+  if (!res || (res.status >= 300 && res.status < 400)) {
+    throw new Error('Quá nhiều bước chuyển hướng khi tải trang mẫu CapCut.');
+  }
+  if (!res.ok || !res.body) {
+    throw new Error(`Không tải được trang mẫu CapCut (HTTP ${res.status}).`);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
   while (true) {
-    const {value,done}=await reader.read();
-    if(done) break;
-    bytes+=value.byteLength;
-    if(bytes>5*1024*1024) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > 5 * 1024 * 1024) {
       await reader.cancel();
       throw new Error('Trang mẫu vượt giới hạn 5 MB.');
     }
     chunks.push(value);
   }
-  return parseCapCutPage(Buffer.concat(chunks).toString('utf8'),parsed);
+  return { html: Buffer.concat(chunks).toString('utf8'), finalUrl: current };
+}
+
+export async function importCapCutTemplateFromUrl(rawUrl: string): Promise<{
+  template: VideoTemplatePreset;
+  sourceUrl: string;
+  useCount: number;
+}> {
+  const parsed = validateCapCutUrl(rawUrl);
+  const { html, finalUrl } = await fetchCapCutWithRedirects(parsed, 'en-US,en;q=0.9');
+  return parseCapCutPage(html, finalUrl);
+}
+
+function inferCategoryFromText(text: string): TemplateCategory {
+  const hay = text.toLowerCase();
+  if (/vlog|cafe|daily|aesthetic|coffee|cà phê/.test(hay)) return 'vlog';
+  if (/shop|sale|review|product|promo|menu|saas|brand/.test(hay)) return 'ecommerce';
+  if (/travel|trip|biển|đà lạt|du lịch/.test(hay)) return 'travel';
+  if (/photo|dump|ảnh|album|birthday|couple|story/.test(hay)) return 'slideshow';
+  if (/game|anime|phonk|highlight|fps/.test(hay)) return 'gaming';
+  if (/intro|outro|opener|title/.test(hay)) return 'intro_outro';
+  return 'beatsync';
+}
+
+function safeDurationUs(rawMsOrUs: number, isUs = false, fallbackUs = 2_400_000): number {
+  if (!Number.isFinite(rawMsOrUs) || rawMsOrUs <= 0) return fallbackUs;
+  const us = isUs ? rawMsOrUs : rawMsOrUs * 1000;
+  return Math.max(350_000, Math.min(15_000_000, Math.round(us)));
+}
+
+export interface CapCutTrendingItem {
+  id: string;
+  title: string;
+  url: string;
+  durationSec: number;
+  slotCount: number;
+  useCount: number;
+  aspectRatio: VideoTemplatePreset['aspectRatio'];
+  category: TemplateCategory;
+  coverUrl?: string;
+}
+
+const trendingCache = new Map<string, { fetchedAt: number; items: CapCutTrendingItem[] }>();
+const TRENDING_TTL_MS = 10 * 60 * 1000;
+
+export async function fetchCapCutTrendingTemplates(opts?: {
+  locale?: 'vi-vn' | 'en';
+  query?: string;
+  limit?: number;
+}): Promise<{ locale: 'vi-vn' | 'en'; fetchedAt: number; cached: boolean; items: CapCutTrendingItem[] }> {
+  const locale: 'vi-vn' | 'en' = opts?.locale === 'en' ? 'en' : 'vi-vn';
+  const query = (opts?.query ?? '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(60, Math.round(opts?.limit ?? 36)));
+
+  let entry = trendingCache.get(locale);
+  let cached = true;
+  if (!entry || Date.now() - entry.fetchedAt > TRENDING_TTL_MS) {
+    cached = false;
+    const target = new URL(locale === 'vi-vn' ? 'https://www.capcut.com/vi-vn/templates' : 'https://www.capcut.com/templates');
+    const acceptLang = locale === 'vi-vn' ? 'vi-VN,vi;q=0.9,en-US;q=0.8' : 'en-US,en;q=0.9';
+    const { html } = await fetchCapCutWithRedirects(target, acceptLang);
+    const decoded = html.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    const byId = new Map<string, CapCutTrendingItem>();
+
+    // Pass 1: Extract structured template blocks embedded in SSR state
+    const idRe = /"templateId":"(\d{10,22})"/g;
+    let match: RegExpExecArray | null;
+    while ((match = idRe.exec(decoded)) !== null) {
+      const id = match[1]!;
+      if (byId.has(id)) continue;
+      const windowStart = Math.max(0, match.index - 400);
+      const block = decoded.slice(windowStart, match.index + 3200);
+      const rawTitle =
+        block.match(/"title":"([^"]{1,140})"/)?.[1] ??
+        block.match(/"shortTitle":"([^"]{1,140})"/)?.[1] ??
+        '';
+      const title = cleanStr(rawTitle);
+      if (!title) continue;
+      const rawSeg = Number(block.match(/"(?:segmentAmount|clipsCount)":(\d+)/)?.[1] ?? 4);
+      const slotCount = Math.max(1, Math.min(30, rawSeg === 0 ? 1 : rawSeg));
+      const durMs = Number(block.match(/"templateDuration":(\d+)/)?.[1] ?? slotCount * 2200);
+      const durationSec = Math.max(2, Math.min(180, Math.round(durMs / 1000)));
+      const useCount = Number(block.match(/"(?:usageAmount|useCount)":(\d+)/)?.[1] ?? 0);
+      const ratioRaw = block.match(/"videoRatio":"([0-9.:]+)"/)?.[1];
+      const w = Number(block.match(/"(?:videoWidth|coverWidth)":(\d+)/)?.[1] ?? 0);
+      const h = Number(block.match(/"(?:videoHeight|coverHeight)":(\d+)/)?.[1] ?? 0);
+      const aspectRatio: VideoTemplatePreset['aspectRatio'] =
+        ratioRaw === '9:16' || ratioRaw === '16:9' || ratioRaw === '4:3' || ratioRaw === '1:1' || ratioRaw === '2.35:1'
+          ? ratioRaw
+          : w > h * 1.15
+          ? '16:9'
+          : Math.abs(w - h) < 25 && w > 0
+          ? '1:1'
+          : '9:16';
+      const coverRaw = block.match(/"coverUrl":"(https:[^"\\]+)"/)?.[1]?.replace(/\\u002F/gi, '/');
+      const urlPrefix = locale === 'vi-vn' ? 'https://www.capcut.com/vi-vn/template-detail' : 'https://www.capcut.com/template-detail';
+      byId.set(id, {
+        id,
+        title,
+        url: `${urlPrefix}/template/${id}`,
+        durationSec,
+        slotCount,
+        useCount: Number.isFinite(useCount) ? useCount : 0,
+        aspectRatio,
+        category: inferCategoryFromText(title),
+        ...(coverRaw ? { coverUrl: coverRaw } : {}),
+      });
+    }
+
+    // Pass 2: Fallback anchor extraction for cards rendered outside SSR JSON
+    const linkRe = /href="((?:https:\/\/www\.capcut\.com)?\/(?:vi-vn\/)?template-detail\/([^/"?#]+)\/(\d{10,22})[^"]*)"/g;
+    let lMatch: RegExpExecArray | null;
+    while ((lMatch = linkRe.exec(decoded)) !== null) {
+      const href = lMatch[1]!;
+      const slug = lMatch[2]!;
+      const id = lMatch[3]!;
+      if (byId.has(id)) continue;
+      const anchorContext = decoded.slice(lMatch.index, lMatch.index + 600);
+      const altTitle =
+        cleanStr(anchorContext.match(/alt="([^"]{2,120})"/)?.[1] ?? '') ||
+        cleanStr(anchorContext.match(/>([^<]{3,100})<\/(?:a|span|div|h\d)>/)?.[1] ?? '') ||
+        cleanStr(decodeURIComponent(slug).replace(/[-_]+/g, ' '));
+      const fullUrl = href.startsWith('http') ? href : `https://www.capcut.com${href}`;
+      byId.set(id, {
+        id,
+        title: altTitle || `CapCut ${id.slice(-6)}`,
+        url: fullUrl.split('?')[0]!,
+        durationSec: 12,
+        slotCount: 5,
+        useCount: 0,
+        aspectRatio: '9:16',
+        category: inferCategoryFromText(altTitle),
+      });
+    }
+
+    entry = { fetchedAt: Date.now(), items: [...byId.values()] };
+    trendingCache.set(locale, entry);
+  }
+
+  const filtered = query
+    ? entry.items.filter(
+        (item) =>
+          item.title.toLowerCase().includes(query) ||
+          item.category.toLowerCase().includes(query) ||
+          item.id.includes(query)
+      )
+    : entry.items;
+
+  return {
+    locale,
+    fetchedAt: entry.fetchedAt,
+    cached,
+    items: filtered.slice(0, limit),
+  };
+}
+
+export function parseExternalJsonTemplate(raw: unknown, filename?: string): VideoTemplatePreset | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const baseName = cleanStr((filename ?? '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '));
+  const titleFromDoc = cleanStr(
+    String(obj.name ?? obj.title ?? obj.compositionId ?? obj.id ?? baseName ?? 'External JSON Template')
+  ).slice(0, 80);
+
+  const transitions = ['whip_left', 'pull_in_blur', 'flash_white', 'zoom_in', 'dissolve'] as const;
+  const animIns = ['zoom_slam', 'whip_left_in', 'elastic_pop', 'fade_in'] as const;
+
+  const normalizeRatio = (val: unknown, w?: number, h?: number): VideoTemplatePreset['aspectRatio'] => {
+    const s = String(val ?? '').trim();
+    if (s === '9:16' || s === '16:9' || s === '4:3' || s === '1:1' || s === '2.35:1') return s;
+    if (w && h) {
+      if (w > h * 1.15) return '16:9';
+      if (Math.abs(w - h) < 25) return '1:1';
+    }
+    return '9:16';
+  };
+
+  // Format A: Shotstack JSON ({ timeline: { tracks: [...] }, output?: { aspectRatio, size } })
+  const timeline = obj.timeline as Record<string, unknown> | undefined;
+  if (timeline && Array.isArray(timeline.tracks)) {
+    const visualSlots: VideoTemplatePreset['slots'] = [];
+    const texts: VideoTemplatePreset['texts'] = [];
+    let cursorUs = 0;
+
+    for (const track of timeline.tracks as Array<Record<string, unknown>>) {
+      const clips = Array.isArray(track.clips) ? (track.clips as Array<Record<string, unknown>>) : [];
+      for (const clip of clips) {
+        const asset = (clip.asset ?? {}) as Record<string, unknown>;
+        const assetType = String(asset.type ?? '').toLowerCase();
+        const durUs = safeDurationUs(Number(clip.length ?? 2.4) * 1000, false, 2_400_000);
+        const startUs = Math.max(0, Math.round(Number(clip.start ?? cursorUs / 1_000_000) * 1_000_000));
+        if (assetType === 'title' || assetType === 'html') {
+          const textVal = cleanStr(String(asset.text ?? asset.html ?? 'TITLE')).replace(/<[^>]+>/g, '');
+          if (textVal && texts.length < 12) {
+            texts.push({
+              presetId: texts.length === 0 ? 'wa_gold_3d' : 'ttl_chapter_01',
+              text: textVal.slice(0, 48),
+              startUs,
+              durationUs: durUs,
+            });
+          }
+        } else if (assetType === 'video' || assetType === 'image' || assetType === 'luma') {
+          if (visualSlots.length < 30) {
+            const idx = visualSlots.length;
+            visualSlots.push({
+              id: `ss_${idx + 1}`,
+              label: cleanStr(String(clip.label ?? `Shotstack #${idx + 1}`)) || `Shotstack #${idx + 1}`,
+              durationUs: durUs,
+              ...(idx > 0 ? { transitionId: transitions[idx % transitions.length] } : {}),
+              animation: { in: animIns[idx % animIns.length], combo: 'ken_burns_in' },
+            });
+            cursorUs += durUs;
+          }
+        }
+      }
+    }
+
+    if (visualSlots.length > 0) {
+      const output = (obj.output ?? {}) as Record<string, unknown>;
+      const size = (output.size ?? {}) as Record<string, unknown>;
+      const ratio = normalizeRatio(output.aspectRatio, Number(size.width ?? 0), Number(size.height ?? 0));
+      const category = inferCategoryFromText(titleFromDoc);
+      return {
+        id: `tpl_json_shotstack_${Date.now().toString(36)}`,
+        name: `${titleFromDoc || 'Shotstack Edit'} (Shotstack)`,
+        category,
+        categoryLabel: 'External JSON',
+        aspectRatio: ratio,
+        bpm: 120,
+        desc: `Nhập từ Shotstack JSON · ${visualSlots.length} cảnh`,
+        lutId: 'lut_kodak_2383',
+        musicId: category === 'vlog' ? 'mus_vlog_morning' : 'mus_beat_tiktok128',
+        previewGradient: 'linear-gradient(135deg, #111827, #0A84FF)',
+        slots: visualSlots,
+        texts: texts.length > 0 ? texts : [{ presetId: 'wa_gold_3d', text: (titleFromDoc || 'SHOTSTACK').toUpperCase(), startUs: 0, durationUs: visualSlots[0]!.durationUs }],
+      };
+    }
+  }
+
+  // Format B: FableCut / Open-Cut project.json ({ tracks: [{ type?, clips: [...] }] } or { clips: [...] })
+  const directTracks = Array.isArray(obj.tracks) ? (obj.tracks as Array<Record<string, unknown>>) : null;
+  const directClips = Array.isArray(obj.clips) ? (obj.clips as Array<Record<string, unknown>>) : null;
+  if (directTracks || directClips) {
+    const visualSlots: VideoTemplatePreset['slots'] = [];
+    const texts: VideoTemplatePreset['texts'] = [];
+    const allClips: Array<{ clip: Record<string, unknown>; trackType: string }> = [];
+    if (directTracks) {
+      for (const tr of directTracks) {
+        const trackType = String(tr.type ?? 'video').toLowerCase();
+        const clips = Array.isArray(tr.clips) ? (tr.clips as Array<Record<string, unknown>>) : [];
+        for (const clip of clips) allClips.push({ clip, trackType });
+      }
+    }
+    if (directClips) {
+      for (const clip of directClips) allClips.push({ clip, trackType: String(clip.type ?? 'video').toLowerCase() });
+    }
+
+    let cursorUs = 0;
+    for (const { clip, trackType } of allClips) {
+      const durUs =
+        typeof clip.durationUs === 'number'
+          ? safeDurationUs(clip.durationUs, true)
+          : safeDurationUs(Number(clip.duration ?? clip.length ?? 2.2) * 1000, false);
+      const startUs =
+        typeof clip.startUs === 'number'
+          ? Math.max(0, Math.round(clip.startUs))
+          : Math.max(0, Math.round(Number(clip.start ?? cursorUs / 1_000_000) * 1_000_000));
+      const clipType = String(clip.type ?? trackType).toLowerCase();
+
+      if (clipType.includes('text') || typeof clip.text === 'string' || typeof clip.content === 'string') {
+        const txt = cleanStr(String(clip.text ?? clip.content ?? ''));
+        if (txt && texts.length < 12) {
+          texts.push({ presetId: 'ttl_chapter_01', text: txt.slice(0, 48), startUs, durationUs: durUs });
+        }
+      } else if (!clipType.includes('audio') && visualSlots.length < 30) {
+        const idx = visualSlots.length;
+        visualSlots.push({
+          id: String(clip.id ?? `fc_${idx + 1}`).slice(0, 24),
+          label: cleanStr(String(clip.label ?? clip.name ?? `Cảnh #${idx + 1}`)) || `Cảnh #${idx + 1}`,
+          durationUs: durUs,
+          ...(idx > 0 ? { transitionId: transitions[idx % transitions.length] } : {}),
+          animation: { in: animIns[idx % animIns.length], combo: 'ken_burns_in' },
+        });
+        cursorUs += durUs;
+      }
+    }
+
+    if (visualSlots.length > 0) {
+      const ratio = normalizeRatio(obj.aspectRatio, Number(obj.width ?? 0), Number(obj.height ?? 0));
+      const category = inferCategoryFromText(titleFromDoc);
+      return {
+        id: `tpl_json_fable_${Date.now().toString(36)}`,
+        name: `${titleFromDoc || 'OpenCut Project'} (JSON)`,
+        category,
+        categoryLabel: 'External JSON',
+        aspectRatio: ratio,
+        bpm: Number(obj.bpm) > 40 ? Number(obj.bpm) : 120,
+        desc: `Nhập từ OpenCut / FableCut JSON · ${visualSlots.length} cảnh`,
+        lutId: 'lut_fuji_eterna',
+        musicId: category === 'ecommerce' ? 'mus_tech_keynote' : 'mus_vlog_morning',
+        previewGradient: 'linear-gradient(135deg, #1e293b, #6366f1)',
+        slots: visualSlots,
+        texts: texts.length > 0 ? texts : [{ presetId: 'ttl_minimal_quote', text: (titleFromDoc || 'PROJECT').toUpperCase(), startUs: 0, durationUs: visualSlots[0]!.durationUs }],
+      };
+    }
+  }
+
+  // Format C: Remotion / Generic scenes[] or slots[]
+  const listRaw = Array.isArray(obj.scenes)
+    ? (obj.scenes as Array<Record<string, unknown>>)
+    : Array.isArray(obj.slots)
+    ? (obj.slots as Array<Record<string, unknown>>)
+    : null;
+  if (listRaw && listRaw.length > 0) {
+    const fps = Number(obj.fps) > 0 ? Number(obj.fps) : 30;
+    const visualSlots: VideoTemplatePreset['slots'] = [];
+    const texts: VideoTemplatePreset['texts'] = [];
+    let cursorUs = 0;
+
+    for (const item of listRaw.slice(0, 30)) {
+      if (!item || typeof item !== 'object') continue;
+      const idx = visualSlots.length;
+      let durUs = 2_400_000;
+      if (typeof item.durationUs === 'number') durUs = safeDurationUs(item.durationUs, true);
+      else if (typeof item.durationMs === 'number') durUs = safeDurationUs(item.durationMs, false);
+      else if (typeof item.durationInFrames === 'number') durUs = safeDurationUs((item.durationInFrames / fps) * 1000, false);
+      else if (typeof item.duration === 'number') durUs = safeDurationUs(item.duration * 1000, false);
+
+      visualSlots.push({
+        id: String(item.id ?? `rm_${idx + 1}`).slice(0, 24),
+        label: cleanStr(String(item.label ?? item.title ?? `Cảnh #${idx + 1}`)) || `Cảnh #${idx + 1}`,
+        durationUs: durUs,
+        ...(idx > 0 ? { transitionId: transitions[idx % transitions.length] } : {}),
+        animation: { in: animIns[idx % animIns.length], combo: 'ken_burns_in' },
+      });
+
+      const sceneText = cleanStr(String(item.text ?? item.caption ?? ''));
+      if (sceneText && texts.length < 12) {
+        texts.push({ presetId: 'krk_hormozi', text: sceneText.slice(0, 48), startUs: cursorUs, durationUs: durUs });
+      }
+      cursorUs += durUs;
+    }
+
+    if (visualSlots.length > 0) {
+      const ratio = normalizeRatio(obj.aspectRatio, Number(obj.width ?? 0), Number(obj.height ?? 0));
+      const category = inferCategoryFromText(titleFromDoc);
+      return {
+        id: `tpl_json_remotion_${Date.now().toString(36)}`,
+        name: `${titleFromDoc || 'Remotion Scenes'} (JSON)`,
+        category,
+        categoryLabel: 'External JSON',
+        aspectRatio: ratio,
+        bpm: 124,
+        desc: `Nhập từ Remotion / Scene JSON · ${visualSlots.length} cảnh`,
+        lutId: 'lut_minimal_bright',
+        musicId: 'mus_tech_keynote',
+        previewGradient: 'linear-gradient(135deg, #0f172a, #10b981)',
+        slots: visualSlots,
+        texts: texts.length > 0 ? texts : [{ presetId: 'ttl_chapter_01', text: (titleFromDoc || 'SCENE PACK').toUpperCase(), startUs: 0, durationUs: visualSlots[0]!.durationUs }],
+      };
+    }
+  }
+
+  return null;
 }
 
 export function parseCapCutPage(page:string, parsed:URL) {
@@ -395,7 +785,8 @@ export function parseCapCutPage(page:string, parsed:URL) {
   const title=cleanStr(titleText || '') || 'CapCut '+templateId.slice(-6);
   const titleDesc=cleanStr(selected.match(/"titleDesc":"([^"]{1,180})"/)?.[1] || '');
   const durationMs=Number(selected.match(/"templateDuration":(\d+)/)?.[1]);
-  const slotCount=Number(selected.match(/"(?:segmentAmount|clipsCount)":(\d+)/)?.[1]);
+  const rawSlotCount=Number(selected.match(/"(?:segmentAmount|clipsCount)":(\d+)/)?.[1]);
+  const slotCount = rawSlotCount === 0 ? 1 : rawSlotCount;
   if (!Number.isSafeInteger(slotCount) || slotCount<1 || slotCount>100 ||
       !Number.isSafeInteger(durationMs) || durationMs<slotCount*150 || durationMs>600000) {
     throw new Error('Không đủ thông số mẫu hoặc mẫu vượt 100 cảnh / 10 phút.');

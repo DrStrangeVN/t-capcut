@@ -315,6 +315,34 @@ export const engineApi = {
       method: 'POST',
       body: JSON.stringify({ url }),
     }),
+  listCapCutTrending: (opts?: { locale?: 'vi-vn' | 'en'; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.locale) qs.set('locale', opts.locale);
+    if (opts?.q) qs.set('q', opts.q);
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return reqJson<{
+      locale: 'vi-vn' | 'en';
+      fetchedAt: number;
+      cached: boolean;
+      items: Array<{
+        id: string;
+        title: string;
+        url: string;
+        durationSec: number;
+        slotCount: number;
+        useCount: number;
+        aspectRatio: import('@t-capcut/presets').VideoTemplatePreset['aspectRatio'];
+        category: string;
+        coverUrl?: string;
+      }>;
+    }>(`/api/templates/capcut-trending${suffix}`);
+  },
+  importExternalJsonTemplate: (data: unknown, filename?: string) =>
+    reqJson<{ template: import('@t-capcut/presets').VideoTemplatePreset }>('/api/templates/import-external-json', {
+      method: 'POST',
+      body: JSON.stringify({ data, filename }),
+    }),
   importLocalCapCutDraftPath: (draftPath: string) =>
     reqJson<{ project: Project; report?: Record<string, unknown> }>('/api/interop/import-path-draft', {
       method: 'POST',

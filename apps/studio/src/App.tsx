@@ -463,7 +463,7 @@ export const App: React.FC = () => {
             className={`glass-btn ${quickCreateOpen ? 'glass-btn-active' : ''}`}
             style={{ padding: '5px 8px', fontSize: 11.5 }}
             onClick={() => setQuickCreateOpen(true, 'templates')}
-            title="Quick Create Studio: 76 mẫu Chuẩn CapCut + AI Kịch Bản → Video (Cmd+Shift+N)"
+            title="Quick Create Studio: 100 mẫu Chuẩn CapCut + AI Kịch Bản → Video (Cmd+Shift+N)"
           >
             <Zap size={12} style={{ color: 'var(--accent)' }} /> Làm Nhanh
           </button>

@@ -7,6 +7,7 @@ import {
   Download,
   FileJson,
   FolderSearch,
+  Globe,
   LayoutTemplate,
   Link2,
   Play,
@@ -62,10 +63,10 @@ export const TemplateHubModal: React.FC = () => {
   const recipePicker = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [hubTab, setHubTab] = useState<'builtin' | 'my_templates' | 'external'>('builtin');
+  const [hubTab, setHubTab] = useState<'builtin' | 'online' | 'my_templates' | 'external'>('builtin');
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('all');
-  const [visibleLimit, setVisibleLimit] = useState(60);
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const [ratio, setRatio] = useState<(typeof RATIO_FILTERS)[number]>('all');
   const [slotFilter, setSlotFilter] = useState<SlotRangeFilter>('all');
   const viewingTemplate = useEditorStore(s => Boolean(s.templateModalPreset));
@@ -74,6 +75,24 @@ export const TemplateHubModal: React.FC = () => {
   const [fitLibrary, setFitLibrary] = useState(false);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('featured');
+  const [onlineLocale, setOnlineLocale] = useState<'vi-vn' | 'en'>('vi-vn');
+  const [onlineQuery, setOnlineQuery] = useState('');
+  const [onlineLoading, setOnlineLoading] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [onlineItems, setOnlineItems] = useState<
+    Array<{
+      id: string;
+      title: string;
+      url: string;
+      durationSec: number;
+      slotCount: number;
+      useCount: number;
+      aspectRatio: VideoTemplatePreset['aspectRatio'];
+      category: string;
+      coverUrl?: string;
+    }>
+  >([]);
+  const [importingOnlineId, setImportingOnlineId] = useState<string | null>(null);
   const [myTemplates, setMyTemplates] = useState<VideoTemplatePreset[]>(() => loadCustomTemplates());
   const [mySaveName, setMySaveName] = useState('');
   const [customDir, setCustomDir] = useState('');
@@ -182,7 +201,73 @@ export const TemplateHubModal: React.FC = () => {
 
   const clearFilters = () => {
     setSearch(''); setCat('all'); setRatio('all'); setOnlyFavorites(false); setFitLibrary(false);
-    setLinkedOnly(false); setMaxDuration(0); setSlotFilter('all'); setSortMode('featured');
+    setLinkedOnly(false); setMaxDuration(0); setSlotFilter('all'); setSortMode('featured'); setVisibleLimit(100);
+  };
+
+  const fetchCapCutOnline = async (localeOverride?: 'vi-vn' | 'en', queryOverride?: string) => {
+    setOnlineLoading(true);
+    setOnlineError(null);
+    try {
+      const res = await engineApi.listCapCutTrending({
+        locale: localeOverride ?? onlineLocale,
+        q: (queryOverride ?? onlineQuery).trim() || undefined,
+        limit: 36,
+      });
+      setOnlineItems(res.items);
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOnlineLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!templateHubOpen || hubTab !== 'online') return;
+    void fetchCapCutOnline(onlineLocale, onlineQuery);
+  }, [templateHubOpen, hubTab, onlineLocale]);
+
+  const handleUseOnlineCapCutItem = async (item: { id: string; url: string }) => {
+    setImportingOnlineId(item.id);
+    try {
+      const res = await engineApi.importCapCutTemplateUrl(item.url);
+      setTemplateHubOpen(false);
+      setTemplateModalPreset(res.template, { initialStage: 'edit' });
+      setStatusMessage(`Đã tải mẫu CapCut "${res.template.name}" (${res.template.slots.length} cảnh) — chọn ảnh/video để dựng ngay!`);
+    } catch (err) {
+      setErrorMessage(`Không mở được mẫu CapCut Online: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setImportingOnlineId(null);
+    }
+  };
+
+  const handleExternalDropOrPick = async (file: File) => {
+    if (file.name.toLowerCase().endsWith('.json')) {
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        const isCapCutDraft = Boolean(parsed && typeof parsed === 'object' && 'materials' in parsed && 'tracks' in parsed);
+        const isStructuredJson = Boolean(
+          parsed &&
+            typeof parsed === 'object' &&
+            !isCapCutDraft &&
+            (('timeline' in parsed && parsed.timeline && typeof parsed.timeline === 'object' && 'tracks' in (parsed.timeline as Record<string, unknown>)) ||
+              Array.isArray(parsed.scenes) ||
+              Array.isArray(parsed.slots) ||
+              Array.isArray(parsed.tracks) ||
+              Array.isArray(parsed.clips))
+        );
+        if (isStructuredJson) {
+          const res = await engineApi.importExternalJsonTemplate(parsed, file.name);
+          setTemplateHubOpen(false);
+          setTemplateModalPreset(res.template, { initialStage: 'edit' });
+          setStatusMessage(`Đã nhập mẫu JSON "${res.template.name}" (${res.template.slots.length} cảnh)!`);
+          return;
+        }
+      } catch {
+        /* fallback to universal binary/project importer */
+      }
+    }
+    await importUniversalTemplateFile(file);
   };
 
   const handleSaveCurrentProjectAsTemplate = async () => {
@@ -338,12 +423,18 @@ export const TemplateHubModal: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <button
               className={`glass-btn ${hubTab === 'builtin' ? 'glass-btn-active' : ''}`}
               onClick={() => setHubTab('builtin')}
             >
               <Sparkles size={13} style={{ color: 'var(--accent)' }} /> Kho Mẫu ({VIDEO_TEMPLATES_CATALOG.length})
+            </button>
+            <button
+              className={`glass-btn ${hubTab === 'online' ? 'glass-btn-active' : ''}`}
+              onClick={() => setHubTab('online')}
+            >
+              <Globe size={13} style={{ color: '#38bdf8' }} /> CapCut Online
             </button>
             <button
               className={`glass-btn ${hubTab === 'my_templates' ? 'glass-btn-active' : ''}`}
@@ -376,7 +467,7 @@ export const TemplateHubModal: React.FC = () => {
                     value={search}
                     onChange={(e) => {
                       setSearch(e.target.value);
-                      setVisibleLimit(60);
+                      setVisibleLimit(100);
                     }}
                     placeholder="Tìm theo chủ đề, lời thoại, cảnh quay…"
                     style={{ width: '100%', paddingLeft: 30 }}
@@ -391,7 +482,7 @@ export const TemplateHubModal: React.FC = () => {
                       style={{ padding: '4px 9px', fontSize: 11 }}
                       onClick={() => {
                         setRatio(r);
-                        setVisibleLimit(60);
+                        setVisibleLimit(100);
                       }}
                     >
                       {r === 'all' ? 'Tất cả' : r}
@@ -417,7 +508,7 @@ export const TemplateHubModal: React.FC = () => {
                       style={{ padding: '4px 10px', fontSize: 11, borderRadius: 999 }}
                       onClick={() => {
                         setCat(c.id);
-                        setVisibleLimit(60);
+                        setVisibleLimit(100);
                       }}
                     >
                       {c.label}
@@ -451,6 +542,84 @@ export const TemplateHubModal: React.FC = () => {
                   </select>
                 </div>
               </div>
+            </div>
+
+            {/* Quick Use-Cases Preset Bar */}
+            <div className="quick-usecase-bar">
+              <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 650 }}>Tình huống nhanh:</span>
+              <button
+                type="button"
+                className={`glass-btn ${cat === 'all' && maxDuration === 0 && !linkedOnly ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={clearFilters}
+              >
+                Tất cả mẫu
+              </button>
+              <button
+                type="button"
+                className={`glass-btn ${maxDuration === 10 && cat === 'beatsync' ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={() => {
+                  setCat('beatsync');
+                  setMaxDuration(10);
+                  setLinkedOnly(false);
+                  setVisibleLimit(100);
+                }}
+              >
+                TikTok Viral (&le;10s)
+              </button>
+              <button
+                type="button"
+                className={`glass-btn ${cat === 'ecommerce' ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={() => {
+                  setCat('ecommerce');
+                  setMaxDuration(0);
+                  setLinkedOnly(false);
+                  setVisibleLimit(100);
+                }}
+              >
+                Bán hàng &amp; Review
+              </button>
+              <button
+                type="button"
+                className={`glass-btn ${cat === 'vlog' ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={() => {
+                  setCat('vlog');
+                  setMaxDuration(0);
+                  setLinkedOnly(false);
+                  setVisibleLimit(100);
+                }}
+              >
+                Vlog Đời Sống
+              </button>
+              <button
+                type="button"
+                className={`glass-btn ${cat === 'slideshow' ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={() => {
+                  setCat('slideshow');
+                  setMaxDuration(0);
+                  setLinkedOnly(false);
+                  setVisibleLimit(100);
+                }}
+              >
+                Album Ảnh Nhanh
+              </button>
+              <button
+                type="button"
+                className={`glass-btn ${cat === 'travel' ? 'glass-btn-active' : ''}`}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={() => {
+                  setCat('travel');
+                  setMaxDuration(0);
+                  setLinkedOnly(false);
+                  setVisibleLimit(100);
+                }}
+              >
+                Du lịch &amp; Biển
+              </button>
             </div>
 
             <div className="story-tools">
@@ -506,6 +675,115 @@ export const TemplateHubModal: React.FC = () => {
                   >
                     Xem thêm {Math.min(36, filteredTemplates.length - visibleLimit)} mẫu
                   </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : hubTab === 'online' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <div style={{ flexShrink: 0, padding: '12px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
+                <Search size={13} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-secondary)' }} />
+                <input
+                  className="glass-input"
+                  value={onlineQuery}
+                  onChange={(e) => setOnlineQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void fetchCapCutOnline(onlineLocale, onlineQuery);
+                  }}
+                  placeholder="Tìm mẫu CapCut thịnh hành (gõ từ khóa rồi Enter)…"
+                  style={{ width: '100%', paddingLeft: 30 }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className={`glass-btn ${onlineLocale === 'vi-vn' ? 'glass-btn-active' : ''}`}
+                  style={{ fontSize: 11, padding: '5px 10px' }}
+                  onClick={() => setOnlineLocale('vi-vn')}
+                >
+                  Việt Nam (vi-vn)
+                </button>
+                <button
+                  type="button"
+                  className={`glass-btn ${onlineLocale === 'en' ? 'glass-btn-active' : ''}`}
+                  style={{ fontSize: 11, padding: '5px 10px' }}
+                  onClick={() => setOnlineLocale('en')}
+                >
+                  Quốc tế (en)
+                </button>
+              </div>
+              <button
+                type="button"
+                className="glass-btn"
+                disabled={onlineLoading}
+                onClick={() => void fetchCapCutOnline(onlineLocale, onlineQuery)}
+              >
+                <RefreshCw size={12} /> {onlineLoading ? 'Đang tải...' : 'Tìm / Làm mới'}
+              </button>
+            </div>
+
+            <div className="glass-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20 }}>
+              {onlineError ? (
+                <div style={{ padding: 20, borderRadius: 14, border: '1px solid rgba(248,113,113,0.35)', background: 'rgba(248,113,113,0.08)', textAlign: 'center', fontSize: 12.5 }}>
+                  <div style={{ fontWeight: 700, color: '#fca5a5', marginBottom: 4 }}>Không kết nối được CapCut Online</div>
+                  <div style={{ color: 'var(--muted)', marginBottom: 10 }}>{onlineError}</div>
+                  <button type="button" className="glass-btn" onClick={() => setHubTab('builtin')}>
+                    Dùng 100 mẫu ngoại tuyến sẵn có
+                  </button>
+                </div>
+              ) : onlineLoading && onlineItems.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--muted)', fontSize: 13 }}>
+                  Đang tải danh sách mẫu xu hướng từ CapCut…
+                </div>
+              ) : onlineItems.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--muted)', fontSize: 13 }}>
+                  Không thấy mẫu phù hợp từ khóa. Bấm Làm mới hoặc thử từ khóa khác.
+                </div>
+              ) : (
+                <div className="online-gallery">
+                  {onlineItems.map((item) => {
+                    const usesText =
+                      item.useCount >= 1_000_000
+                        ? `${(item.useCount / 1_000_000).toFixed(1)}M dùng`
+                        : item.useCount >= 1000
+                        ? `${Math.round(item.useCount / 1000)}K dùng`
+                        : 'Trending';
+                    const isImporting = importingOnlineId === item.id;
+                    return (
+                      <article key={item.id} className="online-card">
+                        <div className="online-cover">
+                          {item.coverUrl && (
+                            <img
+                              src={item.coverUrl}
+                              alt={item.title}
+                              loading="lazy"
+                              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                            />
+                          )}
+                          <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.12) 40%, rgba(0,0,0,0.85) 100%)' }} />
+                          <span className="story-meta">{item.aspectRatio} · {item.durationSec}s</span>
+                          <div style={{ position: 'relative', zIndex: 1, width: '100%', color: '#fff' }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.title}
+                            </div>
+                            <div style={{ fontSize: 10.5, color: 'rgba(226,232,240,0.85)' }}>
+                              {item.slotCount} cảnh · {usesText}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="glass-btn glass-btn-primary"
+                          style={{ justifyContent: 'center', fontSize: 11.5, padding: '6px 10px' }}
+                          disabled={importingOnlineId !== null}
+                          onClick={() => void handleUseOnlineCapCutItem(item)}
+                        >
+                          <Sparkles size={12} /> {isImporting ? 'Đang nạp mẫu...' : 'Dùng mẫu này'}
+                        </button>
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -722,7 +1000,7 @@ export const TemplateHubModal: React.FC = () => {
                 e.preventDefault();
                 setDragOver(false);
                 const f = e.dataTransfer.files?.[0];
-                if (f) await importUniversalTemplateFile(f);
+                if (f) await handleExternalDropOrPick(f);
               }}
               onClick={() => fileInputRef.current?.click()}
               style={{
@@ -737,7 +1015,7 @@ export const TemplateHubModal: React.FC = () => {
               <Upload size={26} color="#22d3ee" style={{ margin: '0 auto 8px' }} />
               <div style={{ fontSize: 13.5, fontWeight: 700 }}>Kéo thả hoặc bấm để mở Mẫu CapCut / Dự án Ngoài</div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-                Hỗ trợ `.capcut`, `draft_content.json`, `draft_info.json`, `.zip` (tự giải nén cả video/nhạc đi kèm), `.tcapcut-tpl`, `.fcpxml`, `.otio`
+                Hỗ trợ `.capcut`, `draft_content.json`, `draft_info.json`, `.zip`, `.tcapcut-tpl`, `.fcpxml`, `.otio`, Shotstack / OpenCut / Remotion `.json`
               </div>
               <input
                 ref={fileInputRef}
@@ -746,7 +1024,7 @@ export const TemplateHubModal: React.FC = () => {
                 style={{ display: 'none' }}
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) await importUniversalTemplateFile(f);
+                  if (f) await handleExternalDropOrPick(f);
                   e.target.value = '';
                 }}
               />
